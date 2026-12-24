@@ -5,6 +5,7 @@ import { analyzeItem } from '../js/core/batch.js';
 import { thickOuterLayers, unusualLayers } from '../js/core/stats.js';
 import { findDirection } from '../js/core/direction.js';
 import { estimateAngle } from '../js/core/image.js';
+import { stripedLayers } from '../js/core/hidden.js';
 import { rng } from '../js/core/forest.js';
 import { makeStack } from '../js/core/synthetic.js';
 
@@ -100,4 +101,51 @@ test('thick outermost layers do not hide an unusual inner layer in a small stack
   const outer = thickOuterLayers(layers);
   assert.deepEqual(outer, ['L0', 'L8']);
   assert.deepEqual(unusualLayers(layers, outer), ['L0', 'L4', 'L8']);
+});
+
+/** Fine layers between two thick bright covers, which outweigh the contrast inside the stack. */
+function coveredStack(contrast, { slope = 0, noise = 6 } = {}) {
+  const w = 400, h = 480, rand = rng(5), gray = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const inside = y >= 120 && y < 360, fine = Math.floor((y - slope * x + 400) / 5) % 2 ? contrast : 0;
+    gray[y * w + x] = (inside ? 70 + fine : y < 60 || y >= 420 ? 70 : 190) + noise * (rand() + rand() + rand() - 1.5) * 2;
+  }
+  return { gray, w, h, roi: { x: 0, y: 0, w, h } };
+}
+
+/** The dark block between the covers as one measured layer, as in a result that missed the fine layers. */
+const block = Array.from({ length: 200 }, (_, i) => ({ u: 2 * i + 1, start: 120, end: 360, thickness: 240 }));
+
+for (const [name, slope] of [['parallel to', 0], ['slightly tilted against', 0.04]]) {
+  test(`fine layers ${name} a measured layer are noticed`, () => {
+    const s = coveredStack(10, { slope }), mask = new Uint8Array(s.w * s.h).fill(1);
+    assert.deepEqual(stripedLayers([{ id: 'B1', samples: block }], s.gray, mask, s.w), ['B1']);
+  });
+}
+
+test('a uniform noisy layer is not reported as a missed stack', () => {
+  const s = coveredStack(0, { noise: 15 }), mask = new Uint8Array(s.w * s.h).fill(1);
+  assert.deepEqual(stripedLayers([{ id: 'B1', samples: block }], s.gray, mask, s.w), []);
+});
+
+test('a stack whose fine layers are missed is never rated ok', () => {
+  const s = coveredStack(10), res = analyze(s), thick = res.layers.filter((l) => l.stats.median > 100);
+  assert.ok(thick.length, 'the fine layers are expected to be missed here');
+  assert.equal(res.quality.level, 'check');
+  assert.ok(res.quality.reasons.includes('stripes'));
+  assert.deepEqual(res.quality.striped, thick.map((l) => l.id));
+});
+
+for (const [name, spec] of [['pores', { pores: 350, halo: 60 }], ['mottling', { mottle: 12 }], ['strong blur', { blurSigma: 4 }], ['shading', { shadeX: 90, shadeY: 40 }], ['waviness', { waviness: 8 }]]) {
+  test(`thick layers with ${name} are not taken for missed layers`, () => {
+    const res = analyze(whole(makeStack({ layers: 10, thicknessA: 24, thicknessB: 60, ...spec })));
+    assert.ok(res.layers.length >= 7, `${res.layers.length} layers`);
+    assert.deepEqual(res.quality.striped, []);
+  });
+}
+
+test('layers followed through only part of the region ask for a check', () => {
+  const seen = (x) => judge([{ seen: x }], { field: { cost: 1, margin: 0.8 } });
+  assert.deepEqual([0.5, 0.65, 0.8].map((x) => seen(x).level), ['poor', 'check', 'ok']);
+  assert.deepEqual(seen(0.65).reasons, ['gaps']);
 });

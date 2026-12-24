@@ -1,6 +1,7 @@
 import { alignRegion } from './image.js';
 import { segment } from './segment.js';
 import { measure } from './measure.js';
+import { stripedLayers } from './hidden.js';
 
 export const MAX_PIXELS = 2.5e6;
 
@@ -10,14 +11,17 @@ export function clampRoi(roi, w, h) {
 }
 
 /**
- * How far the result can be trusted. 'poor': most layers cannot be followed through the region; 'check': the phases
- * differ so little that the labels are uncertain, or the model failed and a threshold was used; 'ok' otherwise.
+ * How far the result can be trusted. 'poor': most layers cannot be followed through the region; 'check': `reasons` says
+ * why the result may be wrong; 'ok' otherwise. Reasons: 'phases', the phases differ so little that the labels are uncertain,
+ * or the model failed and a threshold was used; 'gaps', layers are followed through part of the region only; 'stripes', the
+ * layers in `striped` hold a pattern of thinner layers that were missed.
  * coverage is the mean share of lines per layer, among the lines that cross the layer inside the region.
  */
-export function judge(layers, { field, simple }) {
+export function judge(layers, { field, simple }, striped = []) {
   const coverage = layers.length ? layers.reduce((t, l) => t + l.seen, 0) / layers.length : 0;
   const weak = simple || (!!field && (field.cost < 1 || field.margin < 0.4));
-  return { level: coverage < 0.6 ? 'poor' : weak ? 'check' : 'ok', coverage };
+  const reasons = [weak && 'phases', coverage >= 0.6 && coverage < 0.75 && 'gaps', striped.length && 'stripes'].filter(Boolean);
+  return { level: coverage < 0.6 ? 'poor' : reasons.length ? 'check' : 'ok', coverage, reasons, striped };
 }
 
 const GOOD = 0.6, ENOUGH = 0.5; // shares of the region above which no other candidate, or no costly one, is tried
@@ -74,5 +78,5 @@ export function analyze({ gray, w, h, roi, angle = 0, labels = null, options = {
   const { seg, result } = solve(al, { ...options, forest }, settings, onProgress);
   const classes = new Uint8Array(seg.prob.length);
   for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
-  return { ...result, quality: judge(result.layers, seg), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
+  return { ...result, quality: judge(result.layers, seg, stripedLayers(result.layers, al.data, seg.mask, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
 }

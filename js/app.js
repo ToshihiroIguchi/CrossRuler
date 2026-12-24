@@ -443,7 +443,10 @@ function showResults() {
     if (thin < 2.5 * r.blurSigma) notes.push('⚠ Some layers are thinner than 2.5 times the blur, so their thickness is uncertain. Use a sharper or more magnified image if you can.');
   }
   if (r.quality.level === 'poor') notes.push(`⚠ Low reliability: on average a layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region. Compare the overlay with the image, choose a region with continuous layers, or paint strokes.`);
-  if (r.quality.level === 'check') notes.push('⚠ The two phases are hard to tell apart in this image. Compare the overlay with the image, or paint strokes.');
+  const { reasons, striped, coverage } = r.quality;
+  if (reasons.includes('stripes')) notes.push(`⚠ Layers were probably missed: ${striped.slice(0, 8).join(', ')}${striped.length > 8 ? ', …' : ''} ${striped.length === 1 ? 'contains' : 'contain'} a regular pattern of thinner layers. Choose a region inside the stack without its surroundings, or paint strokes on the thin layers.`);
+  if (reasons.includes('gaps')) notes.push(`⚠ On average a layer could be followed through only ${Math.round(coverage * 100)} % of the region. Compare the overlay with the image.`);
+  if (r.quality.level === 'check' && reasons.includes('phases')) notes.push('⚠ The two phases are hard to tell apart in this image. Compare the overlay with the image, or paint strokes.');
   if (r.hiddenThin) notes.push(`⚠ ${r.hiddenThin === 1 ? 'One continuous layer is' : `${r.hiddenThin} continuous layers are`} thinner than the limit in Settings and not measured. Clear “Ignore layers thinner than” to set the limit automatically.`);
   const outer = S.outer.filter((id) => S.excluded.has(id));
   if (outer.length) notes.push(`Thick outermost layers left out: ${outer.join(', ')}. Tick the box in the layer table to include them.`);

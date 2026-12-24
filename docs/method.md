@@ -14,7 +14,7 @@
 - **SD** covers all local measurements. **SD of layer means** covers only the variation between layers.
 - **Interface roughness** is the RMS deviation of an interface from its straight-line fit, averaged over both sides of the layer. It includes measurement noise and waviness.
 - **Continuity** is the share of measurement lines on which a layer is present.
-- **Reliability.** A warning appears when a layer can be followed on less than 60 % of the lines that cross it inside the region, on average, when the grey values of the two phases hardly differ, or when the plain threshold of step 3 was used. These limits were chosen from a small set of images; always compare the overlay with the image.
+- **Reliability.** A warning appears when a layer can be followed on less than 60 % of the lines that cross it inside the region, on average, when the grey values of the two phases hardly differ, or when the plain threshold of step 3 was used. Below 75 % a milder note appears. Another warning names layers that contain at least three regular stripes, which are probably thinner layers that were missed: profiles across the layer, taken at separate places along it, are compared, and only a pattern found in all of them counts. Stripes in layers less than about 15 px thick cannot be detected this way. These limits were chosen from a small set of images; always compare the overlay with the image.
 
 ## Several images
 
@@ -29,6 +29,7 @@
 ## Limits
 
 - Pores with bright rims that touch a layer are partly counted as that layer, which can make thin layers look thicker (0.6 px on 8 px layers in a synthetic example).
+- A single faint layer that is missed inside a thick one gives no warning; only a pattern of at least three stripes does.
 - Two phases per region. Stacks with more materials need separate regions or strokes that group them.
 - Layers thinner than about 2.5 times the blur width cannot be measured reliably. The app shows a warning.
 - The blur model is Gaussian and equal everywhere. Edge brightening and interdiffused interfaces deviate from it; compare the results with the correction switched off.
