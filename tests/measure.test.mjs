@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { run, errors, strokes } from './helpers.mjs';
+import { analyze } from '../js/core/analyze.js';
+import { makeStack } from '../js/core/synthetic.js';
 
 function check(name, spec, opt, { maxBias, maxErr, minLayers }) {
   test(name, () => {
@@ -93,4 +95,47 @@ test('a limit that hides continuous thin layers is reported', () => {
 
 test('noise does not lower the automatic limit', () => {
   for (const seed of [1, 2, 3]) assert.equal(run({ noise: 35, seed }).res.minThickness, 3);
+});
+
+// Structures that a single grey threshold cannot separate.
+const thick = { layers: 14, thicknessA: 8, thicknessB: 50, levelA: 130, levelB: 105, noise: 10, spread: 0.04 };
+for (const pores of [150, 350, 700]) {
+  check(`${pores} pores do not become layers`, { ...thick, pores }, {}, { maxBias: 0.4, maxErr: 0.9, minLayers: 11 });
+}
+check('pores with bright rims do not become layers', { ...thick, pores: 200, halo: 40 }, {}, { maxBias: 0.8, maxErr: 1.5, /* rims that touch a layer look like the layer */ minLayers: 11 });
+check('a granular phase with grains as bright as the other phase', { layers: 14, thicknessA: 16, thicknessB: 50, levelA: 150, levelB: 40, grain: 9, noise: 6, spread: 0.04 },
+  {}, { maxBias: 2.5, maxErr: 3.5, minLayers: 11 });
+
+test('interruptions of a layer among pores are kept', () => {
+  const { s, res } = run({ ...thick, gaps: 1, pores: 150, seed: 5 });
+  const e = errors(s, res);
+  assert.equal(new Set(e.map((x) => x.k)).size, e.length, 'each layer is found once');
+  const a = res.layers.filter((l) => l.phase === 'A');
+  assert.ok(a.length >= 5 && a.every((l) => l.continuity < 0.995), a.map((l) => l.continuity.toFixed(3)).join());
+});
+
+test('the result says how far it can be trusted', () => {
+  assert.equal(run({}).res.quality.level, 'ok');
+  assert.notEqual(run({ ...thick, levelA: 109, noise: 25 }).res.quality.level, 'ok');
+  // Noise and pores without any layers.
+  const { res } = run({ ...thick, levelA: 105, pores: 300 });
+  assert.equal(res.quality.level, 'poor');
+  assert.ok(res.layers.length <= 2, `${res.layers.length} layers in an image without layers`);
+});
+
+test('a printed mark or a line drawn on the image does not replace faint thin layers', () => {
+  const s = makeStack({ width: 360, height: 240, layers: 40, thicknessA: 1.8, thicknessB: 9, levelA: 125, levelB: 95, blurSigma: 0.7, noise: 9, spread: 0.04 });
+  for (let x = 0; x < 360; x++) for (let y = 14; y < 16; y++) s.gray[y * 360 + x] = 230;
+  for (let y = 200; y < 225; y++) for (let x = 20; x < 70; x++) if (((x >> 2) + (y >> 2)) % 2) s.gray[y * 360 + x] = 255;
+  const res = analyze({ gray: s.gray, w: 360, h: 240, roi: { x: 0, y: 0, w: 360, h: 240 } });
+  const b = res.layers.filter((l) => l.phase === 'B' && l.coverage > 0.6);
+  assert.ok(b.length >= 15, `${b.length} layers of phase B`);
+});
+
+test('patchy brightness does not hide the layers', () => {
+  const s = makeStack({ layers: 26, thicknessA: 14, thicknessB: 14, levelA: 135, levelB: 115, noise: 8, spread: 0.04 });
+  s.gray.forEach((g, i) => { const x = i % s.width, y = Math.floor(i / s.width); s.gray[i] = g + 14 * Math.sin(x / 19) * Math.sin(y / 23 + x / 90); });
+  const res = analyze({ gray: s.gray, w: s.width, h: s.height, roi: { x: 20, y: 20, w: s.width - 40, h: s.height - 40 } });
+  const good = res.layers.filter((l) => l.coverage > 0.6 && Math.abs(l.stats.median - 14) < 3);
+  assert.ok(good.length >= 16, `${good.length} of ${res.layers.length} layers`);
 });

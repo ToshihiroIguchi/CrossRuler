@@ -1,5 +1,6 @@
 // Apply the setup of one reference image to further images.
-import { estimateAngle, normalizeAngle } from './image.js';
+import { normalizeAngle } from './image.js';
+import { findDirection } from './direction.js';
 import { analyze, clampRoi } from './analyze.js';
 import { LABEL } from './segment.js';
 import { UNITS, acrossScale, detectScaleBars, pixelSizeFromText } from './scale.js';
@@ -74,7 +75,7 @@ export function analyzeItem(img, setup) {
   if (!whole && roi.w * roi.h < 0.5 * setup.roi.w * setup.roi.h) throw new Error('The region does not fit this image.');
   const own = isReference(img, ref);
   const { pixel, bar } = own && scaling.refPixel ? { pixel: scaling.refPixel, bar: null } : itemPixel(img, roi, scaling, warnings);
-  const angle = own ? setup.refAngle : setup.angle ?? estimateAngle(img.gray, img.w, img.h, roi);
+  const angle = own ? setup.refAngle : setup.angle ?? findDirection(img.gray, img.w, img.h, roi);
   if (Number.isFinite(setup.refAngle) && Math.abs(normalizeAngle(angle - setup.refAngle)) > 10) {
     warnings.push(`The estimated angle ${+angle.toFixed(2)}° is far from ${+setup.refAngle.toFixed(2)}° in the reference image. If it is wrong, set Angle to "same as the current image"`);
   }
@@ -90,6 +91,8 @@ export function analyzeItem(img, setup) {
   const odd = unusualLayers(layers);
   if (odd.length) warnings.push(`Unusual thickness: ${odd.slice(0, 6).join(', ')}${odd.length > 6 ? ', …' : ''}`);
   if (r.blurSigma && Math.min(...layers.map((l) => l.median)) / k < 2.5 * r.blurSigma) warnings.push('Some layers are thin compared with the blur');
+  if (r.quality.level === 'poor') warnings.push(`Low reliability: a layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region on average`);
+  if (r.quality.level === 'check') warnings.push('The two phases are hard to tell apart');
   if (r.hiddenThin) warnings.push(`Continuous layers thinner than the limit in Settings were not measured: ${r.hiddenThin}`);
   if (r.fragments > layers.length) warnings.push(`${r.fragments} layer fragments left out`);
   return { roi, angle, pixel, bar, layers, odd, frame: r.frame, blurSigma: r.blurSigma, fragments: r.fragments, warnings };

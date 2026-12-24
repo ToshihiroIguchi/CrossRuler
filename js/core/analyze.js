@@ -9,23 +9,69 @@ export function clampRoi(roi, w, h) {
   return { x, y, w: Math.max(2, Math.min(w - x, Math.round(roi.w))), h: Math.max(2, Math.min(h - y, Math.round(roi.h))) };
 }
 
+/**
+ * How far the result can be trusted. 'poor': most layers cannot be followed through the region; 'check': the phases
+ * differ so little that the labels are uncertain; 'ok' otherwise. coverage is the mean share of lines per layer.
+ */
+export function judge(layers, field) {
+  const coverage = layers.length ? layers.reduce((t, l) => t + l.coverage, 0) / layers.length : 0;
+  const weak = !!field && (field.cost < 1 || field.margin < 0.4);
+  return { level: coverage < 0.6 ? 'poor' : weak ? 'check' : 'ok', coverage };
+}
+
+const GOOD = 0.6, ENOUGH = 0.5; // shares of the region above which no other candidate, or no costly one, is tried
+
+/** Share of the region that lies inside layers followed along the stack. */
+const explained = (layers, h) => layers.reduce((t, l) => t + l.coverage * l.stats.mean, 0) / h;
+
+/**
+ * Label and measure an aligned region. Printed text, a torn edge or another odd spot can take the place of a phase and
+ * hide faint or thin layers. Such labels explain little of the region; a plain threshold is then
+ * tried, and after it the model with local shading removed and with interfaces made cheaper step by step.
+ */
+export function solve(al, options, settings, onProgress = null, costs = [1, 0.6, 0.35]) {
+  const attempt = (field) => {
+    const seg = segment(al, { ...options, field: { ...options.field, ...field } }, onProgress);
+    if (onProgress) onProgress(0.85, 'Measuring layers');
+    const result = measure({ prob: seg.prob, mask: seg.mask, data: al.data, frame: al.frame }, settings);
+    return { seg, result, share: explained(result.layers, al.frame.h), field };
+  };
+  let best = attempt({ cost: costs[0], patchy: false });
+  if (best.seg.trained || best.seg.forest || best.share > GOOD) return best;
+  // Where brightness varies from patch to patch, a threshold on the flattened image can be the better description.
+  // Pores and grains break its layers up, so it is trusted only if they cover most of the region.
+  const simple = attempt({ cost: costs[0], simple: true });
+  if (simple.share > ENOUGH && simple.share > 1.05 * best.share) return simple;
+  if (best.share > ENOUGH) return best;
+  // The other candidates are compared on a coarser grid, and the chosen one is solved again on the full grid.
+  const others = costs.flatMap((cost) => [{ cost, patchy: false }, { cost, patchy: true }]).slice(1);
+  for (const field of others) {
+    if (field.patchy && options.flatten === false) continue;
+    const got = attempt({ ...field, columns: 120 });
+    if (got.share > (field.cost < best.field.cost ? 1.3 : 1.05) * best.share) best = got;
+    if (best.share > ENOUGH) break;
+  }
+  if (!best.field.columns || al.frame.w <= 180) return best;
+  const { cost, patchy } = best.field, fine = attempt({ cost, patchy });
+  return fine.share > 0.8 * best.share ? fine : best;
+}
+
 /** Full pipeline. Option lengths are image pixels; result lengths are working-frame pixels (see frame.scale). */
 export function analyze({ gray, w, h, roi, angle = 0, labels = null, options = {}, forest = null, workScale = 0 }, onProgress = null) {
   const r = clampRoi(roi, w, h);
   const scale = Math.max(1, workScale, Math.sqrt((r.w * r.h) / MAX_PIXELS));
   if (onProgress) onProgress(0.05, 'Aligning region');
   const al = alignRegion(gray, w, h, r, angle, scale, labels);
-  const seg = segment(al, { ...options, forest }, onProgress);
-  if (onProgress) onProgress(0.85, 'Measuring layers');
-  const result = measure({ prob: seg.prob, mask: seg.mask, data: al.data, frame: al.frame }, {
+  const settings = {
     lines: options.lines ?? 200,
     halfBand: Math.max(0, Math.round(((options.lineWidth ?? 5) / scale - 1) / 2)),
     minThickness: options.minThickness > 0 ? Math.max(1, options.minThickness / scale) : null,
     defaultMin: Math.max(1, 3 / scale),
     refine: options.refine !== false,
     blurCorrection: options.blurCorrection !== false,
-  });
+  };
+  const { seg, result } = solve(al, { ...options, forest }, settings, onProgress);
   const classes = new Uint8Array(seg.prob.length);
   for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
-  return { ...result, frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
+  return { ...result, quality: judge(result.layers, seg.field), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
 }

@@ -1,5 +1,6 @@
 // Classify the pixels of an aligned region into phase A and phase B.
 import { makeBlur } from './image.js';
+import { layerField } from './field.js';
 import { trainForest, predictForest, rng } from './forest.js';
 
 export const LABEL = { NONE: 0, A: 1, B: 2, IGNORE: 3 };
@@ -113,7 +114,8 @@ export function otsu(values) {
 /**
  * Returns the probability of phase A per pixel. With strokes of both phases a classifier is trained;
  * opts.forest reuses a classifier trained on another image;
- * without either the flattened brightness is split in two and phase A is the brighter part.
+ * without either, one model labels the whole region (field.js), or with opts.field.simple a threshold splits the
+ * flattened brightness; phase A is the brighter part.
  */
 export function segment(al, opts = {}, onProgress = null) {
   const { frame, data, labels } = al;
@@ -123,7 +125,8 @@ export function segment(al, opts = {}, onProgress = null) {
   const period = estimatePeriod(data, mask, w, h);
   const sigma = opts.flattenSigma > 0 ? opts.flattenSigma / frame.scale : period ? 1.2 * period : Math.max(w, h) / 4;
   const along = Math.max(0.3, (opts.smoothAlong ?? 8) / frame.scale);
-  const img = opts.flatten === false ? data : flatten(removeTrend(data, mask, w, h), mask, w, h, sigma);
+  const level = opts.flatten === false ? data : removeTrend(data, mask, w, h);
+  const img = opts.flatten === false ? data : flatten(level, mask, w, h, sigma);
   if (onProgress) onProgress(0.2, 'Computing features');
 
   const ids = [[], []];
@@ -134,7 +137,7 @@ export function segment(al, opts = {}, onProgress = null) {
     throw new Error('Paint at least one stroke for each phase, or clear all strokes to use automatic mode.');
   }
 
-  let prob;
+  let prob, field = null;
   if (trained || forest) {
     const F = buildFeatures(img, mask, w, h, along);
     if (trained) {
@@ -151,13 +154,23 @@ export function segment(al, opts = {}, onProgress = null) {
     prob = makeBlur(mask, w, h, along / 2, 0.6)(prob);
     if (trained) for (let i = 0; i < n; i++) if (labels[i] === LABEL.A) prob[i] = 1; else if (labels[i] === LABEL.B) prob[i] = 0;
   } else {
-    const s = makeBlur(mask, w, h, along, 0.8)(img), vals = [];
-    for (let i = 0; i < n; i++) if (mask[i]) vals.push(s[i]);
-    const { threshold, spread } = otsu(Float32Array.from(vals));
+    const { patchy, simple, ...how } = opts.field ?? {}; // patchy: brightness varies over distances as short as the stack repeats
     prob = new Float32Array(n);
-    const k = 6 / (spread || 1);
-    for (let i = 0; i < n; i++) if (mask[i]) prob[i] = 1 / (1 + Math.exp(-k * (s[i] - threshold)));
+    if (simple) {
+      const s = makeBlur(mask, w, h, along, 0.8)(img), vals = [];
+      for (let i = 0; i < n; i++) if (mask[i]) vals.push(s[i]);
+      const { threshold, spread } = otsu(Float32Array.from(vals)), k = 6 / (spread || 1);
+      for (let i = 0; i < n; i++) if (mask[i]) prob[i] = 1 / (1 + Math.exp(-k * (s[i] - threshold)));
+    } else {
+      field = layerField(patchy ? img : level, img, mask, w, h, { ...(patchy && { starts: [['flat', 4], ['flat', 16]] }), along: (3 * (opts.smoothAlong ?? 8)) / 8, ...(opts.flattenSigma > 0 && { sigma }), shading: opts.flatten !== false, ...how });
+      if (field) {
+        const mean = [0, 0], num = [0, 0];
+        for (let i = 0; i < n; i++) if (mask[i]) { mean[field.label[i]] += img[i]; num[field.label[i]]++; }
+        const bright = mean[1] / num[1] >= mean[0] / num[0] ? 1 : 0;
+        for (let i = 0; i < n; i++) prob[i] = field.label[i] === bright ? 1 : 0;
+      }
+    }
     if (opts.brightIsA === false) for (let i = 0; i < n; i++) prob[i] = 1 - prob[i];
   }
-  return { prob, mask, trained, forest, period: period ? period * frame.scale : null, flattenSigma: sigma * frame.scale };
+  return { prob, mask, field, trained, forest, period: period ? period * frame.scale : null, flattenSigma: sigma * frame.scale };
 }

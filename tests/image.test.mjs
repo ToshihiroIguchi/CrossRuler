@@ -1,3 +1,4 @@
+import { findDirection } from '../js/core/direction.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { estimateAngle, blur, makeFrame, frameToImage } from '../js/core/image.js';
@@ -11,6 +12,13 @@ for (const angle of [0, 3.3, -12, 45, 90, -70]) {
     assert.ok(d < 0.2, `got ${a}`);
   });
 }
+
+test('a slanted row of large pores does not turn the layer direction', () => {
+  const s = makeStack({ layers: 10, thicknessA: 16, thicknessB: 50, levelA: 130, levelB: 110, noise: 8 });
+  for (let x = 60; x < 600; x += 45) for (let y = -9; y <= 9; y++) for (let q = -16; q <= 16; q++) if (Math.hypot(y / 9, q / 16) < 1) s.gray[Math.round(180 + x * 0.16 + y) * s.width + x + q] = 5;
+  const a = findDirection(s.gray, s.width, s.height, { x: 0, y: 0, w: s.width, h: s.height });
+  assert.ok(Math.abs(a) < 0.8, `got ${a}`);
+});
 
 for (const angle of [0, 5, -40, 90]) {
   test(`slanted pores do not mislead the angle estimate at ${angle} degrees`, () => {
