@@ -63,7 +63,7 @@ async function setImage({ gray, width: w, height: h, text }, name, project = nul
     roi: { x: 0, y: 0, w, h }, angle: 0, result: null, excluded: new Set(), hover: null, drag: null,
   });
   $('fileName').textContent = `${name} · ${w} × ${h} px`;
-  $('error').textContent = ''; $('drop').hidden = true; $('toolbar').hidden = false; $('steps').disabled = false; $('saveProject').disabled = false;
+  $('error').textContent = ''; $('drop').hidden = true; $('toolbar').hidden = false; $('steps').disabled = true; $('saveProject').disabled = false;
   $('results').hidden = true; $('barLength').value = ''; $('pixelSize').value = ''; $('stretchY').value = 1;
   view.setImage(w, h);
   await ask('image', { gray, w, h });
@@ -84,6 +84,7 @@ async function setImage({ gray, width: w, height: h, text }, name, project = nul
     if (token !== loading) return;
     S.angle = angle;
   }
+  $('steps').disabled = false; // only now are the scale, region and angle settled
   setTool('pan');
   refresh();
 }
