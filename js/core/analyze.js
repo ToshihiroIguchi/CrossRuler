@@ -11,18 +11,19 @@ export function clampRoi(roi, w, h) {
 
 /**
  * How far the result can be trusted. 'poor': most layers cannot be followed through the region; 'check': the phases
- * differ so little that the labels are uncertain; 'ok' otherwise. coverage is the mean share of lines per layer.
+ * differ so little that the labels are uncertain, or the model failed and a threshold was used; 'ok' otherwise.
+ * coverage is the mean share of lines per layer, among the lines that cross the layer inside the region.
  */
-export function judge(layers, field) {
-  const coverage = layers.length ? layers.reduce((t, l) => t + l.coverage, 0) / layers.length : 0;
-  const weak = !!field && (field.cost < 1 || field.margin < 0.4);
+export function judge(layers, { field, simple }) {
+  const coverage = layers.length ? layers.reduce((t, l) => t + l.seen, 0) / layers.length : 0;
+  const weak = simple || (!!field && (field.cost < 1 || field.margin < 0.4));
   return { level: coverage < 0.6 ? 'poor' : weak ? 'check' : 'ok', coverage };
 }
 
 const GOOD = 0.6, ENOUGH = 0.5; // shares of the region above which no other candidate, or no costly one, is tried
 
-/** Share of the region that lies inside layers followed along the stack. */
-const explained = (layers, h) => layers.reduce((t, l) => t + l.coverage * l.stats.mean, 0) / h;
+/** Share of the measurable part of the region that lies inside layers followed along the stack. */
+const explained = (layers, mask, w) => (layers.reduce((t, l) => t + l.coverage * l.stats.mean, 0) * w) / Math.max(1, mask.reduce((t, m) => t + m, 0));
 
 /**
  * Label and measure an aligned region. Printed text, a torn edge or another odd spot can take the place of a phase and
@@ -34,7 +35,7 @@ export function solve(al, options, settings, onProgress = null, costs = [1, 0.6,
     const seg = segment(al, { ...options, field: { ...options.field, ...field } }, onProgress);
     if (onProgress) onProgress(0.85, 'Measuring layers');
     const result = measure({ prob: seg.prob, mask: seg.mask, data: al.data, frame: al.frame }, settings);
-    return { seg, result, share: explained(result.layers, al.frame.h), field };
+    return { seg, result, share: explained(result.layers, seg.mask, al.frame.w), field };
   };
   let best = attempt({ cost: costs[0], patchy: false });
   if (best.seg.trained || best.seg.forest || best.share > GOOD) return best;
@@ -73,5 +74,5 @@ export function analyze({ gray, w, h, roi, angle = 0, labels = null, options = {
   const { seg, result } = solve(al, { ...options, forest }, settings, onProgress);
   const classes = new Uint8Array(seg.prob.length);
   for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
-  return { ...result, quality: judge(result.layers, seg.field), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
+  return { ...result, quality: judge(result.layers, seg), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
 }

@@ -2,7 +2,7 @@
 import { alignRegion, estimateAngle, normalizeAngle } from './image.js';
 import { solve } from './analyze.js';
 
-const AREA = 40000, SPAN = 12, SETTINGS = { lines: 80, blurCorrection: false };
+const AREA = 40000, SPAN = 12, FOUND = 0.2, SETTINGS = { lines: 80, blurCorrection: false };
 
 /** Share of the label variance that remains when the region is averaged along lines tilted by deg: 1 for perfect layers. */
 function layering({ w, h, x, mask }, deg) {
@@ -33,7 +33,7 @@ function best(view, centre, span, step) {
 /**
  * Printed text, rows of pores or cracks can pull the estimate from the grey values off by a few degrees. The labelled
  * layers show the tilt that is left. A correction is kept only if the layers can then be followed about as well or
- * better; small differences are left to the finer grey-value estimate.
+ * better, and cover at least the share FOUND of the region; small differences are left to the finer grey-value estimate.
  */
 export function findDirection(gray, w, h, roi) {
   const scale = Math.max(1, Math.sqrt((roi.w * roi.h) / AREA)), first = estimateAngle(gray, w, h, roi);
@@ -45,7 +45,7 @@ export function findDirection(gray, w, h, roi) {
   let now = at(first);
   for (let k = 0; k < 4 && Math.abs(now.turn) >= 0.75; k++) {
     const next = at(now.angle + now.turn);
-    if (next.share < 0.8 * now.share) break;
+    if (next.share < Math.max(FOUND, 0.8 * now.share)) break;
     now = next;
   }
   return Math.abs(now.angle - first) < 0.75 ? first : normalizeAngle(Math.round(now.angle * 100) / 100);

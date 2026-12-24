@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { analyze, judge } from '../js/core/analyze.js';
+import { findDirection } from '../js/core/direction.js';
+import { estimateAngle } from '../js/core/image.js';
+import { rng } from '../js/core/forest.js';
+import { makeStack } from '../js/core/synthetic.js';
+
+const whole = (s) => ({ gray: s.gray, w: s.width, h: s.height, roi: { x: 0, y: 0, w: s.width, h: s.height } });
+
+test('a small excluded area inside a layer is not measured', () => {
+  const s = makeStack({ thicknessA: 30, thicknessB: 40, layers: 12 }), labels = new Uint8Array(s.width * s.height);
+  const at = (r) => r.layers.filter((l) => l.phase === 'B').sort((a, b) => Math.abs(a.center - 240) - Math.abs(b.center - 240))[0];
+  const y = Math.round(at(analyze(whole(s))).center);
+  for (let v = y - 5; v <= y + 5; v++) for (let u = 300; u < 350; u++) { labels[v * s.width + u] = 3; s.gray[v * s.width + u] = 255; }
+  const res = analyze({ ...whole(s), labels }), l = at(res);
+  assert.equal(l.samples.filter((q) => q.u >= 303 && q.u < 347).length, 0);
+  assert.ok(l.samples.length > 150, `${l.samples.length} samples`);
+  assert.equal(res.fragments, 0);
+});
+
+for (const share of [0.5, 0.38, 0.25]) {
+  test(`a layer present on ${share * 100} % of the width does not merge its neighbours`, () => {
+    const s = makeStack({ layers: 12, thicknessA: 14, thicknessB: 40, spread: 0, noise: 5 }), rand = rng(7);
+    const a = analyze(whole(s)).layers.filter((l) => l.phase === 'A'), y = a[a.length >> 1].center;
+    for (let u = 0; u < s.width; u++) if ((u % 80) / 80 >= share) for (let v = Math.round(y - 10); v <= y + 10; v++) s.gray[v * s.width + u] = 85 + 10 * rand();
+    const res = analyze(whole(s)), near = res.layers.filter((l) => Math.abs(l.center - y) < 45);
+    assert.deepEqual(near.map((l) => l.phase), ['B', 'A', 'B']);
+    assert.ok(near[1].continuity < share + 0.1, `continuity ${near[1].continuity}`);
+    for (const l of near) assert.ok(Math.abs(l.stats.median - (l.phase === 'A' ? 14 : 40)) < 1, `${l.id}: ${l.stats.median}`);
+  });
+}
+
+for (const [width, height, angle] of [[640, 240, 45], [300, 600, 30], [640, 240, 30]]) {
+  test(`complete layers in a ${width} x ${height} region tilted by ${angle} degrees are rated ok`, () => {
+    const res = analyze({ ...whole(makeStack({ width, height, angle })), angle });
+    assert.equal(res.quality.level, 'ok', JSON.stringify(res.quality));
+  });
+}
+
+test('a clean tilted region is solved by the first model, not by the fallback', () => {
+  const steps = [];
+  analyze({ ...whole(makeStack({ angle: 30 })), angle: 30 }, (value, text) => steps.push(text));
+  assert.equal(steps.filter((t) => t === 'Measuring layers').length, 1);
+});
+
+test('a result of the threshold fallback asks for a check', () => {
+  const layers = [{ coverage: 1, seen: 1 }];
+  assert.equal(judge(layers, { field: { cost: 1, margin: 0.8 } }).level, 'ok');
+  assert.equal(judge(layers, { field: null, simple: true }).level, 'check');
+  assert.equal(judge(layers, { field: null, trained: true }).level, 'ok');
+});
+
+test('the angle estimate is kept when no layers are found', () => {
+  const s = makeStack({ layers: 14, thicknessA: 8, thicknessB: 50, levelA: 105, levelB: 105, noise: 10, spread: 0.04, pores: 300 }), { gray, w, h, roi } = whole(s);
+  assert.equal(findDirection(gray, w, h, roi), estimateAngle(gray, w, h, roi));
+});
+
+test('layers on both sides of a wide damaged zone are not joined across a step', () => {
+  const s = makeStack({ layers: 20, thicknessA: 12, thicknessB: 14, spread: 0, noise: 5 }), rand = rng(3), gray = new Float32Array(s.gray.length);
+  for (let u = 0; u < s.width; u++) for (let v = 0; v < s.height; v++) {
+    gray[v * s.width + u] = u >= 220 && u < 420 ? 10 + 5 * rand() : s.gray[Math.max(0, v - (u < 420 ? 0 : 24)) * s.width + u];
+  }
+  const res = analyze({ ...whole(s), gray });
+  const mixed = res.layers.filter((l) => l.samples.some((q) => q.u < 215) && l.samples.some((q) => q.u > 425));
+  assert.equal(mixed.length, 0, `${mixed.length} of ${res.layers.length} layers join both sides`);
+});

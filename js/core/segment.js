@@ -137,7 +137,7 @@ export function segment(al, opts = {}, onProgress = null) {
     throw new Error('Paint at least one stroke for each phase, or clear all strokes to use automatic mode.');
   }
 
-  let prob, field = null;
+  let prob, field = null, threshold = false;
   if (trained || forest) {
     const F = buildFeatures(img, mask, w, h, along);
     if (trained) {
@@ -159,8 +159,9 @@ export function segment(al, opts = {}, onProgress = null) {
     if (simple) {
       const s = makeBlur(mask, w, h, along, 0.8)(img), vals = [];
       for (let i = 0; i < n; i++) if (mask[i]) vals.push(s[i]);
-      const { threshold, spread } = otsu(Float32Array.from(vals)), k = 6 / (spread || 1);
-      for (let i = 0; i < n; i++) if (mask[i]) prob[i] = 1 / (1 + Math.exp(-k * (s[i] - threshold)));
+      const cut = otsu(Float32Array.from(vals)), k = 6 / (cut.spread || 1);
+      for (let i = 0; i < n; i++) if (mask[i]) prob[i] = 1 / (1 + Math.exp(-k * (s[i] - cut.threshold)));
+      threshold = true;
     } else {
       field = layerField(patchy ? img : level, img, mask, w, h, { ...(patchy && { starts: [['flat', 4], ['flat', 16]] }), along: (3 * (opts.smoothAlong ?? 8)) / 8, ...(opts.flattenSigma > 0 && { sigma }), shading: opts.flatten !== false, ...how });
       if (field) {
@@ -172,5 +173,5 @@ export function segment(al, opts = {}, onProgress = null) {
     }
     if (opts.brightIsA === false) for (let i = 0; i < n; i++) prob[i] = 1 - prob[i];
   }
-  return { prob, mask, field, trained, forest, period: period ? period * frame.scale : null, flattenSigma: sigma * frame.scale };
+  return { prob, mask, field, simple: threshold, trained, forest, period: period ? period * frame.scale : null, flattenSigma: sigma * frame.scale };
 }
