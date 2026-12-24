@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Measure layer thickness distributions in cross-section images. Runs entirely in your browser.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'">
+<title>CrossRuler</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<header>
+  <img src="icon.svg" alt="" width="24" height="24">
+  <h1>CrossRuler</h1>
+  <span id="fileName" class="muted">No image loaded</span>
+  <span class="grow"></span>
+  <button id="saveProject" disabled>Save project</button>
+  <a href="https://github.com/ToshihiroIguchi/CrossRuler#readme" target="_blank" rel="noopener">Help</a>
+</header>
+
+<main>
+  <aside aria-label="Steps">
+    <section>
+      <h2>1. Image</h2>
+      <div class="row">
+        <button id="open" class="primary">Open image or project</button>
+        <input id="file" type="file" accept="image/*,.tif,.tiff,.json" hidden>
+      </div>
+      <div class="row">
+        <select id="sample" aria-label="Sample image">
+          <option value="">Load a sample…</option>
+          <option value="nacre">Nacre cross-section (electron microscope)</option>
+          <option value="synthetic">Synthetic stack, tilted and shaded</option>
+        </select>
+      </div>
+      <p class="hint">Files stay on your computer. PNG, JPEG and TIFF are supported; you can also drop or paste an image.</p>
+    </section>
+
+    <fieldset id="steps" disabled>
+    <section>
+      <h2>2. Scale</h2>
+      <div class="row">
+        <button data-tool="scale">Draw scale line</button>
+        <button id="detectBar">Find scale bar</button>
+      </div>
+      <div class="row">
+        <label for="barLength">Length</label>
+        <input id="barLength" type="number" min="0" step="any" placeholder="e.g. 10">
+        <select id="unit" aria-label="Unit"><option>nm</option><option selected>µm</option><option>mm</option></select>
+      </div>
+      <p id="scaleInfo" class="info" aria-live="polite"></p>
+      <details>
+        <summary>Pixel size and tilt</summary>
+        <div class="row"><label for="pixelSize">Pixel size</label><input id="pixelSize" type="number" min="0" step="any"><span class="unit"></span></div>
+        <div class="row"><label for="stretchY">Vertical stretch</label><input id="stretchY" type="number" min="0.1" max="10" step="any" value="1"></div>
+        <p class="hint">Vertical stretch multiplies all vertical distances. Use 1 / sin(θ) for a cross-section viewed at the angle θ to its surface.</p>
+      </details>
+    </section>
+
+    <section>
+      <h2>3. Region and direction</h2>
+      <div class="row">
+        <button data-tool="roi">Select region</button>
+        <button id="fullRoi">Whole image</button>
+      </div>
+      <div class="row">
+        <label for="angle">Layer angle</label>
+        <input id="angle" type="number" min="-90" max="90" step="0.1" value="0"><span>°</span>
+        <button id="autoAngle">Auto</button>
+        <button data-tool="angle">Draw</button>
+      </div>
+      <p class="hint">Leave printed legends outside the region. The dashed lines should run along the layers.</p>
+    </section>
+
+    <section>
+      <h2>4. Phases</h2>
+      <div class="row"><i class="dot a"></i><input id="nameA" value="Phase A" maxlength="40" aria-label="Name of phase A">
+        <i class="dot b"></i><input id="nameB" value="Phase B" maxlength="40" aria-label="Name of phase B"></div>
+      <div class="row tools">
+        <button data-tool="A"><i class="dot a"></i>Paint A</button>
+        <button data-tool="B"><i class="dot b"></i>Paint B</button>
+        <button data-tool="ignore"><i class="dot x"></i>Exclude</button>
+        <button data-tool="erase">Erase</button>
+      </div>
+      <div class="row"><label for="brush">Brush</label><input id="brush" type="range" min="1" max="80" value="6"><output id="brushOut">6 px</output></div>
+      <div class="row"><button id="undo" disabled>Undo</button><button id="clear" disabled>Clear strokes</button></div>
+      <p id="mode" class="info"></p>
+      <div class="row" id="autoRow"><label for="bright">Phase A is</label><select id="bright"><option value="1">brighter</option><option value="0">darker</option></select></div>
+    </section>
+
+    <section>
+      <h2>5. Analyze</h2>
+      <button id="run" class="primary wide">Analyze</button>
+      <div id="progress" hidden><progress max="1" value="0"></progress><span></span></div>
+      <p id="error" class="error" role="alert"></p>
+      <details>
+        <summary>Settings</summary>
+        <div class="row"><label for="lines">Measurement lines</label><input id="lines" type="number" min="1" max="2000" value="200"></div>
+        <div class="row"><label for="lineWidth">Line width</label><input id="lineWidth" type="number" min="1" max="201" value="5"><span>px</span></div>
+        <div class="row"><label for="minThickness">Ignore layers thinner than</label><input id="minThickness" type="number" min="1" max="500" value="3"><span>px</span></div>
+        <div class="row"><label for="smoothAlong">Smoothing along layers</label><input id="smoothAlong" type="number" min="0" max="100" value="8"><span>px</span></div>
+        <div class="row"><label><input id="flatten" type="checkbox" checked> Remove shading</label>
+          <label for="flattenSigma">radius</label><input id="flattenSigma" type="number" min="0" max="5000" placeholder="auto"><span>px</span></div>
+        <div class="row"><label><input id="blurCorrection" type="checkbox" checked> Correct for image blur</label></div>
+      </details>
+    </section>
+    </fieldset>
+  </aside>
+
+  <div id="work">
+    <div id="stage">
+      <canvas id="view" tabindex="0" aria-label="Image view"></canvas>
+      <div id="drop"><p>Drop an image here, or open one on the left.</p></div>
+      <div id="toolbar" hidden>
+        <button data-tool="pan" title="Move the image (hold Space)">Move</button>
+        <button data-tool="caliper" title="Measure a single distance">Caliper</button>
+        <span class="sep"></span>
+        <button id="zoomOut" title="Zoom out" aria-label="Zoom out">−</button>
+        <button id="fit" title="Fit to window">Fit</button>
+        <button id="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+        <span class="sep"></span>
+        <label><input id="showLines" type="checkbox" checked> Lines</label>
+        <label><input id="showClasses" type="checkbox"> Phases</label>
+        <label><input id="showStrokes" type="checkbox" checked> Strokes</label>
+      </div>
+      <div id="status" aria-live="polite"></div>
+    </div>
+
+    <section id="results" hidden aria-label="Results">
+      <div class="bar">
+        <h2>Results</h2><span id="stale" class="stale" hidden>⚠ Settings changed since this analysis. Analyze again to update.</span>
+        <span class="grow"></span>
+        <button id="csvLayers">Layers CSV</button><button id="csvAll">All measurements CSV</button><button id="png">Annotated PNG</button>
+      </div>
+      <div id="notes" class="info"></div>
+      <div class="scroll"><table id="summary"></table></div>
+      <div id="charts"></div>
+      <h3>Layers</h3>
+      <p class="hint">Clear a box to leave a layer out of the statistics. Point at a row to highlight the layer in the image.</p>
+      <div class="scroll"><table id="layers"></table></div>
+    </section>
+  </div>
+</main>
+<div id="tip" hidden></div>
+</body>
+</html>

@@ -28,6 +28,8 @@ check('heavily blurred, automatic', { blurSigma: 5, thicknessA: 14, thicknessB: 
 check('low contrast and shading, trained from strokes', { levelA: 135, levelB: 120, noise: 8, shadeX: 80, blurSigma: 1.5 },
   { labels: strokes() }, { maxBias: 0.4, maxErr: 1.2, minLayers: 18 });
 check('strokes at one side generalise across shading', { shadeX: 150, noise: 8 }, { labels: strokes(3, 60, -200) }, tol);
+check('thin layers between thick ones', { thicknessA: 4, thicknessB: 60, layers: 14, blurSigma: 1 }, {}, { ...tol, minLayers: 10 });
+check('thin layers between thick ones, shaded and noisy', { thicknessA: 6, thicknessB: 80, layers: 12, blurSigma: 1.5, shadeX: 80, noise: 12 }, {}, { maxBias: 0.3, maxErr: 0.6, minLayers: 8 });
 check('wavy layers, automatic', { waviness: 8 }, {}, { maxBias: 0.35, maxErr: 0.6, minLayers: 16 });
 
 test('interrupted layers do not inflate neighbours and lower continuity', () => {
@@ -56,6 +58,18 @@ for (const [blurSigma, noise] of [[1, 6], [3, 0], [3, 12], [5, 0], [5, 6], [5, 1
     assert.ok(Math.abs(res.blurSigma - blurSigma) < 0.35, `got ${res.blurSigma}`);
   });
 }
+
+test('blur correction does not widen the distribution when brightness varies inside layers', () => {
+  const spec = { blurSigma: 4, mottle: 10, noise: 20, levelA: 145, levelB: 110, thicknessA: 14, thicknessB: 14, layers: 28 };
+  const spread = (blurCorrection) => {
+    const v = run(spec, { options: { blurCorrection } }).res.layers.flatMap((l) => l.samples.map((q) => q.thickness));
+    const m = v.reduce((a, b) => a + b, 0) / v.length;
+    return { sd: Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length), thin: v.filter((x) => x < 6).length / v.length };
+  };
+  const off = spread(false), on = spread(true);
+  assert.ok(on.sd < 1.1 * off.sd, `SD ${on.sd} with correction, ${off.sd} without`);
+  assert.ok(on.thin < 0.03, `${on.thin} of the measurements collapsed`);
+});
 
 test('ignored areas are not measured', () => {
   const { res } = run({}, { labels: (s) => {

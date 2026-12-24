@@ -245,8 +245,28 @@ function estimateBlur(lines, minReach) {
 
 function refineAll(lines, o) {
   const sigma = o.blurCorrection ? estimateBlur(lines, o.reach) : 0;
-  for (const l of lines) refineLine(l, l.g, sigma, o.reach);
+  for (const l of lines) {
+    if (sigma > 0) {
+      refineLine(l, l.g, sigma, o.reach);
+      for (const r of l.runs) { r.start1 = r.start; r.end1 = r.end; }
+    }
+    refineLine(l, l.g, 0, o.reach);
+    for (const r of l.runs) {
+      r.shiftStart = sigma > 0 ? r.start1 - r.start : 0;
+      r.shiftEnd = sigma > 0 ? r.end1 - r.end : 0;
+    }
+  }
   return o.blurCorrection ? sigma : null;
+}
+
+/**
+ * Apply the blur correction to one layer. The bias caused by blur changes slowly along a layer, whereas the
+ * correction found on a single line amplifies noise, so its running median is used.
+ */
+function applyShift(samples, window = 15) {
+  const at = (key, i) => median(samples.slice(Math.max(0, i - window), i + window + 1).map((s) => s[key]));
+  return samples.map((s, i) => ({ ...s, start: s.start + at('shiftStart', i), end: s.end + at('shiftEnd', i) }))
+    .filter((s) => s.end > s.start);
 }
 
 const overlap = (r, s) => Math.min(r.end, s.end) - Math.max(r.start, s.start);
@@ -310,7 +330,7 @@ export function measure({ prob, mask, data, frame }, opts = {}) {
   const tracks = track(lines, Math.max(5, Math.ceil(count * 0.25)));
   const layers = [];
   for (const t of tracks) {
-    const good = t.samples.filter((s) => s.complete);
+    const good = applyShift(t.samples.filter((s) => s.complete));
     if (!good.length) continue;
     // Lines on which this layer could have been measured, judged at its nearest known position.
     let possible = 0, j = 0;

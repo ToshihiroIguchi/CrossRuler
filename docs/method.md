@@ -1,0 +1,27 @@
+# Method
+
+1. **Alignment.** The layer direction is estimated from image gradients (structure tensor) and refined by maximising the sharpness of the profile projected across the layers. The region is then resampled so that layers are horizontal. Regions above 2.5 megapixels are analysed at reduced resolution.
+2. **Shading removal.** A quadratic surface is fitted and removed, then the local mean is subtracted and the result divided by the local standard deviation. The radius follows the repeat distance of the stack and can be set by hand.
+3. **Phase separation.** Without strokes, the smoothed brightness is split by Otsu's method. With strokes, a random forest is trained on brightness at several scales, interface strength and local texture. Painted pixels always keep their label.
+4. **Measurement lines.** Evenly spaced lines cross the layers at right angles. Each line averages a few neighbouring pixels. Layers cut off by the region border or by an excluded area are not measured.
+5. **Interface position.** The original grey values are used, not the shading-corrected ones. An interface lies where the profile passes the level halfway between its two layers.
+6. **Blur correction.** Blur lowers the contrast of thin layers, which makes them look thicker than they are. One Gaussian blur width is fitted for the region by comparing a model of blurred steps with the profiles. The unblurred levels follow from that width and are used in step 5. The resulting shift is averaged along each layer with a running median, so that the correction removes the bias without widening the distribution.
+7. **Layer tracking.** Runs of one phase are linked from line to line. Where a layer is interrupted, its neighbours merge into one run; such runs are left out of the thickness statistics and lower the continuity of the interrupted layer. Tracks present on fewer than 10 % of the lines are dropped as fragments.
+
+## Reported values
+
+- **SD** covers all local measurements. **SD of layer means** covers only the variation between layers.
+- **Interface roughness** is the RMS deviation of an interface from its straight-line fit, averaged over both sides of the layer. It includes measurement noise and waviness.
+- **Continuity** is the share of measurement lines on which a layer is present.
+
+## Verification
+
+`tests/` compares results with synthetic images of exactly known thickness, covering tilt, shading, waviness, blur, low contrast, interrupted layers and reduced resolution. Typical conditions must stay within 0.2 px mean bias.
+
+## Limits
+
+- Two phases per region. Stacks with more materials need separate regions or strokes that group them.
+- Layers thinner than about 2.5 times the blur width cannot be measured reliably. The app shows a warning.
+- The blur model is Gaussian and equal everywhere. Edge brightening and interdiffused interfaces deviate from it; compare the results with the correction switched off.
+- One layer direction per region. Strongly curved stacks should be split into regions.
+- Local measurements along one layer are correlated, so their number overstates the statistical certainty.

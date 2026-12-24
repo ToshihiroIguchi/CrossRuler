@@ -8,7 +8,7 @@ import { rng } from './forest.js';
 export function makeStack({
   width = 640, height = 480, layers = 24, thicknessA = 10, thicknessB = 22, spread = 0.08, angle = 0,
   waviness = 0, levelA = 170, levelB = 90, blurSigma = 1.2, noise = 6, shadeX = 0, shadeY = 0,
-  gaps = 0, seed = 1,
+  gaps = 0, mottle = 0, seed = 1,
 } = {}) {
   const rand = rng(seed);
   const normal = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
@@ -23,6 +23,13 @@ export function makeStack({
   const phi = rand() * 6.28;
   const holes = [];
   for (let i = 1; i < layers; i += 2) if (rand() < gaps) holes[i] = [(rand() - 0.5) * width * 0.7, 6 + rand() * 25];
+  // Mottling: every layer gets its own slowly varying brightness along its length.
+  const tone = Array.from({ length: mottle ? layers : 0 }, () => Array.from({ length: 64 }, () => mottle * normal()));
+  const toneAt = (i, u) => {
+    if (!mottle) return 0;
+    const q = Math.min(62.999, Math.max(0, u / 40 + 32)), j = Math.floor(q);
+    return tone[i][j] * (1 - q + j) + tone[i][j + 1] * (q - j);
+  };
   // Gaussian blur of a step is an error function, so blurring is applied analytically.
   const erf = (x) => {
     const t = 1 / (1 + 0.3275911 * Math.abs(x));
@@ -36,16 +43,20 @@ export function makeStack({
       const dx = x - (width - 1) / 2, dy = y - (height - 1) / 2;
       const u = dx * c + dy * s;
       const v = -dx * s + dy * c + total / 2 + waviness * Math.sin(u / 60 + phi);
-      let f = 0; // fraction of phase A
+      let f = 0, extra = 0; // fraction of phase A, mottling
       if (v > -cut && v < total + cut) {
         for (let i = 1; i < layers; i += 2) {
           if (v < edges[i] - cut || v > edges[i + 1] + cut) continue;
           if (holes[i] && Math.abs(u - holes[i][0]) < holes[i][1]) continue;
           f += 0.5 * (erf((v - edges[i]) * k) - erf((v - edges[i + 1]) * k));
         }
+        for (let i = 0; mottle && i < layers; i++) {
+          if (v < edges[i] - cut || v > edges[i + 1] + cut) continue;
+          extra += 0.5 * (erf((v - edges[i]) * k) - erf((v - edges[i + 1]) * k)) * toneAt(i, u);
+        }
       }
       const shade = (shadeX * dx) / width + (shadeY * dy) / height;
-      const g = levelB + (levelA - levelB) * f + shade + noise * normal();
+      const g = levelB + (levelA - levelB) * f + extra + shade + noise * normal();
       gray[y * width + x] = g < 0 ? 0 : g > 255 ? 255 : g;
     }
   }

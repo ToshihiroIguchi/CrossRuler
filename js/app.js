@@ -1,0 +1,485 @@
+import { Viewer } from './viewer.js';
+import { rgbaToGray, frameToImage, normalizeAngle } from './core/image.js';
+import { clampRoi } from './core/analyze.js';
+import { UNITS, acrossScale, pixelSizeFromText } from './core/scale.js';
+import { summarize } from './core/stats.js';
+import { isTiff, decodeTiff } from './core/tiff.js';
+import { makeStack } from './core/synthetic.js';
+import { el, fmt, hint, histogramChart, layerChart } from './charts.js';
+import { csv, encodeLabels, decodeLabels, download } from './export.js';
+
+const $ = (id) => document.getElementById(id);
+const COLORS = { A: '#3987e5', B: '#eb6834' };
+const LABEL_RGBA = [null, [57, 135, 229, 170], [235, 104, 52, 170], [150, 150, 150, 200]];
+const VALUE = { A: 1, B: 2, ignore: 3, erase: 0 };
+
+const S = {
+  img: null, scale: null, pixel: null, roi: null, angle: 0, labels: null, undo: [], calipers: [],
+  tool: 'pan', drag: null, cursor: null, result: null, excluded: new Set(), hover: null, busy: false,
+};
+
+// ---------- worker ----------
+const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+const calls = new Map();
+let callId = 0;
+worker.onmessage = ({ data }) => {
+  const c = calls.get(data.id);
+  if (!c) return;
+  if (data.progress !== undefined) { c.onProgress?.(data.progress, data.text); return; }
+  calls.delete(data.id);
+  if (data.error) c.reject(new Error(data.error)); else c.resolve(data.result);
+};
+worker.onerror = (e) => {
+  for (const c of calls.values()) c.reject(new Error(e.message || 'The analysis worker could not start. Open the app through a web server.'));
+  calls.clear();
+};
+const ask = (type, payload, onProgress) => new Promise((resolve, reject) => {
+  calls.set(++callId, { resolve, reject, onProgress });
+  worker.postMessage({ id: callId, type, payload });
+});
+
+// ---------- loading ----------
+function fail(e) { $('error').textContent = e?.message || String(e); }
+
+async function decode(blob) {
+  const buf = await blob.arrayBuffer();
+  if (isTiff(buf)) return decodeTiff(buf);
+  let bmp;
+  try { bmp = await createImageBitmap(blob); } catch { throw new Error('This file could not be read as an image.'); }
+  const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, bmp.width, bmp.height); g.drawImage(bmp, 0, 0);
+  return { gray: rgbaToGray(g.getImageData(0, 0, bmp.width, bmp.height).data, bmp.width, bmp.height), width: bmp.width, height: bmp.height, text: '' };
+}
+
+let loading = 0;
+async function setImage({ gray, width: w, height: h, text }, name, project = null) {
+  const token = ++loading;
+  const canvas = new OffscreenCanvas(w, h), g = canvas.getContext('2d'), px = g.createImageData(w, h);
+  for (let i = 0, j = 0; i < gray.length; i++, j += 4) { px.data[j] = px.data[j + 1] = px.data[j + 2] = gray[i]; px.data[j + 3] = 255; }
+  g.putImageData(px, 0, 0);
+  const layer = new OffscreenCanvas(w, h);
+  Object.assign(S, {
+    img: { gray, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], calipers: [], scale: null, pixel: null,
+    roi: { x: 0, y: 0, w, h }, angle: 0, result: null, excluded: new Set(), hover: null, drag: null,
+  });
+  $('fileName').textContent = `${name} · ${w} × ${h} px`;
+  $('error').textContent = ''; $('drop').hidden = true; $('toolbar').hidden = false; $('steps').disabled = false; $('saveProject').disabled = false;
+  $('results').hidden = true; $('barLength').value = ''; $('pixelSize').value = ''; $('stretchY').value = 1;
+  view.setImage(w, h);
+  await ask('image', { gray, w, h });
+  if (project) applyProject(project);
+  else {
+    const size = pixelSizeFromText(text), bars = await ask('bars');
+    if (token !== loading) return;
+    if (size) {
+      $('unit').value = size < 5e-8 ? 'nm' : 'µm';
+      S.pixel = size / UNITS[$('unit').value]; S.fromFile = true;
+    }
+    if (bars.length) {
+      if (!size) S.scale = bars[0];
+      // Legends sit at the bottom; keep the bar and its text out of the default region.
+      if (bars[0].y1 > 0.8 * h) S.roi.h = Math.round(bars[0].y1 - 0.045 * h);
+    }
+    const angle = await ask('angle', { roi: S.roi });
+    if (token !== loading) return;
+    S.angle = angle;
+  }
+  setTool('pan');
+  refresh();
+}
+
+async function openFile(file) {
+  if (!file) return;
+  $('error').textContent = '';
+  try {
+    if (/\.json$/i.test(file.name) || file.type === 'application/json') {
+      const p = JSON.parse(await file.text());
+      if (p.app !== 'CrossRuler' || !/^data:image\/png;base64,/.test(p.image || '')) throw new Error('This is not a CrossRuler project file.');
+      await setImage(await decode(await (await fetch(p.image)).blob()), p.name || 'project', p);
+    } else await setImage(await decode(file), file.name || 'pasted image');
+  } catch (e) { fail(e); }
+}
+
+const OPTION_IDS = ['lines', 'lineWidth', 'minThickness', 'smoothAlong', 'flattenSigma', 'bright', 'nameA', 'nameB', 'unit', 'barLength', 'stretchY'];
+const CHECK_IDS = ['flatten', 'blurCorrection'];
+
+function applyProject(p) {
+  const okLine = (l) => l && ['x1', 'y1', 'x2', 'y2'].every((k) => Number.isFinite(l[k]));
+  if (okLine(p.scale)) S.scale = p.scale;
+  if (p.pixel > 0) S.pixel = p.pixel;
+  if (p.roi && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(p.roi[k]))) S.roi = clampRoi(p.roi, S.img.w, S.img.h);
+  if (Number.isFinite(p.angle)) S.angle = p.angle;
+  for (const id of OPTION_IDS) if (p.options?.[id] !== undefined) $(id).value = p.options[id];
+  for (const id of CHECK_IDS) if (p.options?.[id] !== undefined) $(id).checked = !!p.options[id];
+  if (Array.isArray(p.labels)) { S.labels = decodeLabels(p.labels, S.img.w * S.img.h); paintLabels(0, 0, S.img.w, S.img.h); }
+  if (Array.isArray(p.calipers)) S.calipers = p.calipers.filter(okLine);
+}
+
+$('saveProject').onclick = async () => {
+  const blob = await S.img.canvas.convertToBlob({ type: 'image/png' });
+  const image = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
+  const options = Object.fromEntries([...OPTION_IDS.map((id) => [id, $(id).value]), ...CHECK_IDS.map((id) => [id, $(id).checked])]);
+  download(`${base()}.crossruler.json`, JSON.stringify({
+    app: 'CrossRuler', version: 1, name: S.img.name, scale: S.scale, pixel: S.pixel, roi: S.roi, angle: S.angle, options,
+    calipers: S.calipers, labels: encodeLabels(S.labels), image,
+  }), 'application/json');
+};
+const base = () => S.img.name.replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'image';
+
+$('open').onclick = () => $('file').click();
+$('file').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; };
+$('sample').onchange = async (e) => {
+  const v = e.target.value;
+  e.target.value = '';
+  try {
+    if (v === 'nacre') {
+      const r = await fetch('samples/nacre.jpg');
+      if (!r.ok) throw new Error('The sample image could not be loaded.');
+      await setImage(await decode(await r.blob()), 'nacre.jpg');
+      $('barLength').value = 2; $('unit').value = 'µm'; refresh();
+    } else if (v === 'synthetic') {
+      const s = makeStack({ width: 900, height: 640, layers: 28, thicknessA: 12, thicknessB: 24, angle: 4, shadeX: 90, shadeY: 40, levelA: 150, levelB: 105, noise: 9, blurSigma: 2, gaps: 0.25 });
+      await setImage({ ...s, text: '' }, 'synthetic stack');
+    }
+  } catch (err) { fail(err); }
+};
+addEventListener('dragover', (e) => { e.preventDefault(); $('stage').classList.add('over'); });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('stage').classList.remove('over'); });
+addEventListener('drop', (e) => { e.preventDefault(); $('stage').classList.remove('over'); openFile(e.dataTransfer.files[0]); });
+addEventListener('paste', (e) => { const f = [...e.clipboardData.files][0]; if (f) openFile(f); });
+
+// ---------- scale ----------
+/** Physical size of an image pixel, or pixels when no scale is known. */
+function pixelSize() {
+  const sy = Math.max(0.01, +$('stretchY').value || 1);
+  let p = S.pixel;
+  if (!p && S.scale && +$('barLength').value > 0) {
+    p = +$('barLength').value / Math.hypot(S.scale.x2 - S.scale.x1, S.scale.y2 - S.scale.y1);
+  }
+  return p > 0 && Number.isFinite(p) ? { sx: p, sy: p * sy, unit: $('unit').value } : { sx: 1, sy, unit: 'px' };
+}
+const distance = (l, p = pixelSize()) => Math.hypot((l.x2 - l.x1) * p.sx, (l.y2 - l.y1) * p.sy);
+
+$('detectBar').onclick = async () => {
+  const bars = await ask('bars');
+  if (!bars.length) { $('scaleInfo').textContent = 'No solid scale bar found. Draw the scale line by hand.'; return; }
+  // Repeated clicks step through the candidates.
+  const i = bars.findIndex((b) => S.scale && Math.abs(b.x1 - S.scale.x1) < 0.5 && Math.abs(b.y1 - S.scale.y1) < 0.5);
+  S.scale = bars[(i + 1) % bars.length]; S.pixel = null; refresh(); $('barLength').focus();
+};
+for (const id of ['barLength', 'unit', 'stretchY']) {
+  $(id).oninput = () => {
+    if (id === 'barLength') S.pixel = null;
+    if (id === 'unit' && S.pixel && S.unit) S.pixel *= UNITS[S.unit] / UNITS[$('unit').value];
+    refresh();
+  };
+}
+$('pixelSize').onchange = () => { S.pixel = +$('pixelSize').value > 0 ? +$('pixelSize').value : null; S.fromFile = false; refresh(); };
+
+// ---------- region and angle ----------
+$('fullRoi').onclick = () => { S.roi = { x: 0, y: 0, w: S.img.w, h: S.img.h }; refresh(); };
+$('angle').onchange = () => { S.angle = normalizeAngle(+$('angle').value || 0); refresh(); };
+$('autoAngle').onclick = async () => { S.angle = await ask('angle', { roi: S.roi }); refresh(); };
+
+// ---------- tools ----------
+const HELP = {
+  pan: '', scale: 'Drag from one end of the scale bar to the other. Hold Shift for a horizontal line.', roi: 'Drag a rectangle around the layers.',
+  angle: 'Drag a line along one layer.', A: 'Paint inside a few layers of phase A.', B: 'Paint inside a few layers of phase B.',
+  ignore: 'Paint over defects or areas to leave out.', erase: 'Erase strokes.', caliper: 'Drag to measure a distance. Click without dragging to clear.',
+};
+function setTool(t) {
+  S.tool = t; view.panTool = t === 'pan';
+  document.querySelectorAll('[data-tool]').forEach((b) => { b.classList.toggle('on', b.dataset.tool === t); b.setAttribute('aria-pressed', b.dataset.tool === t); });
+  $('view').style.cursor = t === 'pan' ? 'grab' : 'crosshair';
+  $('status').textContent = HELP[t];
+  view.render();
+}
+document.querySelectorAll('[data-tool]').forEach((b) => { b.onclick = () => setTool(S.tool === b.dataset.tool ? 'pan' : b.dataset.tool); });
+
+const isBrush = () => S.tool in VALUE;
+
+function paintLabels(x0, y0, w, h) {
+  if (w <= 0 || h <= 0) return;
+  const g = S.strokes.getContext('2d'), d = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const c = LABEL_RGBA[S.labels[(y0 + y) * S.img.w + x0 + x]];
+    if (c) d.data.set(c, (y * w + x) * 4);
+  }
+  g.putImageData(d, x0, y0);
+}
+
+function stamp([xa, ya], [xb, yb]) {
+  const r = +$('brush').value / 2, { w, h } = S.img, v = VALUE[S.tool];
+  const x0 = Math.max(0, Math.ceil(Math.min(xa, xb) - r)), x1 = Math.min(w - 1, Math.floor(Math.max(xa, xb) + r));
+  const y0 = Math.max(0, Math.ceil(Math.min(ya, yb) - r)), y1 = Math.min(h - 1, Math.floor(Math.max(ya, yb) + r));
+  const dx = xb - xa, dy = yb - ya, l2 = dx * dx + dy * dy || 1;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const t = Math.min(1, Math.max(0, ((x - xa) * dx + (y - ya) * dy) / l2));
+    if ((x - xa - t * dx) ** 2 + (y - ya - t * dy) ** 2 <= r * r) S.labels[y * w + x] = v;
+  }
+  paintLabels(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+}
+
+const line = (a, b) => ({ x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
+
+const view = new Viewer($('view'), {
+  draw,
+  down(p) {
+    S.drag = { a: p, b: p };
+    if (isBrush()) {
+      S.undo.push(encodeLabels(S.labels));
+      if (S.undo.length > 30) S.undo.shift();
+      stamp(p, p);
+    }
+    view.render();
+  },
+  move(p, e) {
+    if (!S.drag) return;
+    if (isBrush()) { stamp(S.drag.b, p); S.drag.b = p; } else {
+      S.drag.b = e.shiftKey && S.tool !== 'roi' ? (Math.abs(p[0] - S.drag.a[0]) > Math.abs(p[1] - S.drag.a[1]) ? [p[0], S.drag.a[1]] : [S.drag.a[0], p[1]]) : p;
+    }
+    view.render();
+  },
+  up(p) {
+    const d = S.drag;
+    S.drag = null;
+    if (!d) return;
+    if (isBrush()) { refresh(); return; }
+    const l = line(d.a, d.b), len = Math.hypot(l.x2 - l.x1, l.y2 - l.y1);
+    if (p === null) { view.render(); return; }
+    if (S.tool === 'caliper') { if (len < 1) S.calipers = []; else S.calipers.push(l); }
+    if (len >= 3) {
+      if (S.tool === 'scale') { S.scale = l; S.pixel = null; $('barLength').focus(); }
+      if (S.tool === 'angle') S.angle = Math.round(normalizeAngle((Math.atan2(l.y2 - l.y1, l.x2 - l.x1) * 180) / Math.PI) * 100) / 100;
+      if (S.tool === 'roi') S.roi = clampRoi({ x: Math.min(l.x1, l.x2), y: Math.min(l.y1, l.y2), w: Math.abs(l.x2 - l.x1) + 1, h: Math.abs(l.y2 - l.y1) + 1 }, S.img.w, S.img.h);
+      if (S.tool !== 'caliper') setTool('pan');
+    }
+    refresh();
+  },
+  hover(p) { S.cursor = p; if (isBrush()) view.render(); },
+});
+$('view').addEventListener('pointerleave', () => { S.cursor = null; view.render(); });
+
+$('undo').onclick = undo;
+function undo() {
+  if (!S.undo.length) return;
+  S.labels = decodeLabels(S.undo.pop(), S.img.w * S.img.h);
+  paintLabels(0, 0, S.img.w, S.img.h); refresh();
+}
+$('clear').onclick = () => { S.undo.push(encodeLabels(S.labels)); S.labels.fill(0); paintLabels(0, 0, S.img.w, S.img.h); refresh(); };
+$('brush').oninput = () => { $('brushOut').textContent = `${$('brush').value} px`; };
+$('zoomIn').onclick = () => view.zoomAt(1.4);
+$('zoomOut').onclick = () => view.zoomAt(1 / 1.4);
+$('fit').onclick = () => view.fit();
+for (const id of ['showLines', 'showClasses', 'showStrokes']) $(id).onchange = () => view.render();
+
+addEventListener('keydown', (e) => {
+  if (!S.img || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (e.code === 'Space' && e.target === $('view')) { view.space = true; e.preventDefault(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { undo(); e.preventDefault(); }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = { a: 'A', b: 'B', x: 'ignore', e: 'erase', c: 'caliper', r: 'roi', s: 'scale', Escape: 'pan' }[e.key];
+  if (t) setTool(t);
+  if (e.key === '[' || e.key === ']') { $('brush').value = +$('brush').value + (e.key === ']' ? 2 : -2); $('brush').oninput(); view.render(); }
+});
+addEventListener('keyup', (e) => { if (e.code === 'Space') view.space = false; });
+
+// ---------- drawing ----------
+function segment(ctx, l, color, px, ends = true) {
+  const n = Math.atan2(l.y2 - l.y1, l.x2 - l.x1) + Math.PI / 2, c = 6 * px * Math.cos(n), s = 6 * px * Math.sin(n);
+  for (const [w, col] of [[4, '#000a'], [2, color]]) {
+    ctx.beginPath(); ctx.moveTo(l.x1, l.y1); ctx.lineTo(l.x2, l.y2);
+    if (ends) for (const [x, y] of [[l.x1, l.y1], [l.x2, l.y2]]) { ctx.moveTo(x - c, y - s); ctx.lineTo(x + c, y + s); }
+    ctx.lineWidth = w * px; ctx.strokeStyle = col; ctx.stroke();
+  }
+}
+function tag(ctx, text, x, y, px) {
+  ctx.font = `${13 * px}px system-ui, sans-serif`;
+  const w = ctx.measureText(text).width;
+  ctx.fillStyle = '#000b'; ctx.fillRect(x, y - 15 * px, w + 10 * px, 20 * px);
+  ctx.fillStyle = '#fff'; ctx.fillText(text, x + 5 * px, y);
+}
+
+function drawResult(ctx, px, highlight) {
+  const r = S.result;
+  if ($('showClasses').checked) {
+    const f = r.frame;
+    ctx.save();
+    ctx.translate(f.cx, f.cy); ctx.rotate((f.angle * Math.PI) / 180); ctx.scale(f.scale, f.scale);
+    ctx.globalAlpha = 0.35; ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(r.classCanvas, -f.w / 2, -f.h / 2); ctx.restore();
+  }
+  if (!$('showLines').checked && !highlight) return;
+  for (const l of r.layers) {
+    const on = highlight === l.id;
+    if (highlight ? !on && !$('showLines').checked : S.excluded.has(l.id)) continue;
+    ctx.beginPath();
+    for (const s of l.samples) { ctx.moveTo(...frameToImage(r.frame, s.u, s.start)); ctx.lineTo(...frameToImage(r.frame, s.u, s.end)); }
+    ctx.lineWidth = (on ? 4 : 1.5) * px; ctx.strokeStyle = COLORS[l.phase]; ctx.globalAlpha = highlight && !on ? 0.25 : 1; ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function draw(ctx, px) {
+  const { img, roi } = S;
+  if (!img) return;
+  ctx.imageSmoothingEnabled = px > 0.5;
+  ctx.drawImage(img.canvas, -0.5, -0.5);
+  ctx.fillStyle = '#0007';
+  ctx.beginPath(); ctx.rect(-0.5, -0.5, img.w, img.h); ctx.rect(roi.x - 0.5, roi.y - 0.5, roi.w, roi.h); ctx.fill('evenodd');
+  if (S.result) drawResult(ctx, px, S.hover);
+  if ($('showStrokes').checked) ctx.drawImage(S.strokes, -0.5, -0.5);
+  ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 1.5 * px; ctx.strokeRect(roi.x - 0.5, roi.y - 0.5, roi.w, roi.h);
+  // Direction guide, shown until there is a result to look at.
+  if (!S.result) {
+    const a = (S.angle * Math.PI) / 180, L = roi.w + roi.h;
+    ctx.save(); ctx.beginPath(); ctx.rect(roi.x, roi.y, roi.w, roi.h); ctx.clip(); ctx.setLineDash([8 * px, 6 * px]);
+    ctx.beginPath();
+    for (const f of [-0.25, 0, 0.25]) {
+      const o = f * Math.min(roi.w, roi.h), x = roi.x + roi.w / 2 - o * Math.sin(a), y = roi.y + roi.h / 2 + o * Math.cos(a);
+      ctx.moveTo(x - L * Math.cos(a), y - L * Math.sin(a)); ctx.lineTo(x + L * Math.cos(a), y + L * Math.sin(a));
+    }
+    ctx.stroke(); ctx.restore();
+  }
+  const p = pixelSize();
+  if (S.scale) { segment(ctx, S.scale, '#7dff9b', px); if (p.unit !== 'px' && !S.pixel) tag(ctx, `${$('barLength').value} ${p.unit}`, S.scale.x1, Math.min(S.scale.y1, S.scale.y2) - 12 * px, px); }
+  const cal = S.drag && S.tool === 'caliper' ? [...S.calipers, line(S.drag.a, S.drag.b)] : S.calipers;
+  for (const l of cal) { segment(ctx, l, '#fff', px); tag(ctx, `${fmt(distance(l, p))} ${p.unit}`, (l.x1 + l.x2) / 2 + 8 * px, (l.y1 + l.y2) / 2, px); }
+  if (S.drag && ['scale', 'angle'].includes(S.tool)) segment(ctx, line(S.drag.a, S.drag.b), S.tool === 'scale' ? '#7dff9b' : '#ffd34d', px);
+  if (S.drag && S.tool === 'roi') { const { a, b } = S.drag; ctx.setLineDash([6 * px, 4 * px]); ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])); ctx.setLineDash([]); }
+  if (S.cursor && isBrush()) { ctx.beginPath(); ctx.arc(...S.cursor, Math.max(0.5, +$('brush').value / 2), 0, 7); ctx.strokeStyle = '#fff'; ctx.lineWidth = px; ctx.stroke(); }
+}
+
+// ---------- analysis ----------
+const options = () => ({
+  lines: Math.min(2000, Math.max(1, Math.round(+$('lines').value) || 200)), lineWidth: Math.max(1, +$('lineWidth').value || 5),
+  minThickness: Math.max(1, +$('minThickness').value || 3), smoothAlong: Math.max(0, +$('smoothAlong').value || 0),
+  flatten: $('flatten').checked, flattenSigma: Math.max(0, +$('flattenSigma').value || 0),
+  blurCorrection: $('blurCorrection').checked, brightIsA: $('bright').value === '1',
+});
+/** Identifies the inputs of an analysis, to tell when a result is out of date. */
+let labelVersion = 0;
+const signature = () => JSON.stringify([S.roi, S.angle, options(), labelVersion]);
+
+$('run').onclick = async () => {
+  if (S.busy) return;
+  const token = loading, bar = $('progress');
+  S.busy = true; $('run').disabled = true; $('error').textContent = ''; bar.hidden = false;
+  const sig = signature();
+  try {
+    const labels = S.labels.some((x) => x) ? S.labels : null;
+    const r = await ask('analyze', { roi: S.roi, angle: S.angle, labels, options: options() }, (v, t) => { bar.firstElementChild.value = v; bar.lastElementChild.textContent = t; });
+    if (token !== loading) return;
+    if (!r.layers.length) throw new Error('No complete layers were found. Check the region and the layer angle, or paint a few strokes for each phase.');
+    const c = new OffscreenCanvas(r.frame.w, r.frame.h), g = c.getContext('2d'), d = g.createImageData(r.frame.w, r.frame.h);
+    r.classes.forEach((v, i) => { if (v) { const q = LABEL_RGBA[v]; d.data.set([q[0], q[1], q[2], 255], i * 4); } });
+    g.putImageData(d, 0, 0);
+    delete r.classes;
+    S.result = { ...r, classCanvas: c, signature: sig }; S.excluded = new Set(); S.hover = null;
+    $('results').hidden = false;
+    refresh();
+  } catch (e) { fail(e); } finally { S.busy = false; $('run').disabled = false; bar.hidden = true; }
+};
+
+// ---------- results ----------
+const names = () => ({ A: $('nameA').value.trim() || 'Phase A', B: $('nameB').value.trim() || 'Phase B' });
+
+function scaled() {
+  const p = pixelSize(), k = acrossScale(S.result.frame, p.sx, p.sy);
+  const layers = S.result.layers.map((l) => ({
+    id: l.id, phase: l.phase, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples,
+    values: l.samples.map((s) => s.thickness * k), ...summarize(l.samples.map((s) => s.thickness * k)),
+  }));
+  return { layers, unit: p.unit, k };
+}
+
+const head = (cells) => el('thead', {}, el('tr', {}, ...cells.map((c) => el('th', { scope: 'col' }, c))));
+const row = (cells) => el('tr', {}, ...cells.map((c) => el('td', {}, c)));
+
+function showResults() {
+  const { layers, unit } = scaled(), nm = names(), used = layers.filter((l) => !S.excluded.has(l.id));
+  const body = el('tbody'), charts = $('charts');
+  charts.replaceChildren();
+  for (const p of ['A', 'B']) {
+    const ls = used.filter((l) => l.phase === p), v = ls.flatMap((l) => l.values), s = summarize(v), m = summarize(ls.map((l) => l.mean));
+    const cont = ls.reduce((t, l) => t + l.continuity, 0) / ls.length;
+    const name = el('span', {}, el('i', { class: `dot ${p.toLowerCase()}` }), nm[p]);
+    body.append(row([name, `${ls.length}`, `${s.n}`, fmt(s.mean), fmt(s.sd), `${fmt(s.cv * 100, 3)} %`, fmt(m.sd), fmt(s.min), fmt(s.p5), fmt(s.median), fmt(s.p95), fmt(s.max), Number.isFinite(cont) ? `${(cont * 100).toFixed(1)} %` : '–']));
+    if (v.length) charts.append(histogramChart(v, nm[p], `f${p.toLowerCase()}`, unit, s.median));
+  }
+  $('summary').replaceChildren(head([`Thickness (${unit})`, 'Layers', 'Measurements', 'Mean', 'SD', 'CV', 'SD of layer means', 'Min', '5 %', 'Median', '95 %', 'Max', 'Continuity']), body);
+  if (used.length) charts.append(layerChart(used, nm, unit, highlight));
+
+  const tb = el('tbody');
+  for (const l of layers) {
+    const off = S.excluded.has(l.id), box = el('input', { type: 'checkbox', 'aria-label': `Include ${l.id}` });
+    box.checked = !off;
+    box.onchange = () => { if (box.checked) S.excluded.delete(l.id); else S.excluded.add(l.id); const i = layers.indexOf(l); showResults(); $('layers').querySelectorAll('tbody input')[i]?.focus(); view.render(); };
+    const r = row([el('label', {}, box, ` ${l.id}`), el('span', {}, el('i', { class: `dot ${l.phase.toLowerCase()}` }), nm[l.phase]), `${l.n}`, fmt(l.mean), fmt(l.sd), fmt(l.min), fmt(l.max), fmt(l.roughness, 3), `${(l.continuity * 100).toFixed(1)} %`]);
+    r.classList.toggle('off', off);
+    r.onpointerenter = () => highlight(l.id); r.onpointerleave = () => highlight(null);
+    tb.append(r);
+  }
+  $('layers').replaceChildren(head(['Layer', 'Phase', 'Measurements', `Mean (${unit})`, 'SD', 'Min', 'Max', 'Interface roughness', 'Continuity']), tb);
+  const ths = $('layers').querySelectorAll('th');
+  hint(ths[7], 'RMS deviation of the interfaces from a straight line'); hint(ths[8], 'Share of measurement lines on which the layer is present');
+
+  const r = S.result, notes = [r.trained ? 'Phases learned from your strokes.' : 'Phases separated automatically by brightness.'];
+  if (unit === 'px') notes.push('No scale is set, so lengths are in pixels.');
+  if (r.blurSigma) {
+    notes.push(`Image blur: ${fmt(r.blurSigma, 2)} px (Gaussian σ).`);
+    const thin = Math.min(...layers.map((l) => l.median)) / scaled().k;
+    if (thin < 2.5 * r.blurSigma) notes.push('⚠ Some layers are thinner than 2.5 times the blur, so their thickness is uncertain. Use a sharper or more magnified image if you can.');
+  }
+  const odd = [];
+  for (const q of ['A', 'B']) {
+    const ls = used.filter((l) => l.phase === q), mid = summarize(ls.map((l) => l.median)).median;
+    if (ls.length >= 4) odd.push(...ls.filter((l) => l.median > 2 * mid || l.median < mid / 2).map((l) => l.id));
+  }
+  if (odd.length) notes.push(`⚠ Unusual thickness: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ', …' : ''}. Clear the box in the layer table if this is not part of the stack.`);
+  if (r.fragments) notes.push(`${r.fragments} short layer fragments were left out.${r.fragments > layers.length ? ' Try more smoothing along the layers in Settings, or paint strokes.' : ''}`);
+  $('notes').textContent = notes.join(' ');
+}
+function highlight(id) { if (S.hover !== id) { S.hover = id; view.render(); } }
+
+$('csvLayers').onclick = () => {
+  const { layers, unit } = scaled(), nm = names();
+  download(`${base()}_layers.csv`, csv([['layer', 'phase', 'included', 'measurements', `mean_${unit}`, `sd_${unit}`, `min_${unit}`, `median_${unit}`, `max_${unit}`, `interface_roughness_${unit}`, 'continuity'],
+    ...layers.map((l) => [l.id, nm[l.phase], S.excluded.has(l.id) ? 'no' : 'yes', l.n, l.mean, l.sd, l.min, l.median, l.max, l.roughness, l.continuity])]), 'text/csv');
+};
+$('csvAll').onclick = () => {
+  const { layers, unit } = scaled(), nm = names(), f = S.result.frame;
+  const rows = [['layer', 'phase', 'included', `thickness_${unit}`, 'x_start_px', 'y_start_px', 'x_end_px', 'y_end_px']];
+  for (const l of layers) l.samples.forEach((s, i) => rows.push([l.id, nm[l.phase], S.excluded.has(l.id) ? 'no' : 'yes', l.values[i], ...frameToImage(f, s.u, s.start), ...frameToImage(f, s.u, s.end)]));
+  download(`${base()}_measurements.csv`, csv(rows), 'text/csv');
+};
+$('png').onclick = async () => {
+  const c = new OffscreenCanvas(S.img.w, S.img.h), g = c.getContext('2d');
+  g.translate(0.5, 0.5); g.drawImage(S.img.canvas, -0.5, -0.5);
+  drawResult(g, Math.max(0.6, S.img.w / 1600), null);
+  download(`${base()}_annotated.png`, await c.convertToBlob({ type: 'image/png' }));
+};
+
+// ---------- state to screen ----------
+function refresh() {
+  if (!S.img) return;
+  const p = pixelSize();
+  S.unit = $('unit').value;
+  $('angle').value = S.angle;
+  $('pixelSize').value = p.unit === 'px' ? '' : +p.sx.toPrecision(6);
+  document.querySelectorAll('.unit').forEach((u) => { u.textContent = `${S.unit} per px`; });
+  $('scaleInfo').textContent = p.unit !== 'px' ? `1 px = ${fmt(p.sx)} ${p.unit}${S.pixel && S.fromFile ? ' (read from the file)' : ''}`
+    : S.scale ? `Scale line: ${fmt(Math.hypot(S.scale.x2 - S.scale.x1, S.scale.y2 - S.scale.y1))} px. Enter the length it stands for.` : 'No scale yet: results will be in pixels.';
+  const has = [0, 0, 0, 0];
+  for (const v of S.labels) has[v]++;
+  $('undo').disabled = !S.undo.length; $('clear').disabled = !(has[1] || has[2] || has[3]);
+  $('mode').textContent = has[1] && has[2] ? 'Phases will be learned from your strokes.' : has[1] || has[2] ? `Now paint some of ${names()[has[1] ? 'B' : 'A']} too.` : 'No strokes: phases are split by brightness. Paint both phases if that fails.';
+  $('autoRow').hidden = !!(has[1] || has[2]);
+  let hash = 0;
+  if (has[1] || has[2] || has[3]) for (let i = 0; i < S.labels.length; i++) if (S.labels[i]) hash = (Math.imul(hash, 31) + i * 4 + S.labels[i]) | 0;
+  labelVersion = hash;
+  if (S.result) { $('stale').hidden = signature() === S.result.signature; showResults(); }
+  view.render();
+}
+for (const id of [...OPTION_IDS.filter((i) => !['barLength', 'unit', 'stretchY'].includes(i)), ...CHECK_IDS]) $(id).addEventListener('change', refresh);
+setTool('pan');

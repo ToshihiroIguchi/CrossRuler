@@ -1,0 +1,52 @@
+# CrossRuler
+
+CrossRuler measures layer thickness in cross-section images of stacked structures such as coatings, films, laminates and natural layered materials. It runs entirely in the browser: there is nothing to install and images are never uploaded.
+
+## What it does
+
+- Reads PNG, JPEG and TIFF (8/16/32 bit). The pixel size is taken from TIFF metadata when the instrument stored it in a supported form.
+- Converts pixels to real lengths from the printed scale bar, which is found automatically or drawn by hand.
+- Copes with tilted layers, uneven brightness, blur and low contrast.
+- Separates two phases by brightness, or learns them from a few brush strokes when brightness is not enough.
+- Reports the thickness distribution of each phase, statistics per layer, interface roughness and layer continuity.
+- Exports CSV tables, an annotated image and a project file that can be reopened later.
+
+## Run it
+
+Serve the folder with any static web server:
+
+```
+python -m http.server 8000
+```
+
+Then open http://localhost:8000. Opening `index.html` directly from disk does not work, because browsers block module workers there. For GitHub Pages, publish the repository root of the `main` branch.
+
+## Use it
+
+1. **Image.** Open a file, drop it on the page or paste it.
+2. **Scale.** Check that the green line covers the scale bar, then enter the length printed next to it. If the wrong bar was found, press *Find scale bar* again or draw the line yourself.
+3. **Region and direction.** Select the area to measure, without legends or surroundings. The dashed lines must run along the layers.
+4. **Phases.** Press *Analyze* first without strokes. If the phases are confused, paint a few short strokes inside layers of both phases and analyze again. *Exclude* removes defects from the measurement.
+5. **Results.** Turn on *Phases* and *Lines* above the image to check the measurement by eye. Clear the box of any layer that should not count.
+
+| Key | Action |
+|---|---|
+| A, B, X, E | Paint A, paint B, exclude, erase |
+| [ and ] | Brush size |
+| S, R, C | Scale line, region, caliper |
+| Space + drag, wheel | Move, zoom |
+| Ctrl+Z | Undo stroke |
+
+## Accuracy
+
+The method and its limits are described in [docs/method.md](docs/method.md). In short: aim for at least 5 pixels per layer, and at least 2.5 times the blur width shown with the results. Always check the overlay before using the numbers.
+
+## Development
+
+No build step and no dependencies. Tests need Node 20 or newer:
+
+```
+node --test
+```
+
+Sample image sources and licences are listed in [samples/README.md](samples/README.md).

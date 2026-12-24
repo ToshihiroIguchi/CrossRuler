@@ -29,8 +29,33 @@ export function estimatePeriod(data, mask, w, h) {
   let best = 0;
   for (let l = 4; l < max; l++) if (r[l] > best && r[l] >= r[l - 1] && r[l] >= r[l + 1]) best = r[l];
   if (best < 0.12) return null;
-  for (let l = 4; l < max; l++) if (r[l] >= 0.75 * best && r[l] >= r[l - 1] && r[l] >= r[l + 1]) return l;
+  for (let l = 4; l < max; l++) if (r[l] >= 0.5 * best && r[l] >= r[l - 1] && r[l] >= r[l + 1]) return l;
   return null;
+}
+
+/** Subtract a quadratic surface fitted to the region; the local mean alone is biased near the borders. */
+export function removeTrend(data, mask, w, h) {
+  const N = 6, M = Array.from({ length: N }, () => new Float64Array(N + 1));
+  const basis = (u, v) => { const x = (2 * u) / w - 1, y = (2 * v) / h - 1; return [1, x, y, x * x, x * y, y * y]; };
+  const step = Math.max(1, Math.floor(Math.sqrt((w * h) / 40000)));
+  for (let v = 0; v < h; v += step) for (let u = 0; u < w; u += step) {
+    if (!mask[v * w + u]) continue;
+    const b = basis(u, v), g = data[v * w + u];
+    for (let i = 0; i < N; i++) { for (let j = 0; j < N; j++) M[i][j] += b[i] * b[j]; M[i][N] += b[i] * g; }
+  }
+  for (let i = 0; i < N; i++) {
+    M[i][i] += 1e-6 * (M[0][0] + 1);
+    for (let k = 0; k < N; k++) {
+      if (k === i) continue;
+      const f = M[k][i] / M[i][i];
+      for (let j = i; j <= N; j++) M[k][j] -= f * M[i][j];
+    }
+  }
+  const c = M.map((r, i) => r[N] / r[i]), out = new Float32Array(data.length);
+  for (let v = 0, i = 0; v < h; v++) for (let u = 0; u < w; u++, i++) {
+    if (mask[i]) out[i] = data[i] - basis(u, v).reduce((t, x, k) => t + x * c[k], 0);
+  }
+  return out;
 }
 
 /** Remove slow shading: subtract the local mean and divide by the local spread. */
@@ -96,8 +121,8 @@ export function segment(al, opts = {}, onProgress = null) {
   if (labels) for (let i = 0; i < n; i++) if (labels[i] === LABEL.IGNORE) mask[i] = 0;
   const period = estimatePeriod(data, mask, w, h);
   const sigma = opts.flattenSigma > 0 ? opts.flattenSigma / frame.scale : period ? 1.2 * period : Math.max(w, h) / 4;
-  const along = Math.max(0.3, (opts.smoothAlong ?? 4) / frame.scale);
-  const img = opts.flatten === false ? data : flatten(data, mask, w, h, sigma);
+  const along = Math.max(0.3, (opts.smoothAlong ?? 8) / frame.scale);
+  const img = opts.flatten === false ? data : flatten(removeTrend(data, mask, w, h), mask, w, h, sigma);
   if (onProgress) onProgress(0.2, 'Computing features');
 
   const ids = [[], []];
