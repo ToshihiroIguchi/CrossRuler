@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze, judge } from '../js/core/analyze.js';
 import { analyzeItem } from '../js/core/batch.js';
-import { thickOuterLayers } from '../js/core/stats.js';
+import { thickOuterLayers, unusualLayers } from '../js/core/stats.js';
 import { findDirection } from '../js/core/direction.js';
 import { estimateAngle } from '../js/core/image.js';
 import { rng } from '../js/core/forest.js';
@@ -81,6 +81,8 @@ for (const [name, bright] of [['the region border', 0], ['a bright surrounding',
     assert.equal(kept.filter((l) => l.phase === 'A').length, 6);
     assert.equal(kept.filter((l) => l.phase === 'B').length, 5);
     assert.ok(kept.every((l) => l.median < 30));
+    assert.deepEqual(r.odd, r.outer); // the filter for unusual thickness covers them too
+    assert.ok(!r.warnings.some((w) => w.startsWith('Unusual')), 'they are named in one note only');
   });
 }
 
@@ -91,4 +93,11 @@ test('only outermost layers more than twice as thick as the inner ones are left 
   assert.deepEqual(thickOuterLayers(stack(20, 10, 90, 10, 20, 10, 20, 10, 20)), []); // inner layers are never left out
   assert.deepEqual(thickOuterLayers(stack(90, 10, 20, 10, 90)), []); // one inner layer is no basis for comparison
   assert.deepEqual(thickOuterLayers([]), []);
+});
+
+test('thick outermost layers do not hide an unusual inner layer in a small stack', () => {
+  const layers = [95, 10, 20, 10, 8, 10, 20, 10, 95].map((median, i) => ({ id: `L${i}`, phase: i % 2 ? 'A' : 'B', median }));
+  const outer = thickOuterLayers(layers);
+  assert.deepEqual(outer, ['L0', 'L8']);
+  assert.deepEqual(unusualLayers(layers, outer), ['L0', 'L4', 'L8']);
 });

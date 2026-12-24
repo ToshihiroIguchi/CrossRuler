@@ -447,7 +447,8 @@ function showResults() {
   if (r.hiddenThin) notes.push(`⚠ ${r.hiddenThin === 1 ? 'One continuous layer is' : `${r.hiddenThin} continuous layers are`} thinner than the limit in Settings and not measured. Clear “Ignore layers thinner than” to set the limit automatically.`);
   const outer = S.outer.filter((id) => S.excluded.has(id));
   if (outer.length) notes.push(`Thick outermost layers left out: ${outer.join(', ')}. Tick the box in the layer table to include them.`);
-  const odd = unusualLayers(used);
+  // Outermost layers left out by default still count as layers of their phase, so that small stacks are checked too.
+  const odd = unusualLayers(layers.filter((l) => !S.excluded.has(l.id) || S.outer.includes(l.id)), S.outer).filter((id) => !S.excluded.has(id));
   if (odd.length) notes.push(`⚠ Unusual thickness: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ', …' : ''}. Clear the box in the layer table if this is not part of the stack.`);
   if (r.fragments) notes.push(`${r.fragments} short layer fragments were left out.${r.fragments > layers.length ? ' Try more smoothing along the layers in Settings, or paint strokes.' : ''}`);
   $('notes').textContent = notes.join(' ');

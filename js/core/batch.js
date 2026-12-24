@@ -88,9 +88,9 @@ export function analyzeItem(img, setup) {
     const values = l.samples.map((s) => s.thickness * k);
     return { id: l.id, phase: l.phase, center: l.center, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples, values, ...summarize(values) };
   });
-  const outer = thickOuterLayers(layers), odd = unusualLayers(layers.filter((l) => !outer.includes(l.id)));
+  const outer = thickOuterLayers(layers), odd = unusualLayers(layers, outer), other = odd.filter((id) => !outer.includes(id));
   if (outer.length) warnings.push(`Thick outermost layers: ${outer.join(', ')}`);
-  if (odd.length) warnings.push(`Unusual thickness: ${odd.slice(0, 6).join(', ')}${odd.length > 6 ? ', …' : ''}`);
+  if (other.length) warnings.push(`Unusual thickness: ${other.slice(0, 6).join(', ')}${other.length > 6 ? ', …' : ''}`);
   if (r.blurSigma && Math.min(...layers.map((l) => l.median)) / k < 2.5 * r.blurSigma) warnings.push('Some layers are thin compared with the blur');
   if (r.quality.level === 'poor') warnings.push(`Low reliability: a layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region on average`);
   if (r.quality.level === 'check') warnings.push('The two phases are hard to tell apart');

@@ -19,11 +19,14 @@ export function summarize(values) {
   };
 }
 
-/** Ids of layers whose median is more than twice, or less than half, the typical median of their phase. */
-export function unusualLayers(layers) {
+/**
+ * Ids of layers whose median is more than twice, or less than half, the typical median of their phase. The thick outermost
+ * layers, given by their ids in `outer`, are always unusual and do not count as typical.
+ */
+export function unusualLayers(layers, outer = []) {
   return ['A', 'B'].flatMap((phase) => {
-    const ls = layers.filter((l) => l.phase === phase), mid = summarize(ls.map((l) => l.median)).median;
-    return ls.length < 4 ? [] : ls.filter((l) => l.median > 2 * mid || l.median < mid / 2).map((l) => l.id);
+    const ls = layers.filter((l) => l.phase === phase), mid = summarize(ls.filter((l) => !outer.includes(l.id)).map((l) => l.median)).median;
+    return ls.filter((l) => outer.includes(l.id) || (ls.length >= 4 && (l.median > 2 * mid || l.median < mid / 2))).map((l) => l.id);
   });
 }
 
