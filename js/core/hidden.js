@@ -1,75 +1,88 @@
-// Find layers that were missed: a stripe pattern inside a measured layer that continues along the stack.
+// Find stacks of fine layers that a result has missed, for example because thick surroundings took the place of the phases.
 
 const BLOCK = 20, APART = 2; // columns averaged into one profile, and the distance in blocks of compared profiles
-const MAX_LAG = 6;
-
-/** Ids of the layers that hold a pattern of at least three stripes, so that they are probably several layers. */
-export const stripedLayers = (layers, data, mask, w) => layers.filter((l) => {
-  const { r, z, count } = stripes(l.samples, data, mask, w);
-  return r > 0.3 && z > 5 && count >= 3;
-}).map((l) => l.id);
-
-/** Straight line through the centres of a layer, and how far the centres stray from it. */
-function centreLine(samples) {
-  const n = samples.length, y = samples.map((s) => (s.start + s.end) / 2);
-  let mu = 0, my = 0, uu = 0, uy = 0;
-  samples.forEach((s, i) => { mu += s.u / n; my += y[i] / n; });
-  samples.forEach((s, i) => { uu += (s.u - mu) ** 2; uy += (s.u - mu) * (y[i] - my); });
-  const slope = uu > 0 ? uy / uu : 0, at = (u) => my + slope * (u - mu);
-  const off = Float64Array.from(samples, (s, i) => Math.abs(y[i] - at(s.u))).sort();
-  return { at, stray: off[Math.floor(0.9 * (n - 1))] };
-}
+const REACH = 32; // half the height of the window in which stripes are looked for
+const NEAR = 2; // blocks on each side that are judged together
+const MIN_R = 0.4; // correlation of the profiles from which stripes are accepted
+const EDGE = 4; // rows around a known interface that are left out, because its strong signal would hide the rest
 
 /**
- * Stripes inside one layer. The interior is cut into blocks along the layer and the profiles of separate blocks are
- * compared: noise, grains and pores differ from block to block, whereas a missed layer is found in all of them.
- * The common lag allows for stripes that run at a slight angle to the layer.
- * @returns correlation of the profiles, its significance in standard deviations, and the number of stripes
+ * Cells (blocks of columns by rows) where a stripe pattern continues along the region away from the interfaces found so far.
+ * Profiles of separate blocks are compared: noise, grains and pores differ from block to block, fine layers do not.
  */
-export function stripes(samples, data, mask, w) {
-  const none = { r: 0, z: 0, count: 0 };
-  if (samples.length < 3) return none;
-  const size = Float64Array.from(samples, (s) => s.thickness).sort(), thick = size[size.length >> 2];
-  const { at, stray } = centreLine(samples);
-  const half = Math.floor(thick / 2 - Math.max(2, 0.1 * thick) - stray), n = 2 * half; // edges and their blur stay outside
-  if (half < 5) return none;
-  const slopes = new Map(), last = data.length - w;
-  const near = Math.max(3, (2 * (samples.at(-1).u - samples[0].u)) / samples.length);
-  for (let b = 0; (b + 1) * BLOCK <= w; b++) {
-    const mid = (b + 0.5) * BLOCK;
-    if (!samples.some((s) => Math.abs(s.u - mid) <= near)) continue;
-    const sum = new Float64Array(n + 1), num = new Uint16Array(n + 1);
-    for (let u = b * BLOCK; u < (b + 1) * BLOCK; u++) {
-      const top = at(u) - half, y0 = Math.floor(top), f = top - y0;
-      for (let k = 0; k <= n; k++) {
-        const i = (y0 + k) * w + u;
-        if (i < 0 || i >= last || !mask[i] || !mask[i + w]) continue;
-        sum[k] += data[i] * (1 - f) + data[i + w] * f; num[k]++;
-      }
-    }
+export function stripeMap(data, mask, w, h, layers = []) {
+  const gw = Math.floor(w / BLOCK), slope = new Float32Array(gw * h), ok = new Uint8Array(gw * h), cells = new Uint8Array(gw * h);
+  let valid = 0, hits = 0;
+  for (let b = 0; b < gw; b++) {
+    const sum = new Float64Array(h), num = new Uint16Array(h);
+    for (let v = 0; v < h; v++) for (let i = v * w + b * BLOCK, e = i + BLOCK; i < e; i++) if (mask[i]) { sum[v] += data[i]; num[v]++; }
     // Differences between rows remove slow changes of brightness.
-    if (num.every((c) => c >= BLOCK / 2)) slopes.set(b, Float64Array.from({ length: n }, (_, k) => sum[k + 1] / num[k + 1] - sum[k] / num[k]));
+    for (let v = 0; v + 1 < h; v++) if (Math.min(num[v], num[v + 1]) >= 0.75 * BLOCK) { slope[v * gw + b] = sum[v + 1] / num[v + 1] - sum[v] / num[v]; ok[v * gw + b] = 1; valid++; }
   }
-  const pairs = [...slopes].filter(([b]) => slopes.has(b + APART)).map(([b, p]) => [p, slopes.get(b + APART)]);
-  if (pairs.length < 3) return none;
-  let best = none;
-  const reach = Math.min(MAX_LAG, half >> 1);
-  for (let lag = -reach; lag <= reach; lag++) {
-    const a = Math.max(0, -lag), b = Math.min(n, n - lag), common = new Float64Array(b - a);
-    let xy = 0, xx = 0, yy = 0;
-    for (const [p, q] of pairs) for (let k = a; k < b; k++) { xy += p[k] * q[k + lag]; xx += p[k] ** 2; yy += q[k + lag] ** 2; common[k - a] += p[k] * q[k + lag]; }
-    const r = xy / Math.sqrt(xx * yy + 1e-9);
-    if (r > best.r) best = { r, z: r * Math.sqrt((pairs.length * (b - a)) / 2), lag };
+  for (const { samples } of layers) for (let b = 0; b < gw; b++) {
+    const mid = (b + 0.5) * BLOCK, s = samples.reduce((p, q) => (Math.abs(q.u - mid) < Math.abs(p.u - mid) ? q : p));
+    if (Math.abs(s.u - mid) <= BLOCK) for (const e of [s.start, s.end]) for (let v = Math.max(0, Math.round(e) - EDGE); v < Math.min(h, e + EDGE); v++) ok[v * gw + b] = 0;
   }
-  if (!best.r) return none;
-  // Stack the blocks along the stripes and count the bright and dark stripes.
-  const total = new Float64Array(n);
-  for (const [b, p] of slopes) {
-    const shift = Math.round(((b - [...slopes.keys()][slopes.size >> 1]) * best.lag) / APART);
-    for (let k = 0; k < n; k++) total[k] += p[k + shift] ?? 0;
+  const total = new Float64Array(h), xy = new Float64Array(h + 1), xx = new Float64Array(h + 1), yy = new Float64Array(h + 1), pairs = new Float64Array(h + 1);
+  for (let b = 0; b < gw; b++) {
+    for (let v = 0; v < h; v++) {
+      let p = 0, q = 0, r = 0, m = 0;
+      total[v] = 0;
+      for (let c = Math.max(0, b - NEAR); c <= Math.min(gw - 1, b + NEAR); c++) {
+        const i = v * gw + c, j = i + APART;
+        if (!ok[i]) continue;
+        total[v] += slope[i];
+        if (c + APART <= Math.min(gw - 1, b + NEAR) && ok[j]) { p += slope[i] * slope[j]; q += slope[i] ** 2; r += slope[j] ** 2; m++; }
+      }
+      xy[v + 1] = xy[v] + p; xx[v + 1] = xx[v] + q; yy[v + 1] = yy[v] + r; pairs[v + 1] = pairs[v] + m;
+    }
+    for (let v = 0; v < h; v++) {
+      const a = Math.max(0, v - REACH), z = Math.min(h, v + REACH + 1), n = pairs[z] - pairs[a];
+      if (!ok[v * gw + b] || z - a < REACH || n < 1.5 * (z - a)) continue;
+      const r = (xy[z] - xy[a]) / Math.sqrt((xx[z] - xx[a]) * (yy[z] - yy[a]) + 1e-9);
+      if (r < MIN_R || r * Math.sqrt(n / 2) < 4) continue;
+      // Bright and dark stripes alternate; a few odd edges do not make a stack.
+      let power = 0, turns = 0, sign = 0;
+      for (let k = a; k < z; k++) power += total[k] ** 2;
+      const limit = 0.5 * Math.sqrt(power / (z - a));
+      for (let k = a; k < z; k++) if (Math.abs(total[k]) > limit && Math.sign(total[k]) !== sign) { sign = Math.sign(total[k]); turns++; }
+      if (turns >= 6) { cells[v * gw + b] = 1; hits++; }
+    }
   }
-  const limit = 0.5 * Math.sqrt(total.reduce((t, x) => t + x * x, 0) / n);
-  let count = 0, sign = 0;
-  for (const x of total) if (Math.abs(x) > limit && Math.sign(x) !== sign) { sign = Math.sign(x); count++; }
-  return { r: best.r, z: best.z, count: count / 2 };
+  return { cells, gw, share: hits / Math.max(1, valid), valid };
 }
+
+/** Pixel mask of the stacks of missed layers with the share of cells where stripes show and of the region it fills; null when there are none. */
+export function hiddenStack(data, mask, w, h, layers) {
+  const { cells, gw, valid } = stripeMap(data, mask, w, h, layers), seen = new Uint8Array(cells.length), out = new Uint8Array(mask.length);
+  const middle = (list) => list.sort((a, b) => a - b)[list.length >> 1];
+  let covered = 0;
+  for (let i = 0; i < cells.length; i++) {
+    if (!cells[i] || seen[i]) continue;
+    const part = [i], top = new Array(gw).fill(Infinity), end = new Array(gw).fill(-1);
+    seen[i] = 1;
+    for (let k = 0; k < part.length; k++) {
+      const j = part[k], u = j % gw, v = (j - u) / gw;
+      top[u] = Math.min(top[u], v); end[u] = Math.max(end[u], v);
+      for (const q of [u > 0 ? j - 1 : -1, u < gw - 1 ? j + 1 : -1, j - gw, j + gw]) if (q >= 0 && q < cells.length && cells[q] && !seen[q]) { seen[q] = 1; part.push(q); }
+    }
+    const from = end.findIndex((v) => v >= 0), to = end.length - 1 - end.slice().reverse().findIndex((v) => v >= 0);
+    if (part.length < 0.05 * valid || to - from < 4) continue;
+    covered += part.length;
+    // The outline of a stack is smoothed along the layers.
+    for (let u = from * BLOCK; u < (to === gw - 1 ? w : (to + 1) * BLOCK); u++) {
+      const b = Math.min(to, Math.floor(u / BLOCK)), a = Math.max(from, b - 2), z = Math.min(to, b + 2) + 1;
+      for (let v = middle(top.slice(a, z)); v <= middle(end.slice(a, z)); v++) out[v * w + u] = mask[v * w + u];
+    }
+  }
+  if (!covered) return null;
+  const count = (m) => m.reduce((t, x) => t + (x ? 1 : 0), 0);
+  return { mask: out, share: covered / valid, fill: count(out) / count(mask) };
+}
+
+/** Ids of the layers that were laid across a stack of missed layers. */
+export const acrossStack = (layers, stack, w) => (stack ? layers.filter(({ samples }) => {
+  let n = 0, inside = 0;
+  for (const s of samples) for (let v = Math.max(0, Math.ceil(s.start)); v < s.end; v += 2) { n++; inside += stack.mask[v * w + s.u] ?? 0; }
+  return inside > 0.3 * n;
+}).map((l) => l.id) : []);

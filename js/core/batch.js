@@ -93,8 +93,9 @@ export function analyzeItem(img, setup) {
   if (other.length) warnings.push(`Unusual thickness: ${other.slice(0, 6).join(', ')}${other.length > 6 ? ', …' : ''}`);
   if (r.blurSigma && Math.min(...layers.map((l) => l.median)) / k < 2.5 * r.blurSigma) warnings.push('Some layers are thin compared with the blur');
   if (r.quality.level === 'poor') warnings.push(`Low reliability: a layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region on average`);
+  if (r.inside) warnings.push('Only the stack of fine layers was measured, without its thicker surroundings');
   const { reasons, striped } = r.quality;
-  if (reasons.includes('stripes')) warnings.push(`Layers were probably missed: thinner layers show inside ${striped.slice(0, 6).join(', ')}${striped.length > 6 ? ', …' : ''}`);
+  if (reasons.includes('stripes')) warnings.push(`Layers were probably missed: thinner layers show ${striped.length ? `inside ${striped.slice(0, 6).join(', ')}${striped.length > 6 ? ', …' : ''}` : 'where nothing was measured'}`);
   if (reasons.includes('gaps')) warnings.push(`A layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region on average`);
   if (r.quality.level === 'check' && reasons.includes('phases')) warnings.push('The two phases are hard to tell apart');
   if (r.hiddenThin) warnings.push(`Continuous layers thinner than the limit in Settings were not measured: ${r.hiddenThin}`);

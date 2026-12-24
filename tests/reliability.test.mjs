@@ -5,7 +5,7 @@ import { analyzeItem } from '../js/core/batch.js';
 import { thickOuterLayers, unusualLayers } from '../js/core/stats.js';
 import { findDirection } from '../js/core/direction.js';
 import { estimateAngle } from '../js/core/image.js';
-import { stripedLayers } from '../js/core/hidden.js';
+import { hiddenStack } from '../js/core/hidden.js';
 import { rng } from '../js/core/forest.js';
 import { makeStack } from '../js/core/synthetic.js';
 
@@ -113,34 +113,44 @@ function coveredStack(contrast, { slope = 0, noise = 6 } = {}) {
   return { gray, w, h, roi: { x: 0, y: 0, w, h } };
 }
 
-/** The dark block between the covers as one measured layer, as in a result that missed the fine layers. */
-const block = Array.from({ length: 200 }, (_, i) => ({ u: 2 * i + 1, start: 120, end: 360, thickness: 240 }));
+const flat = (s) => ({ ...s, mask: new Uint8Array(s.w * s.h).fill(1) });
 
-for (const [name, slope] of [['parallel to', 0], ['slightly tilted against', 0.04]]) {
-  test(`fine layers ${name} a measured layer are noticed`, () => {
-    const s = coveredStack(10, { slope }), mask = new Uint8Array(s.w * s.h).fill(1);
-    assert.deepEqual(stripedLayers([{ id: 'B1', samples: block }], s.gray, mask, s.w), ['B1']);
+test('a stack of fine layers is located inside its surroundings', () => {
+  const { gray, mask, w, h } = flat(coveredStack(10)), stack = hiddenStack(gray, mask, w, h, []);
+  const rows = Array.from({ length: h }, (_, v) => stack.mask[v * w + w / 2]), top = rows.indexOf(1), end = rows.lastIndexOf(1);
+  assert.ok(Math.abs(top - 120) < 12 && Math.abs(end - 360) < 12, `rows ${top} to ${end}`);
+});
+
+test('a uniform noisy region holds no hidden stack', () => {
+  const { gray, mask, w, h } = flat(coveredStack(0, { noise: 15 }));
+  assert.equal(hiddenStack(gray, mask, w, h, []), null);
+});
+
+for (const contrast of [6, 10, 20, 35]) {
+  test(`fine layers with a contrast of ${contrast} between surroundings with a contrast of 120 are measured`, () => {
+    const res = analyze(coveredStack(contrast)), fine = res.layers.filter((l) => l.center > 135 && l.center < 345).map((l) => l.stats.median);
+    if (contrast <= 10) assert.equal(res.inside, true); // stronger layers can also be found together with their surroundings
+    assert.ok(fine.length >= 41 && fine.length <= 43, `${fine.length} of 42 layers`);
+    assert.ok(fine.every((x) => Math.abs(x - 5) < 0.5), fine.map((x) => x.toFixed(1)).join(' '));
   });
 }
 
-test('a uniform noisy layer is not reported as a missed stack', () => {
-  const s = coveredStack(0, { noise: 15 }), mask = new Uint8Array(s.w * s.h).fill(1);
-  assert.deepEqual(stripedLayers([{ id: 'B1', samples: block }], s.gray, mask, s.w), []);
+test('the direction follows the stack, not its surroundings', () => {
+  const s = coveredStack(20, { slope: 0.06 }), angle = findDirection(s.gray, s.w, s.h, s.roi);
+  assert.ok(Math.abs(angle - (Math.atan(0.06) * 180) / Math.PI) < 0.5, `angle ${angle}`);
 });
 
-test('a stack whose fine layers are missed is never rated ok', () => {
-  const s = coveredStack(10), res = analyze(s), thick = res.layers.filter((l) => l.stats.median > 100);
-  assert.ok(thick.length, 'the fine layers are expected to be missed here');
-  assert.equal(res.quality.level, 'check');
-  assert.ok(res.quality.reasons.includes('stripes'));
-  assert.deepEqual(res.quality.striped, thick.map((l) => l.id));
+test('a missed stack is never rated ok', () => {
+  const quality = judge([{ seen: 1 }], { field: { cost: 1, margin: 0.8 } }, { share: 0.4 }, ['B1']);
+  assert.equal(quality.level, 'check');
+  assert.deepEqual(quality.reasons, ['stripes']);
 });
 
 for (const [name, spec] of [['pores', { pores: 350, halo: 60 }], ['mottling', { mottle: 12 }], ['strong blur', { blurSigma: 4 }], ['shading', { shadeX: 90, shadeY: 40 }], ['waviness', { waviness: 8 }]]) {
   test(`thick layers with ${name} are not taken for missed layers`, () => {
     const res = analyze(whole(makeStack({ layers: 10, thicknessA: 24, thicknessB: 60, ...spec })));
     assert.ok(res.layers.length >= 7, `${res.layers.length} layers`);
-    assert.deepEqual(res.quality.striped, []);
+    assert.ok(!res.inside && !res.quality.reasons.includes('stripes'));
   });
 }
 

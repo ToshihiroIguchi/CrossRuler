@@ -1,7 +1,7 @@
 import { alignRegion } from './image.js';
 import { segment } from './segment.js';
 import { measure } from './measure.js';
-import { stripedLayers } from './hidden.js';
+import { acrossStack, hiddenStack } from './hidden.js';
 
 export const MAX_PIXELS = 2.5e6;
 
@@ -13,14 +13,14 @@ export function clampRoi(roi, w, h) {
 /**
  * How far the result can be trusted. 'poor': most layers cannot be followed through the region; 'check': `reasons` says
  * why the result may be wrong; 'ok' otherwise. Reasons: 'phases', the phases differ so little that the labels are uncertain,
- * or the model failed and a threshold was used; 'gaps', layers are followed through part of the region only; 'stripes', the
- * layers in `striped` hold a pattern of thinner layers that were missed.
+ * or the model failed and a threshold was used; 'gaps', layers are followed through part of the region only; 'stripes', a
+ * stack of thinner layers was missed, across which the layers in `striped` were laid.
  * coverage is the mean share of lines per layer, among the lines that cross the layer inside the region.
  */
-export function judge(layers, { field, simple }, striped = []) {
+export function judge(layers, { field, simple }, stack = null, striped = []) {
   const coverage = layers.length ? layers.reduce((t, l) => t + l.seen, 0) / layers.length : 0;
   const weak = simple || (!!field && (field.cost < 1 || field.margin < 0.4));
-  const reasons = [weak && 'phases', coverage >= 0.6 && coverage < 0.75 && 'gaps', striped.length && 'stripes'].filter(Boolean);
+  const reasons = [weak && 'phases', coverage >= 0.6 && coverage < 0.75 && 'gaps', stack && 'stripes'].filter(Boolean);
   return { level: coverage < 0.6 ? 'poor' : reasons.length ? 'check' : 'ok', coverage, reasons, striped };
 }
 
@@ -29,35 +29,73 @@ const GOOD = 0.6, ENOUGH = 0.5; // shares of the region above which no other can
 /** Share of the measurable part of the region that lies inside layers followed along the stack. */
 const explained = (layers, mask, w) => (layers.reduce((t, l) => t + l.coverage * l.stats.mean, 0) * w) / Math.max(1, mask.reduce((t, m) => t + m, 0));
 
+/** Label and measure an aligned region with one variant of the model. */
+function attempt(al, { options, settings, onProgress }, field) {
+  const seg = segment(al, { ...options, field: { ...options.field, ...field } }, onProgress);
+  if (onProgress) onProgress(0.85, 'Measuring layers');
+  const result = measure({ prob: seg.prob, mask: seg.mask, data: al.data, frame: al.frame }, settings);
+  return { seg, result, share: explained(result.layers, seg.mask, al.frame.w), field };
+}
+
+/**
+ * Thick surroundings differ more from a stack than its fine layers differ from each other, so the whole stack can be
+ * labelled as one layer. Where stripes show that this happened, only the stack is solved again. The new result has to be
+ * sound, to leave few stripes and to hold at least three times as many layers as are given up with the surroundings.
+ */
+function solveStack({ result }, stack, al, how) {
+  const { w, h } = al.frame;
+  const inner = { ...al, mask: stack.mask }, lost = result.layers.length - acrossStack(result.layers, stack, w).length;
+  // Uneven brightness inside a stack can hide its layers as well, so a threshold on the flattened image comes first.
+  let best = null, top = 0;
+  for (const field of [{ cost: 1, simple: true }, { cost: 1, patchy: false }, { cost: 0.35, patchy: true }]) {
+    if (field.patchy && how.options.flatten === false) continue;
+    const got = attempt(inner, how, field), { layers } = got.result, { coverage } = judge(layers, got.seg);
+    if (layers.length < 3 * Math.max(1, lost) || coverage < GOOD || got.share < ENOUGH || coverage * got.share <= top) continue;
+    if ((hiddenStack(al.data, got.seg.mask, w, h, layers)?.share ?? 0) > 0.25) continue;
+    best = { ...got, inside: true }; top = coverage * got.share;
+    if (top > 0.7) break;
+  }
+  return best;
+}
+
 /**
  * Label and measure an aligned region. Printed text, a torn edge or another odd spot can take the place of a phase and
  * hide faint or thin layers. Such labels explain little of the region; a plain threshold is then
  * tried, and after it the model with local shading removed and with interfaces made cheaper step by step.
  */
 export function solve(al, options, settings, onProgress = null, costs = [1, 0.6, 0.35]) {
-  const attempt = (field) => {
-    const seg = segment(al, { ...options, field: { ...options.field, ...field } }, onProgress);
-    if (onProgress) onProgress(0.85, 'Measuring layers');
-    const result = measure({ prob: seg.prob, mask: seg.mask, data: al.data, frame: al.frame }, settings);
-    return { seg, result, share: explained(result.layers, seg.mask, al.frame.w), field };
-  };
-  let best = attempt({ cost: costs[0], patchy: false });
-  if (best.seg.trained || best.seg.forest || best.share > GOOD) return best;
+  const how = { options, settings, onProgress };
+  let best = attempt(al, how, { cost: costs[0], patchy: false });
+  if (best.seg.trained || best.seg.forest) return best;
+  const missed = ({ seg, result }) => hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers);
+  const stack = missed(best);
+  if (!stack && best.share > GOOD) return best;
   // Where brightness varies from patch to patch, a threshold on the flattened image can be the better description.
   // Pores and grains break its layers up, so it is trusted only if they cover most of the region.
-  const simple = attempt({ cost: costs[0], simple: true });
+  const trySimple = () => attempt(al, how, { cost: costs[0], simple: true }), coverage = ({ seg, result }) => judge(result.layers, seg).coverage;
+  let simple = null;
+  if (stack) {
+    // The layers may continue beyond the stack, so both are compared unless the stack is small; the rest then only costs time.
+    if (stack.fill > 0.3) simple = trySimple();
+    const whole = simple && simple.share > ENOUGH && !missed(simple) ? coverage(simple) : 0;
+    if (whole > 0.75) return simple;
+    const inside = solveStack(best, stack, al, how);
+    if (inside && coverage(inside) > whole + 0.1) return inside;
+    if (whole) return simple;
+  }
+  simple ??= trySimple();
   if (simple.share > ENOUGH && simple.share > 1.05 * best.share) return simple;
   if (best.share > ENOUGH) return best;
   // The other candidates are compared on a coarser grid, and the chosen one is solved again on the full grid.
   const others = costs.flatMap((cost) => [{ cost, patchy: false }, { cost, patchy: true }]).slice(1);
   for (const field of others) {
     if (field.patchy && options.flatten === false) continue;
-    const got = attempt({ ...field, columns: 120 });
+    const got = attempt(al, how, { ...field, columns: 120 });
     if (got.share > (field.cost < best.field.cost ? 1.3 : 1.05) * best.share) best = got;
     if (best.share > ENOUGH) break;
   }
   if (!best.field.columns || al.frame.w <= 180) return best;
-  const { cost, patchy } = best.field, fine = attempt({ cost, patchy });
+  const { cost, patchy } = best.field, fine = attempt(al, how, { cost, patchy });
   return fine.share > 0.8 * best.share ? fine : best;
 }
 
@@ -75,8 +113,9 @@ export function analyze({ gray, w, h, roi, angle = 0, labels = null, options = {
     refine: options.refine !== false,
     blurCorrection: options.blurCorrection !== false,
   };
-  const { seg, result } = solve(al, { ...options, forest }, settings, onProgress);
+  const { seg, result, inside = false } = solve(al, { ...options, forest }, settings, onProgress);
+  const stack = hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers);
   const classes = new Uint8Array(seg.prob.length);
   for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
-  return { ...result, quality: judge(result.layers, seg, stripedLayers(result.layers, al.data, seg.mask, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
+  return { ...result, inside, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
 }

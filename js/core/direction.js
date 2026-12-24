@@ -1,6 +1,7 @@
 // Layer direction, checked against the layers that are actually found.
 import { alignRegion, estimateAngle, normalizeAngle } from './image.js';
-import { solve } from './analyze.js';
+import { MAX_PIXELS, solve } from './analyze.js';
+import { hiddenStack } from './hidden.js';
 
 const AREA = 40000, SPAN = 12, FOUND = 0.2, SETTINGS = { lines: 80, blurCorrection: false };
 
@@ -31,6 +32,27 @@ function best(view, centre, span, step) {
 }
 
 /**
+ * Direction of a stack that covers only part of the region. Its thick surroundings can outweigh it, so tiles of the region
+ * are asked for their direction as well, and the one along which most stripes continue is taken. Null keeps `angle`.
+ */
+function stackDirection(gray, w, h, roi, angle) {
+  const scale = Math.max(1, Math.sqrt((roi.w * roi.h) / MAX_PIXELS));
+  const stripes = (deg) => { const al = alignRegion(gray, w, h, roi, deg, scale); return { deg, al, stack: hiddenStack(al.data, al.mask, al.frame.w, al.frame.h, []) }; };
+  const nx = Math.min(3, Math.floor(roi.w / 100)), ny = Math.min(3, Math.floor(roi.h / 100)), other = [];
+  for (let k = 0; k < nx * ny; k++) {
+    const tw = Math.floor(roi.w / nx), th = Math.floor(roi.h / ny);
+    const a = estimateAngle(gray, w, h, { x: roi.x + (k % nx) * tw, y: roi.y + Math.floor(k / nx) * th, w: tw, h: th });
+    if ([angle, ...other].every((b) => Math.abs(normalizeAngle(a - b)) >= 0.75)) other.push(a);
+  }
+  if (!other.length) return null;
+  const share = (s) => s.stack?.share ?? 0, now = stripes(angle);
+  const top = other.map(stripes).reduce((a, b) => (share(b) > share(a) ? b : a));
+  if (!top.stack || share(top) < 1.3 * share(now)) return null;
+  const view = { w: top.al.frame.w, h: top.al.frame.h, x: top.al.data, mask: top.stack.mask };
+  return top.deg + best(view, best(view, 0, 1.5, 0.25), 0.2, 0.05);
+}
+
+/**
  * Printed text, rows of pores or cracks can pull the estimate from the grey values off by a few degrees. The labelled
  * layers show the tilt that is left. A correction is kept only if the layers can then be followed about as well or
  * better, and cover at least the share FOUND of the region; small differences are left to the finer grey-value estimate.
@@ -48,5 +70,6 @@ export function findDirection(gray, w, h, roi) {
     if (next.share < Math.max(FOUND, 0.8 * now.share)) break;
     now = next;
   }
-  return Math.abs(now.angle - first) < 0.75 ? first : normalizeAngle(Math.round(now.angle * 100) / 100);
+  const angle = Math.abs(now.angle - first) < 0.75 ? first : now.angle;
+  return normalizeAngle(Math.round((stackDirection(gray, w, h, roi, angle) ?? angle) * 100) / 100);
 }
