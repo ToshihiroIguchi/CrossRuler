@@ -81,3 +81,16 @@ test('ignored areas are not measured', () => {
   assert.ok(![...used].some((x) => x > 303 && x < 397));
   assert.ok(res.layers.every((l) => l.continuity > 0.95));
 });
+
+const thinSpec = { thicknessA: 2.2, thicknessB: 22, spread: 0.04, blurSigma: 0.7, layers: 20 };
+check('layers thinner than 3 px are kept automatically', thinSpec, {}, { ...tol, minLayers: 16 });
+
+test('a limit that hides continuous thin layers is reported', () => {
+  const { res } = run(thinSpec, { options: { minThickness: 4 } });
+  assert.ok(res.hiddenThin >= 8, `${res.hiddenThin} hidden`);
+  assert.equal(run(thinSpec).res.hiddenThin, 0);
+});
+
+test('noise does not lower the automatic limit', () => {
+  for (const seed of [1, 2, 3]) assert.equal(run({ noise: 35, seed }).res.minThickness, 3);
+});

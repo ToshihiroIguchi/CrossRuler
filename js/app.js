@@ -364,7 +364,7 @@ function draw(ctx, px) {
 // ---------- analysis ----------
 const options = () => ({
   lines: Math.min(2000, Math.max(1, Math.round(+$('lines').value) || 200)), lineWidth: Math.max(1, +$('lineWidth').value || 5),
-  minThickness: Math.max(1, +$('minThickness').value || 3), smoothAlong: Math.max(0, +$('smoothAlong').value || 0),
+  minThickness: Math.max(0, +$('minThickness').value || 0), smoothAlong: Math.max(0, +$('smoothAlong').value || 0),
   flatten: $('flatten').checked, flattenSigma: Math.max(0, +$('flattenSigma').value || 0),
   blurCorrection: $('blurCorrection').checked, brightIsA: $('bright').value === '1',
 });
@@ -442,6 +442,7 @@ function showResults() {
     const thin = Math.min(...layers.map((l) => l.median)) / scaled().k;
     if (thin < 2.5 * r.blurSigma) notes.push('⚠ Some layers are thinner than 2.5 times the blur, so their thickness is uncertain. Use a sharper or more magnified image if you can.');
   }
+  if (r.hiddenThin) notes.push(`⚠ ${r.hiddenThin === 1 ? 'One continuous layer is' : `${r.hiddenThin} continuous layers are`} thinner than the limit in Settings and not measured. Clear “Ignore layers thinner than” to set the limit automatically.`);
   const odd = unusualLayers(used);
   if (odd.length) notes.push(`⚠ Unusual thickness: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ', …' : ''}. Clear the box in the layer table if this is not part of the stack.`);
   if (r.fragments) notes.push(`${r.fragments} short layer fragments were left out.${r.fragments > layers.length ? ' Try more smoothing along the layers in Settings, or paint strokes.' : ''}`);

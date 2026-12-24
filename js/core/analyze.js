@@ -20,7 +20,8 @@ export function analyze({ gray, w, h, roi, angle = 0, labels = null, options = {
   const result = measure({ prob: seg.prob, mask: seg.mask, data: al.data, frame: al.frame }, {
     lines: options.lines ?? 200,
     halfBand: Math.max(0, Math.round(((options.lineWidth ?? 5) / scale - 1) / 2)),
-    minThickness: Math.max(1, (options.minThickness ?? 3) / scale),
+    minThickness: options.minThickness > 0 ? Math.max(1, options.minThickness / scale) : null,
+    defaultMin: Math.max(1, 3 / scale),
     refine: options.refine !== false,
     blurCorrection: options.blurCorrection !== false,
   });

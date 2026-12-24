@@ -307,27 +307,53 @@ function track(lines, maxGap) {
 }
 
 /**
+ * Median thickness of every thin run that persists along the stack. Noise and pores also produce thin runs, but
+ * those do not continue from line to line, whereas a real thin layer is found at the same depth on most lines.
+ */
+function persistentThin(lines, limit, maxGap) {
+  const out = [];
+  for (const t of track(lines, maxGap)) {
+    const size = t.samples.filter((s) => s.complete).map((s) => s.end - s.start);
+    if (size.length < 0.5 * lines.length) continue;
+    const m = median(size);
+    if (m < limit) out.push(m);
+  }
+  return out;
+}
+
+/**
  * @returns layers ordered across the stack. Positions are in working-frame pixels, thickness in the same
- * unit; the caller applies the physical scale.
+ * unit; the caller applies the physical scale. Without opts.minThickness the limit is chosen from the image:
+ * defaultMin, or less when thinner layers persist along the stack. hiddenThin counts persistent layers below a given limit.
  */
 export function measure({ prob, mask, data, frame }, opts = {}) {
   const { w, h } = frame;
   const o = {
-    lines: 200, halfBand: 1, minThickness: 3, refine: true, blurCorrection: true, minContinuity: 0.1, ...opts,
+    lines: 200, halfBand: 1, minThickness: null, defaultMin: 3, refine: true, blurCorrection: true, minContinuity: 0.1, ...opts,
   };
-  o.reach = o.reach ?? Math.max(3, o.minThickness);
-  const count = Math.max(1, Math.min(o.lines, w)), lines = [];
-  for (let k = 0; k < count; k++) {
-    const u = Math.min(w - 1, Math.floor(((k + 0.5) * w) / count));
-    const line = scanLine(prob, data, mask, w, h, u, o);
-    if (line.runs.some((r) => r.phase)) lines.push(line);
-  }
+  const count = Math.max(1, Math.min(o.lines, w)), maxGap = Math.max(5, Math.ceil(count * 0.25));
+  const scan = (minThickness) => {
+    const found = [];
+    for (let k = 0; k < count; k++) {
+      const u = Math.min(w - 1, Math.floor(((k + 0.5) * w) / count));
+      const line = scanLine(prob, data, mask, w, h, u, { ...o, minThickness });
+      if (line.runs.some((r) => r.phase)) found.push(line);
+    }
+    return found;
+  };
+  let lines = scan(1);
   if (!lines.length) return { layers: [], lines: [] };
+  // Half the thinnest layer leaves room for its variation along the stack.
+  const thin = persistentThin(lines, o.minThickness ?? 2 * o.defaultMin, maxGap);
+  const hiddenThin = o.minThickness ? thin.length : 0;
+  o.minThickness = o.minThickness ?? Math.max(1, Math.min(o.defaultMin, ...thin.map((t) => t / 2)));
+  o.reach = o.reach ?? Math.max(3, o.minThickness);
+  if (o.minThickness > 1) lines = scan(o.minThickness);
 
   const blurSigma = o.refine ? refineAll(lines, o) : null;
   for (const l of lines) l.runs = l.runs.filter((r) => r.phase && r.end > r.start);
 
-  const tracks = track(lines, Math.max(5, Math.ceil(count * 0.25)));
+  const tracks = track(lines, maxGap);
   const layers = [];
   for (const t of tracks) {
     const good = applyShift(t.samples.filter((s) => s.complete));
@@ -355,5 +381,5 @@ export function measure({ prob, mask, data, frame }, opts = {}) {
   const no = { A: 0, B: 0 };
   const kept = layers.filter((l) => l.coverage >= o.minContinuity);
   kept.forEach((l) => { l.id = `${l.phase}${++no[l.phase]}`; });
-  return { layers: kept, lines: lines.map((l) => l.u), fragments: layers.length - kept.length, blurSigma };
+  return { layers: kept, lines: lines.map((l) => l.u), fragments: layers.length - kept.length, blurSigma, minThickness: o.minThickness, hiddenThin };
 }

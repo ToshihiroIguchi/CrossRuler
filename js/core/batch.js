@@ -90,6 +90,7 @@ export function analyzeItem(img, setup) {
   const odd = unusualLayers(layers);
   if (odd.length) warnings.push(`Unusual thickness: ${odd.slice(0, 6).join(', ')}${odd.length > 6 ? ', …' : ''}`);
   if (r.blurSigma && Math.min(...layers.map((l) => l.median)) / k < 2.5 * r.blurSigma) warnings.push('Some layers are thin compared with the blur');
+  if (r.hiddenThin) warnings.push(`Continuous layers thinner than the limit in Settings were not measured: ${r.hiddenThin}`);
   if (r.fragments > layers.length) warnings.push(`${r.fragments} layer fragments left out`);
   return { roi, angle, pixel, bar, layers, odd, frame: r.frame, blurSigma: r.blurSigma, fragments: r.fragments, warnings };
 }
