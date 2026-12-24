@@ -1,7 +1,7 @@
 import { alignRegion } from './image.js';
 import { segment } from './segment.js';
 import { measure } from './measure.js';
-import { acrossStack, hiddenStack } from './hidden.js';
+import { acrossStack, haloLayers, hiddenStack } from './hidden.js';
 
 export const MAX_PIXELS = 2.5e6;
 
@@ -27,14 +27,16 @@ export function judge(layers, { field, simple }, stack = null, striped = []) {
 const GOOD = 0.6, ENOUGH = 0.5; // shares of the region above which no other candidate, or no costly one, is tried
 
 /** Share of the measurable part of the region that lies inside layers followed along the stack. */
-const explained = (layers, mask, w) => (layers.reduce((t, l) => t + l.coverage * l.stats.mean, 0) * w) / Math.max(1, mask.reduce((t, m) => t + m, 0));
+const explained = (layers, mask, width) => (layers.reduce((t, l) => t + l.coverage * l.stats.mean, 0) * width) / Math.max(1, mask.reduce((t, m) => t + m, 0));
 
 /** Label and measure an aligned region with one variant of the model. */
 function attempt(al, { options, settings, onProgress }, field) {
   const seg = segment(al, { ...options, field: { ...options.field, ...field } }, onProgress);
   if (onProgress) onProgress(0.85, 'Measuring layers');
   const result = measure({ prob: seg.prob, mask: seg.mask, data: al.data, frame: al.frame }, settings);
-  return { seg, result, share: explained(result.layers, seg.mask, al.frame.w), field };
+  // Only lines that meet the mask are measured, so a narrow stack takes up only their part of the width.
+  const width = (result.lines.length * al.frame.w) / Math.min(settings.lines ?? 200, al.frame.w);
+  return { seg, result, share: explained(result.layers, seg.mask, width), field };
 }
 
 /**
@@ -62,13 +64,14 @@ function solveStack({ result }, stack, al, how) {
  * Label and measure an aligned region. Printed text, a torn edge or another odd spot can take the place of a phase and
  * hide faint or thin layers. Such labels explain little of the region; a plain threshold is then
  * tried, and after it the model with local shading removed and with interfaces made cheaper step by step.
+ * `options.whole` keeps to the whole region, so that shares can be compared between angles.
  */
 export function solve(al, options, settings, onProgress = null, costs = [1, 0.6, 0.35]) {
   const how = { options, settings, onProgress };
   let best = attempt(al, how, { cost: costs[0], patchy: false });
   if (best.seg.trained || best.seg.forest) return best;
   const missed = ({ seg, result }) => hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers);
-  const stack = missed(best);
+  const stack = options.whole ? null : missed(best);
   if (!stack && best.share > GOOD) return best;
   // Where brightness varies from patch to patch, a threshold on the flattened image can be the better description.
   // Pores and grains break its layers up, so it is trusted only if they cover most of the region.
@@ -77,10 +80,16 @@ export function solve(al, options, settings, onProgress = null, costs = [1, 0.6,
   if (stack) {
     // The layers may continue beyond the stack, so both are compared unless the stack is small; the rest then only costs time.
     if (stack.fill > 0.3) simple = trySimple();
-    const whole = simple && simple.share > ENOUGH && !missed(simple) ? coverage(simple) : 0;
-    if (whole > 0.75) return simple;
+    // The whole region has to gain the missed layers without losing much of what the model explained.
+    const sound = simple && simple.share > Math.max(ENOUGH, 0.8 * best.share) && simple.result.layers.length >= best.result.layers.length + 3 && !missed(simple);
+    const whole = sound ? coverage(simple) : 0;
+    // Layers beyond the stack count only if most of them are real.
+    const { w, h } = al.frame, across = sound ? acrossStack(simple.result.layers, stack, w) : [];
+    const beyond = sound ? simple.result.layers.filter((l) => !across.includes(l.id)) : [];
+    const halos = beyond.length > 0 && haloLayers(beyond, al.data, simple.seg.mask, w, h).length >= 0.5 * beyond.length;
+    if (whole > 0.75 && !halos) return simple;
     const inside = solveStack(best, stack, al, how);
-    if (inside && coverage(inside) > whole + 0.1) return inside;
+    if (inside && (halos || coverage(inside) > whole + 0.1)) return inside;
     if (whole) return simple;
   }
   simple ??= trySimple();
@@ -114,7 +123,8 @@ export function analyze({ gray, w, h, roi, angle = 0, labels = null, options = {
     blurCorrection: options.blurCorrection !== false,
   };
   const { seg, result, inside = false } = solve(al, { ...options, forest }, settings, onProgress);
-  const stack = hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers);
+  // Wider stripes are only reported: with merged rows they are found, but not located well enough to solve them alone.
+  const left = (step) => hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers, { step }), stack = left(1) ?? left(3);
   const classes = new Uint8Array(seg.prob.length);
   for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
   return { ...result, inside, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };

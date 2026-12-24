@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyze, judge } from '../js/core/analyze.js';
+import { analyze, judge, solve } from '../js/core/analyze.js';
 import { analyzeItem } from '../js/core/batch.js';
 import { thickOuterLayers, unusualLayers } from '../js/core/stats.js';
 import { findDirection } from '../js/core/direction.js';
-import { estimateAngle } from '../js/core/image.js';
+import { alignRegion, estimateAngle } from '../js/core/image.js';
 import { hiddenStack } from '../js/core/hidden.js';
 import { rng } from '../js/core/forest.js';
 import { makeStack } from '../js/core/synthetic.js';
@@ -104,10 +104,10 @@ test('thick outermost layers do not hide an unusual inner layer in a small stack
 });
 
 /** Fine layers between two thick bright covers, which outweigh the contrast inside the stack. */
-function coveredStack(contrast, { slope = 0, noise = 6 } = {}) {
-  const w = 400, h = 480, rand = rng(5), gray = new Float32Array(w * h);
+function coveredStack(contrast, { slope = 0, noise = 6, w = 400, half = 5, to = w } = {}) {
+  const h = 480, rand = rng(5), gray = new Float32Array(w * h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const inside = y >= 120 && y < 360, fine = Math.floor((y - slope * x + 400) / 5) % 2 ? contrast : 0;
+    const inside = y >= 120 && y < 360, fine = x < to && Math.floor((y - slope * x + 400) / half) % 2 ? contrast : 0;
     gray[y * w + x] = (inside ? 70 + fine : y < 60 || y >= 420 ? 70 : 190) + noise * (rand() + rand() + rand() - 1.5) * 2;
   }
   return { gray, w, h, roi: { x: 0, y: 0, w, h } };
@@ -129,11 +129,45 @@ test('a uniform noisy region holds no hidden stack', () => {
 for (const contrast of [6, 10, 20, 35]) {
   test(`fine layers with a contrast of ${contrast} between surroundings with a contrast of 120 are measured`, () => {
     const res = analyze(coveredStack(contrast)), fine = res.layers.filter((l) => l.center > 135 && l.center < 345).map((l) => l.stats.median);
-    if (contrast <= 10) assert.equal(res.inside, true); // stronger layers can also be found together with their surroundings
+    assert.equal(res.inside, true);
+    assert.ok(res.layers.every((l) => l.stats.median < 8), 'no halos beside the covers');
     assert.ok(fine.length >= 41 && fine.length <= 43, `${fine.length} of 42 layers`);
     assert.ok(fine.every((x) => Math.abs(x - 5) < 0.5), fine.map((x) => x.toFixed(1)).join(' '));
   });
 }
+
+for (const [name, spec] of [['in a region 100 px wide', { w: 100 }], ['at 1 degree to the region', { slope: Math.tan(Math.PI / 180) }], ['at 3 degrees to the region', { slope: Math.tan(Math.PI / 60) }]]) {
+  test(`fine layers ${name} are not missed`, () => {
+    const res = analyze(coveredStack(10, spec));
+    assert.equal(res.inside, true);
+    assert.ok(res.layers.length >= 41 && res.layers.length <= 50, `${res.layers.length} layers`);
+  });
+}
+
+for (const half of [14, 22, 28]) {
+  test(`missed layers of ${half} px between thick covers give a warning`, () => {
+    const w = 400, h = 700, rand = rng(5), gray = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) gray[y * w + x] = (y >= 150 && y < 550 ? 70 + (Math.floor(y / half) % 2 ? 3 : 0) : y < 60 || y >= 640 ? 70 : 190) + 12 * (rand() + rand() + rand() - 1.5);
+    const { quality } = analyze({ gray, w, h, roi: { x: 0, y: 0, w, h } });
+    assert.equal(quality.level, 'check');
+    assert.ok(quality.reasons.includes('stripes'));
+  });
+}
+
+test('the explained share of a stack narrower than the region stays within 1', () => {
+  const s = coveredStack(10, { w: 600, to: 240 }), al = alignRegion(s.gray, s.w, s.h, s.roi, 0);
+  const got = solve(al, {}, { lines: 200 });
+  assert.equal(got.inside, true);
+  assert.ok(got.share > 0.5 && got.share <= 1.05, `share ${got.share}`);
+  assert.ok(!solve(al, { whole: true }, { lines: 200 }).inside);
+});
+
+test('scratches across thick layers do not turn the direction', () => {
+  const w = 600, h = 600, rand = rng(3), gray = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) gray[y * w + x] = 80 + (Math.floor(y / 150) % 2 ? 100 : 0) + (Math.floor(x / 4) % 2 ? 20 : 0) + 10 * (rand() + rand() + rand() - 1.5);
+  const angle = findDirection(gray, w, h, { x: 0, y: 0, w, h });
+  assert.ok(Math.abs(angle) < 1, `angle ${angle}`);
+});
 
 test('the direction follows the stack, not its surroundings', () => {
   const s = coveredStack(20, { slope: 0.06 }), angle = findDirection(s.gray, s.w, s.h, s.roi);
