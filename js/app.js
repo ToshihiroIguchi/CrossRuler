@@ -2,7 +2,7 @@ import { Viewer } from './viewer.js';
 import { rgbaToGray, frameToImage, normalizeAngle } from './core/image.js';
 import { clampRoi } from './core/analyze.js';
 import { UNITS, acrossScale, pixelSizeFromText } from './core/scale.js';
-import { summarize, unusualLayers } from './core/stats.js';
+import { summarize, thickOuterLayers, unusualLayers } from './core/stats.js';
 import { isTiff, decodeTiff } from './core/tiff.js';
 import { makeStack } from './core/synthetic.js';
 import { el, fmt, hint, histogramChart, layerChart } from './charts.js';
@@ -386,7 +386,7 @@ $('run').onclick = async () => {
     r.classes.forEach((v, i) => { if (v) { const q = LABEL_RGBA[v]; d.data.set([q[0], q[1], q[2], 255], i * 4); } });
     g.putImageData(d, 0, 0);
     delete r.classes;
-    S.result = { ...r, classCanvas: c, signature: sig }; S.excluded = new Set(); S.hover = null;
+    S.result = { ...r, classCanvas: c, signature: sig }; S.outer = thickOuterLayers(scaled().layers); S.excluded = new Set(S.outer); S.hover = null;
     $('results').hidden = false;
     refresh();
   } catch (e) { fail(e); } finally { S.busy = false; $('run').disabled = false; $('batchOpen').disabled = false; bar.hidden = true; }
@@ -445,6 +445,8 @@ function showResults() {
   if (r.quality.level === 'poor') notes.push(`⚠ Low reliability: on average a layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region. Compare the overlay with the image, choose a region with continuous layers, or paint strokes.`);
   if (r.quality.level === 'check') notes.push('⚠ The two phases are hard to tell apart in this image. Compare the overlay with the image, or paint strokes.');
   if (r.hiddenThin) notes.push(`⚠ ${r.hiddenThin === 1 ? 'One continuous layer is' : `${r.hiddenThin} continuous layers are`} thinner than the limit in Settings and not measured. Clear “Ignore layers thinner than” to set the limit automatically.`);
+  const outer = S.outer.filter((id) => S.excluded.has(id));
+  if (outer.length) notes.push(`Thick outermost layers left out: ${outer.join(', ')}. Tick the box in the layer table to include them.`);
   const odd = unusualLayers(used);
   if (odd.length) notes.push(`⚠ Unusual thickness: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ', …' : ''}. Clear the box in the layer table if this is not part of the stack.`);
   if (r.fragments) notes.push(`${r.fragments} short layer fragments were left out.${r.fragments > layers.length ? ' Try more smoothing along the layers in Settings, or paint strokes.' : ''}`);

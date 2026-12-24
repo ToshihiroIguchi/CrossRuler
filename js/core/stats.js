@@ -27,6 +27,18 @@ export function unusualLayers(layers) {
   });
 }
 
+/**
+ * Ids of the outermost layers that are more than twice as thick as is typical of their phase. These usually enclose the
+ * stack rather than belong to it. `layers` is ordered across the stack; the layers at both ends do not count as typical.
+ */
+export function thickOuterLayers(layers) {
+  const inner = layers.slice(1, -1);
+  return [layers[0], layers.at(-1)].filter((l) => {
+    const same = inner.filter((x) => x.phase === l?.phase);
+    return same.length >= 2 && l.median > 2 * summarize(same.map((x) => x.median)).median;
+  }).map((l) => l.id);
+}
+
 export function niceStep(raw) {
   const p = 10 ** Math.floor(Math.log10(raw)), m = raw / p;
   return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;

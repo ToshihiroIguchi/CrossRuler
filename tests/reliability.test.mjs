@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze, judge } from '../js/core/analyze.js';
+import { analyzeItem } from '../js/core/batch.js';
+import { thickOuterLayers } from '../js/core/stats.js';
 import { findDirection } from '../js/core/direction.js';
 import { estimateAngle } from '../js/core/image.js';
 import { rng } from '../js/core/forest.js';
@@ -64,4 +66,29 @@ test('layers on both sides of a wide damaged zone are not joined across a step',
   const res = analyze({ ...whole(s), gray });
   const mixed = res.layers.filter((l) => l.samples.some((q) => q.u < 215) && l.samples.some((q) => q.u > 425));
   assert.equal(mixed.length, 0, `${mixed.length} of ${res.layers.length} layers join both sides`);
+});
+
+for (const [name, bright] of [['the region border', 0], ['a bright surrounding', 80]]) {
+  test(`thick outermost layers that end at ${name} are left out`, () => {
+    const s = makeStack({ layers: 13 });
+    s.gray.forEach((v, i) => { const y = Math.floor(i / s.width); if (y < 40 || y >= 440) s.gray[i] = v + bright; });
+    const region = { x: 0, y: 0, w: s.width, h: s.height };
+    const r = analyzeItem({ gray: s.gray, w: s.width, h: s.height, text: '' }, {
+      ref: { w: s.width, h: s.height }, roi: region, angle: 0, forest: null, workScale: 0, options: {},
+      scaling: { mode: 'same', pixel: 1, unit: 'px', barLength: 0, stretchY: 1 },
+    });
+    const kept = r.layers.filter((l) => !r.outer.includes(l.id));
+    assert.equal(kept.filter((l) => l.phase === 'A').length, 6);
+    assert.equal(kept.filter((l) => l.phase === 'B').length, 5);
+    assert.ok(kept.every((l) => l.median < 30));
+  });
+}
+
+test('only outermost layers more than twice as thick as the inner ones are left out', () => {
+  const stack = (...medians) => medians.map((median, i) => ({ id: `L${i}`, phase: i % 2 ? 'A' : 'B', median }));
+  assert.deepEqual(thickOuterLayers(stack(90, 10, 20, 10, 20, 10, 90)), ['L0', 'L6']);
+  assert.deepEqual(thickOuterLayers(stack(39, 10, 20, 10, 20, 10, 41)), ['L6']);
+  assert.deepEqual(thickOuterLayers(stack(20, 10, 90, 10, 20, 10, 20, 10, 20)), []); // inner layers are never left out
+  assert.deepEqual(thickOuterLayers(stack(90, 10, 20, 10, 90)), []); // one inner layer is no basis for comparison
+  assert.deepEqual(thickOuterLayers([]), []);
 });

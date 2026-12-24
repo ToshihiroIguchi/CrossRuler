@@ -4,7 +4,7 @@ import { findDirection } from './direction.js';
 import { analyze, clampRoi } from './analyze.js';
 import { LABEL } from './segment.js';
 import { UNITS, acrossScale, detectScaleBars, pixelSizeFromText } from './scale.js';
-import { summarize, unusualLayers } from './stats.js';
+import { summarize, thickOuterLayers, unusualLayers } from './stats.js';
 
 const matchingBar = (bars, length) => bars.find((b) => Math.abs(b.length / length - 1) < 0.02);
 
@@ -88,14 +88,15 @@ export function analyzeItem(img, setup) {
     const values = l.samples.map((s) => s.thickness * k);
     return { id: l.id, phase: l.phase, center: l.center, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples, values, ...summarize(values) };
   });
-  const odd = unusualLayers(layers);
+  const outer = thickOuterLayers(layers), odd = unusualLayers(layers.filter((l) => !outer.includes(l.id)));
+  if (outer.length) warnings.push(`Thick outermost layers: ${outer.join(', ')}`);
   if (odd.length) warnings.push(`Unusual thickness: ${odd.slice(0, 6).join(', ')}${odd.length > 6 ? ', …' : ''}`);
   if (r.blurSigma && Math.min(...layers.map((l) => l.median)) / k < 2.5 * r.blurSigma) warnings.push('Some layers are thin compared with the blur');
   if (r.quality.level === 'poor') warnings.push(`Low reliability: a layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region on average`);
   if (r.quality.level === 'check') warnings.push('The two phases are hard to tell apart');
   if (r.hiddenThin) warnings.push(`Continuous layers thinner than the limit in Settings were not measured: ${r.hiddenThin}`);
   if (r.fragments > layers.length) warnings.push(`${r.fragments} layer fragments left out`);
-  return { roi, angle, pixel, bar, layers, odd, frame: r.frame, blurSigma: r.blurSigma, fragments: r.fragments, warnings };
+  return { roi, angle, pixel, bar, layers, outer, odd, frame: r.frame, blurSigma: r.blurSigma, fragments: r.fragments, warnings };
 }
 
 /** Statistics of one phase over a set of layers. */

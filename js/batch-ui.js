@@ -8,11 +8,12 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
   let items = [], unit = 'px', stop = false, running = false;
   let shownNames = '', totalAt = 0, totalCost = 0;
 
-  const kept = (it) => (it.result ? it.result.layers.filter((l) => !($('batchSkipOdd').checked && it.result.odd.includes(l.id))) : []);
+  const skipped = ({ outer, odd }, id) => ($('batchSkipOuter').checked && outer.includes(id)) || ($('batchSkipOdd').checked && odd.includes(id));
+  const kept = (it) => (it.result ? it.result.layers.filter((l) => !skipped(it.result, l.id)) : []);
   /** Statistics of one image and phase, kept because the table is redrawn after every image. */
   const stats = (it, p) => {
     if (!it.result) return phaseStats([], p); // not measured yet, so nothing to keep
-    const key = p + $('batchSkipOdd').checked;
+    const key = [p, $('batchSkipOuter').checked, $('batchSkipOdd').checked].join();
     it.stats ??= {};
     return (it.stats[key] ??= phaseStats(kept(it), p));
   };
@@ -152,6 +153,6 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
   $('batchFiles').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; start(f); };
   $('batchStop').onclick = () => { stop = true; };
   $('batchClear').onclick = () => { clear(); $('batch').hidden = true; };
-  $('batchSkipOdd').onchange = show;
+  $('batchSkipOuter').onchange = $('batchSkipOdd').onchange = show;
   return { start, rename: () => { if (items.length && JSON.stringify(names()) !== shownNames) show(); } };
 }
