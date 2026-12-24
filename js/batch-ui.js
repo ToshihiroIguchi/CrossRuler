@@ -6,8 +6,16 @@ import { csv, download } from './export.js';
 
 export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
   let items = [], unit = 'px', stop = false, running = false;
+  let shownNames = '', totalAt = 0, totalCost = 0;
 
   const kept = (it) => (it.result ? it.result.layers.filter((l) => !($('batchSkipOdd').checked && it.result.odd.includes(l.id))) : []);
+  /** Statistics of one image and phase, kept because the table is redrawn after every image. */
+  const stats = (it, p) => {
+    if (!it.result) return phaseStats([], p); // not measured yet, so nothing to keep
+    const key = p + $('batchSkipOdd').checked;
+    it.stats ??= {};
+    return (it.stats[key] ??= phaseStats(kept(it), p));
+  };
   const used = () => items.filter((it) => it.result && it.on);
 
   async function picture(img, r) {
@@ -35,14 +43,14 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
     if (!files.length || busy.get()) return;
     $('batchError').textContent = '';
     const s = setup();
-    busy.set(true); running = true; stop = false;
+    busy.set(true); running = true; stop = false; totalCost = 0; // redraw the totals at once
     try {
-      await ask('prepare', s);
+      const { trained } = await ask('prepare', s);
       clear();
       unit = s.scaling.unit;
       items = files.map((f) => ({ name: f.name, on: true, state: 'Waiting' }));
       $('batch').hidden = false;
-      $('batchSetup').textContent = [`Setup from ${s.reference}`, s.labels ? 'phases learned from its strokes' : 'phases split by brightness',
+      $('batchSetup').textContent = [`Setup from ${s.reference}`, trained ? 'phases learned from its strokes' : 'phases split by brightness',
         s.scaling.mode === 'each' ? 'scale read from each image' : unit === 'px' ? 'no scale, lengths in pixels' : `1 px = ${fmt(s.scaling.pixel)} ${unit}`,
         s.angle === null ? 'angle estimated for each image' : `angle ${s.angle}°`].join(' · ');
       show();
@@ -56,7 +64,7 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
             it.result = await ask('item', { gray: img.gray, w: img.width, h: img.height, text: img.text });
             it.state = '';
           } catch (e) { it.state = e.message; it.failed = true; }
-          it.url = await picture(img, it.result);
+          try { it.url = await picture(img, it.result); } catch (e) { it.result?.warnings.push(`No picture could be made (${e.message})`); }
         } catch (e) { it.state = e.message; it.failed = true; }
         show();
       }
@@ -69,6 +77,18 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
 
   function status(i) { $('batchProgress').textContent = `Measuring ${i + 1} of ${items.length}…`; }
 
+  function showTotals(nm, head, phase) {
+    const t0 = performance.now(), total = el('tbody'), sets = used().map(kept);
+    $('batchCharts').replaceChildren();
+    for (const p of ['A', 'B']) {
+      const c = combine(sets, p);
+      total.append(el('tr', {}, ...[phase(p), c.images, c.layers, c.n, fmt(c.mean), fmt(c.sd), `${fmt(c.cv * 100, 3)} %`, fmt(c.p5), fmt(c.median), fmt(c.p95), fmt(c.meanOfImages), fmt(c.sdBetweenImages)].map((x) => el('td', {}, x instanceof Node ? x : String(x)))));
+      if (c.n) $('batchCharts').append(histogramChart(sets.flat().filter((l) => l.phase === p).flatMap((l) => l.values), nm[p], `f${p.toLowerCase()}`, unit, c.median));
+    }
+    $('batchTotal').replaceChildren(head([`Thickness (${unit})`, 'Images', 'Layers', 'Measurements', 'Mean', 'SD', 'CV', '5 %', 'Median', '95 %', 'Mean of images', 'SD between images']), total);
+    totalAt = performance.now(); totalCost = totalAt - t0;
+  }
+
   function show() {
     const nm = names(), ok = items.filter((it) => it.result).length, bad = items.filter((it) => it.failed).length;
     if (!running) $('batchProgress').textContent = `${ok} of ${items.length} images measured${bad ? `, ${bad} failed` : ''}`;
@@ -78,14 +98,10 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
     const head = (cells) => el('thead', {}, el('tr', {}, ...cells.map((c) => el('th', { scope: 'col' }, c))));
     const phase = (p) => el('span', {}, el('i', { class: `dot ${p.toLowerCase()}` }), nm[p]);
     const pct = (x) => (Number.isFinite(x) ? `${(x * 100).toFixed(1)} %` : '–');
-    const total = el('tbody'), sets = used().map(kept);
-    $('batchCharts').replaceChildren();
-    for (const p of ['A', 'B']) {
-      const c = combine(sets, p);
-      total.append(el('tr', {}, ...[phase(p), c.images, c.layers, c.n, fmt(c.mean), fmt(c.sd), `${fmt(c.cv * 100, 3)} %`, fmt(c.p5), fmt(c.median), fmt(c.p95), fmt(c.meanOfImages), fmt(c.sdBetweenImages)].map((x) => el('td', {}, x instanceof Node ? x : String(x)))));
-      if (c.n) $('batchCharts').append(histogramChart(sets.flat().filter((l) => l.phase === p).flatMap((l) => l.values), nm[p], `f${p.toLowerCase()}`, unit, c.median));
-    }
-    $('batchTotal').replaceChildren(head([`Thickness (${unit})`, 'Images', 'Layers', 'Measurements', 'Mean', 'SD', 'CV', '5 %', 'Median', '95 %', 'Mean of images', 'SD between images']), total);
+    // Pooling all measurements gets slow with many images, so limit its share of the time while measuring.
+    const renamed = JSON.stringify(nm) !== shownNames;
+    shownNames = JSON.stringify(nm);
+    if (!running || renamed || performance.now() - totalAt > 10 * totalCost) showTotals(nm, head, phase);
 
     const body = el('tbody');
     items.forEach((it, i) => {
@@ -94,10 +110,10 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
       box.onchange = () => { it.on = box.checked; show(); $('batchTable').querySelectorAll('tbody input')[i]?.focus(); };
       const pic = it.url ? el('button', { class: 'pic', 'aria-label': `Show ${it.name}` }, el('img', { src: it.url, alt: '' })) : '';
       if (it.url) pic.onclick = () => { $('previewName').textContent = it.name; $('previewImg').src = it.url; $('preview').showModal(); };
-      const a = phaseStats(kept(it), 'A'), b = phaseStats(kept(it), 'B'), r = it.result;
+      const a = stats(it, 'A'), b = stats(it, 'B'), r = it.result;
       const cells = [];
       for (const s of [a, b]) cells.push(...(r ? [String(s.layers), fmt(s.mean), fmt(s.sd), pct(s.continuity)] : ['', '', '', '']));
-      cells.push(r ? `${r.angle}°` : '', r && unit !== 'px' ? fmt(r.pixel) : '');
+      cells.push(r ? `${+r.angle.toFixed(2)}°` : '', r && unit !== 'px' ? fmt(r.pixel) : '');
       const note = r ? r.warnings.map((w) => `⚠ ${w}`).join('. ') : `${it.failed ? '✕ ' : ''}${it.state}`;
       const tr = el('tr', {}, el('td', {}, el('label', {}, box, ` ${it.name}`)), el('td', {}, pic), el('td', { class: 'note' }, note), ...cells.map((c) => el('td', {}, c)));
       tr.classList.toggle('off', !it.on || !r);
@@ -113,7 +129,7 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
     for (const it of items) {
       if (!it.result) { rows.push([it.name, 'no', ...new Array(13).fill(''), it.state]); continue; }
       for (const p of ['A', 'B']) {
-        const s = phaseStats(kept(it), p), r = it.result;
+        const s = stats(it, p), r = it.result;
         rows.push([it.name, it.on ? 'yes' : 'no', nm[p], s.layers, s.n, s.mean, s.sd, s.min, s.median, s.max, s.sdLayerMeans, s.continuity, r.angle, r.pixel, r.blurSigma ?? '', r.warnings.join('; ')]);
       }
     }
@@ -137,5 +153,5 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
   $('batchStop').onclick = () => { stop = true; };
   $('batchClear').onclick = () => { clear(); $('batch').hidden = true; };
   $('batchSkipOdd').onchange = show;
-  return { start, rename: () => { if (items.length) show(); } };
+  return { start, rename: () => { if (items.length && JSON.stringify(names()) !== shownNames) show(); } };
 }

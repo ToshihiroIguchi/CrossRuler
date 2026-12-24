@@ -1,5 +1,5 @@
 import { analyze } from './core/analyze.js';
-import { analyzeItem, referenceBar } from './core/batch.js';
+import { analyzeItem, prepareSetup } from './core/batch.js';
 import { estimateAngle } from './core/image.js';
 import { detectScaleBars } from './core/scale.js';
 
@@ -15,10 +15,8 @@ onmessage = ({ data: { id, type, payload } }) => {
       result = analyze({ ...img, ...payload }, (value, text) => postMessage({ id, progress: value, text }));
       delete result.forest;
     } else if (type === 'prepare') {
-      // Train on the current image once; the classifier then stays here for all batch items.
-      const { labels, ...rest } = payload;
-      const r = labels ? analyze({ ...img, roi: rest.roi, angle: rest.refAngle, labels, options: rest.options }) : null;
-      setup = { ...rest, scaling: { ...rest.scaling, refBar: referenceBar(img, rest.scaling) }, forest: r?.forest ?? null, workScale: r?.forest ? r.frame.scale : 0, ref: { w: img.w, h: img.h } };
+      setup = prepareSetup(img, payload); // stays here for all batch items
+      result = { trained: !!setup.forest };
     } else if (type === 'item') {
       result = analyzeItem(payload, setup);
     }

@@ -1,6 +1,7 @@
 // Apply the setup of one reference image to further images.
-import { estimateAngle } from './image.js';
+import { estimateAngle, normalizeAngle } from './image.js';
 import { analyze, clampRoi } from './analyze.js';
+import { LABEL } from './segment.js';
 import { UNITS, acrossScale, detectScaleBars, pixelSizeFromText } from './scale.js';
 import { summarize, unusualLayers } from './stats.js';
 
@@ -12,8 +13,31 @@ export function referenceBar(img, { barLength, pixel, unit }) {
   return matchingBar(detectScaleBars(img.gray, img.w, img.h), barLength / pixel)?.length ?? null;
 }
 
+/** Train on the reference image once. `payload` holds roi, refAngle, angle, labels, options and scaling. */
+export function prepareSetup(img, payload) {
+  const { labels, roi, refAngle, options } = payload;
+  let forest = null, workScale = 0;
+  if (labels?.some((v) => v === LABEL.A || v === LABEL.B)) {
+    const r = analyze({ gray: img.gray, w: img.w, h: img.h, roi, angle: refAngle, labels, options });
+    if (!r.trained) throw new Error('The phase strokes lie outside the region. Paint inside it, or clear the strokes to split the phases by brightness.');
+    forest = r.forest; workScale = r.frame.scale;
+  }
+  return { ...payload, scaling: { ...payload.scaling, refBar: referenceBar(img, payload.scaling) }, forest, workScale, ref: { w: img.w, h: img.h, gray: img.gray } };
+}
+
+const isReference = (img, ref) => !!ref.gray && img.w === ref.w && img.h === ref.h && img.gray.every((v, i) => v === ref.gray[i]);
+
+/** Notes on a detected scale bar that may be another line in the image. */
+function checkBar(bars, roi, { barLength, refPixel, unit }, warnings) {
+  const [bar, next] = bars, pixel = barLength / bar.length;
+  if (refPixel && Math.abs(pixel / refPixel - 1) < 0.02) return; // confirmed by the reference
+  if (refPixel) warnings.push(`The scale bar gives ${+pixel.toPrecision(4)} ${unit} per px, but the reference image has ${+refPixel.toPrecision(4)}: check in the picture that the green line marks the scale bar`);
+  if (bar.y1 >= roi.y && bar.y1 < roi.y + roi.h && bar.x2 > roi.x && bar.x1 < roi.x + roi.w) warnings.push('The line taken as the scale bar lies inside the measured region');
+  if (next && next.score > 0.6 * bar.score && Math.abs(next.length / bar.length - 1) > 0.02) warnings.push('Several lines could be the scale bar');
+}
+
 /** Pixel size of one image in the unit of the setup, following the chosen scaling mode. */
-function itemPixel(img, scaling, warnings) {
+function itemPixel(img, roi, scaling, warnings) {
   const { mode, pixel, unit, barLength } = scaling;
   const meta = pixelSizeFromText(img.text), fromFile = meta && UNITS[unit] ? meta / UNITS[unit] : null;
   if (mode === 'same') {
@@ -30,15 +54,17 @@ function itemPixel(img, scaling, warnings) {
   }
   if (fromFile) return { pixel: fromFile, bar: null };
   if (!(barLength > 0)) throw new Error('No pixel size in the file, and no scale bar length was entered.');
-  const [bar] = detectScaleBars(img.gray, img.w, img.h);
-  if (!bar) throw new Error('No scale bar was found.');
-  return { pixel: barLength / bar.length, bar };
+  const bars = detectScaleBars(img.gray, img.w, img.h);
+  if (!bars.length) throw new Error('No scale bar was found.');
+  checkBar(bars, roi, scaling, warnings);
+  return { pixel: barLength / bars[0].length, bar: bars[0] };
 }
 
 /**
  * @param img { gray, w, h, text }
- * @param setup { ref: {w, h}, roi, angle (null = estimate), forest, workScale, options,
- *                scaling: { mode: 'same' | 'each', pixel, unit, barLength, stretchY, refBar } }
+ * @param setup { ref: {w, h, gray}, roi, angle (null = estimate), refAngle, labels, forest, workScale, options,
+ *                scaling: { mode: 'same' | 'each', pixel, refPixel, unit, barLength, stretchY, refBar } }
+ * The reference image itself keeps its own strokes, angle and scale.
  */
 export function analyzeItem(img, setup) {
   const warnings = [], { ref, scaling } = setup;
@@ -46,10 +72,15 @@ export function analyzeItem(img, setup) {
   if (img.w !== ref.w || img.h !== ref.h) warnings.push(`Image size differs (${img.w} × ${img.h} px)`);
   const roi = whole ? { x: 0, y: 0, w: img.w, h: img.h } : clampRoi(setup.roi, img.w, img.h);
   if (!whole && roi.w * roi.h < 0.5 * setup.roi.w * setup.roi.h) throw new Error('The region does not fit this image.');
-  const { pixel, bar } = itemPixel(img, scaling, warnings);
-  const angle = setup.angle ?? estimateAngle(img.gray, img.w, img.h, roi);
-  const r = analyze({ gray: img.gray, w: img.w, h: img.h, roi, angle, forest: setup.forest, workScale: setup.workScale, options: setup.options });
-  if (!r.layers.length) throw new Error('No complete layers were found.');
+  const own = isReference(img, ref);
+  const { pixel, bar } = own && scaling.refPixel ? { pixel: scaling.refPixel, bar: null } : itemPixel(img, roi, scaling, warnings);
+  const angle = own ? setup.refAngle : setup.angle ?? estimateAngle(img.gray, img.w, img.h, roi);
+  if (Number.isFinite(setup.refAngle) && Math.abs(normalizeAngle(angle - setup.refAngle)) > 10) {
+    warnings.push(`The estimated angle ${+angle.toFixed(2)}° is far from ${+setup.refAngle.toFixed(2)}° in the reference image. If it is wrong, set Angle to "same as the current image"`);
+  }
+  const r = analyze({ gray: img.gray, w: img.w, h: img.h, roi, angle, labels: own ? setup.labels : null, forest: setup.forest, workScale: setup.workScale, options: setup.options });
+  if (!r.layers.length) throw new Error(['No complete layers were found', ...warnings].join('. ') + '.');
+  if (setup.workScale && r.frame.scale > 1.05 * setup.workScale) warnings.push('Large region, measured at a lower resolution than the reference image');
 
   const k = acrossScale(r.frame, pixel, pixel * scaling.stretchY);
   const layers = r.layers.map((l) => {

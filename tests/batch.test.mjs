@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzeItem, combine, phaseStats, referenceBar } from '../js/core/batch.js';
+import { analyzeItem, combine, phaseStats, prepareSetup, referenceBar } from '../js/core/batch.js';
+import { analyze, MAX_PIXELS } from '../js/core/analyze.js';
 import { makeStack } from '../js/core/synthetic.js';
 import { run, errors, strokes } from './helpers.mjs';
 
@@ -71,4 +72,49 @@ test('combined statistics pool measurements and separate the spread between imag
   assert.ok(Math.abs(c.mean - 10 / 6) < 1e-9);
   assert.equal(c.meanOfImages, 2);
   assert.ok(Math.abs(c.sdBetweenImages - Math.SQRT2) < 1e-9);
+});
+
+const payload = (over = {}, scaling = {}) => ({
+  roi: { x: 20, y: 20, w: 600, h: 400 }, refAngle: 0, angle: null, labels: null, options: {},
+  scaling: { mode: 'same', pixel: 1, refPixel: null, unit: 'px', barLength: 0, stretchY: 1, ...scaling }, ...over,
+});
+
+test('the reference image keeps its Exclude strokes, angle and scale in a batch', () => {
+  const { img } = image({}), labels = new Uint8Array(640 * 480);
+  for (let y = 150; y < 330; y++) for (let x = 200; x < 420; x++) { img.gray[y * 640 + x] = (x * 7 + y * 13) % 5 ? 250 : 20; labels[y * 640 + x] = 3; }
+  const p = payload({ labels, refAngle: 0.5 }, { mode: 'each', unit: 'µm', pixel: 0.2, refPixel: 0.2 });
+  const alone = analyze({ ...img, roi: p.roi, angle: 0.5, labels }), prepared = prepareSetup(img, p);
+  const r = analyzeItem({ ...img, gray: img.gray.slice() }, prepared);
+  assert.equal(r.angle, 0.5); assert.equal(r.pixel, 0.2);
+  assert.deepEqual(r.layers.map((l) => l.samples), alone.layers.map((l) => l.samples));
+  const other = image({ seed: 5 }).img;
+  assert.throws(() => analyzeItem(other, prepared), /no scale bar length/);
+});
+
+test('strokes outside the region stop the batch instead of being ignored', () => {
+  const { s, img } = image({}), labels = strokes()(s);
+  assert.ok(prepareSetup(img, payload({ labels })).forest);
+  assert.throws(() => prepareSetup(img, payload({ labels, roi: { x: 20, y: 20, w: 600, h: 80 } })), /outside the region/);
+  assert.equal(prepareSetup(img, payload()).forest, null);
+});
+
+test('a scale bar that may be another line raises a warning', () => {
+  const each = { mode: 'each', unit: 'µm', barLength: 10, refPixel: 0.1 }, roi = { x: 20, y: 20, w: 600, h: 400 };
+  const notes = (bar, scaling = {}, box = roi) => { const { img } = image({}); addBar(img, bar); return analyzeItem(img, setup({ roi: box }, { ...each, ...scaling })).warnings.join(); };
+  assert.doesNotMatch(notes(100), /scale bar/);
+  assert.match(notes(150), /green line/);
+  assert.match(notes(150, { refPixel: null }, { x: 20, y: 20, w: 600, h: 455 }), /inside the measured region/);
+});
+
+test('an estimated angle far from the reference raises a warning', () => {
+  const { img } = image({ angle: 4 });
+  assert.match(analyzeItem(img, setup({ refAngle: 60 })).warnings.join(), /far from 60°/);
+  assert.doesNotMatch(analyzeItem(img, setup({ refAngle: 0 })).warnings.join(), /far from/);
+});
+
+test('a work scale from a small reference does not lift the pixel limit', () => {
+  const w = 2400, h = 1600, { img } = image({ width: w, height: h, layers: 40, thicknessA: 30, thicknessB: 45 });
+  const r = analyzeItem(img, setup({ ref: { w: 640, h: 480 }, roi: { x: 0, y: 0, w: 640, h: 480 }, workScale: 1 }));
+  assert.ok(Math.abs(r.frame.scale - Math.sqrt((w * h) / MAX_PIXELS)) < 1e-9);
+  assert.match(r.warnings.join(), /lower resolution/);
 });

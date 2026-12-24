@@ -471,12 +471,12 @@ const batch = initBatch({
   $, ask, decode, names, drawLines,
   busy: { get: () => S.busy, set: (v) => { S.busy = v; $('run').disabled = v; $('batchOpen').disabled = v; } },
   setup() {
-    const p = pixelSize(), painted = S.labels.some((v) => v === 1 || v === 2);
+    const p = pixelSize();
     return {
-      reference: S.img.name, labels: painted ? S.labels : null, refAngle: S.angle, roi: S.roi, options: options(),
+      reference: S.img.name, labels: S.labels.some((v) => v) ? S.labels : null, refAngle: S.angle, roi: S.roi, options: options(),
       angle: $('batchAngle').value === 'same' ? S.angle : null,
       scaling: {
-        mode: $('batchScale').value, pixel: p.sx, stretchY: p.sy / p.sx,
+        mode: $('batchScale').value, pixel: p.sx, refPixel: p.unit === 'px' ? null : p.sx, stretchY: p.sy / p.sx,
         unit: $('batchScale').value === 'each' ? $('unit').value : p.unit, barLength: +$('barLength').value || 0,
       },
     };
