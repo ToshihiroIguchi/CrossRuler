@@ -8,7 +8,7 @@ import { rng } from './forest.js';
 export function makeStack({
   width = 640, height = 480, layers = 24, thicknessA = 10, thicknessB = 22, spread = 0.08, angle = 0,
   waviness = 0, levelA = 170, levelB = 90, blurSigma = 1.2, noise = 6, shadeX = 0, shadeY = 0,
-  gaps = 0, mottle = 0, pores = 0, seed = 1,
+  gaps = 0, mottle = 0, pores = 0, halo = 0, grain = 0, seed = 1,
 } = {}) {
   const rand = rng(seed);
   const normal = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
@@ -38,6 +38,17 @@ export function makeStack({
   };
   const k = 1 / (Math.SQRT2 * Math.max(0.3, blurSigma)), cut = 4 * Math.max(0.3, blurSigma);
   const gray = new Float32Array(width * height);
+  // Granular phase B: grains as bright as phase A in a dark matrix, on a jittered grid of pitch `grain`.
+  const grains = grain ? new Float32Array(width * height) : null;
+  for (let gy = 0; grain && gy < height + grain; gy += grain) for (let gx = 0; gx < width + grain; gx += grain) {
+    const px = gx + (rand() - 0.5) * grain * 0.5, py = gy + (rand() - 0.5) * grain * 0.5, r = grain * (0.34 + 0.12 * rand());
+    for (let y = Math.max(0, Math.floor(py - r - 1)); y <= Math.min(height - 1, py + r + 1); y++) {
+      for (let x = Math.max(0, Math.floor(px - r - 1)); x <= Math.min(width - 1, px + r + 1); x++) {
+        const i = y * width + x;
+        grains[i] = Math.max(grains[i], Math.min(1, Math.max(0, r - Math.hypot(x - px, y - py) + 0.5)));
+      }
+    }
+  }
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const dx = x - (width - 1) / 2, dy = y - (height - 1) / 2;
@@ -56,17 +67,19 @@ export function makeStack({
         }
       }
       const shade = (shadeX * dx) / width + (shadeY * dy) / height;
+      if (grains) f += (1 - f) * grains[y * width + x];
       const g = levelB + (levelA - levelB) * f + extra + shade + noise * normal();
       gray[y * width + x] = g < 0 ? 0 : g > 255 ? 255 : g;
     }
   }
-  // Pores: dark elongated spots, all tilted the same way and unrelated to the layers.
+  // Pores: dark elongated spots, all tilted the same way and unrelated to the layers, with a bright rim of `halo` grey levels.
   for (let i = 0; i < pores; i++) {
     const px = rand() * width, py = rand() * height, long = 5 + rand() * 9, wide = 1.5 + rand() * 1.5;
-    for (let y = Math.max(0, Math.floor(py - long)); y <= Math.min(height - 1, py + long); y++) {
-      for (let x = Math.max(0, Math.floor(px - long)); x <= Math.min(width - 1, px + long); x++) {
+    for (let y = Math.max(0, Math.floor(py - 1.5 * long)); y <= Math.min(height - 1, py + 1.5 * long); y++) {
+      for (let x = Math.max(0, Math.floor(px - 1.5 * long)); x <= Math.min(width - 1, px + 1.5 * long); x++) {
         const p = (x - px + y - py) * Math.SQRT1_2, q = (y - py - x + px) * Math.SQRT1_2;
-        if ((p / long) ** 2 + (q / wide) ** 2 < 1) gray[y * width + x] = 5;
+        const d = Math.sqrt((p / long) ** 2 + (q / wide) ** 2);
+        if (d < 1) gray[y * width + x] = 5; else if (halo && d < 1.5) gray[y * width + x] = Math.min(255, gray[y * width + x] + halo);
       }
     }
   }
