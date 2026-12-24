@@ -11,6 +11,7 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 - Copes with tilted layers, uneven brightness, blur and low contrast.
 - Separates two phases by brightness, or learns them from a few brush strokes when brightness is not enough.
 - Reports the thickness distribution of each phase, statistics per layer, interface roughness and layer continuity.
+- Measures several images in one go and combines the results.
 - Exports CSV tables, an annotated image and a project file that can be reopened later.
 
 ## Run it yourself
@@ -30,6 +31,16 @@ Then open http://localhost:8000. Opening `index.html` directly from disk does no
 3. **Region and direction.** Select the area to measure, without legends or surroundings. The dashed lines must run along the layers.
 4. **Phases.** Press *Analyze* first without strokes. If the phases are confused, paint a few short strokes inside layers of both phases and analyze again. *Exclude* removes defects from the measurement.
 5. **Results.** Turn on *Phases* and *Lines* above the image to check the measurement by eye. Clear the box of any layer that should not count.
+
+### Several images
+
+Set up one image as described above, then use *Choose images to analyze* in step 6, or drop several files at once. The region, settings and learned phases are applied to every file.
+
+- **Scale.** *Same as the current image* suits images taken at one magnification. With *read from each image*, the pixel size comes from the file or from its scale bar, which must stand for the length entered in step 2.
+- **Check.** Click the small pictures to see the measurement lines. The notes point out images with a different size or magnification and layers of unusual thickness.
+- **Output.** *Images CSV* has one row per image and phase, *Layers CSV* one row per layer, and *All measurements CSV* every single value.
+
+*Exclude* strokes apply only to the image they were painted on.
 
 | Key | Action |
 |---|---|

@@ -2,10 +2,11 @@ import { Viewer } from './viewer.js';
 import { rgbaToGray, frameToImage, normalizeAngle } from './core/image.js';
 import { clampRoi } from './core/analyze.js';
 import { UNITS, acrossScale, pixelSizeFromText } from './core/scale.js';
-import { summarize } from './core/stats.js';
+import { summarize, unusualLayers } from './core/stats.js';
 import { isTiff, decodeTiff } from './core/tiff.js';
 import { makeStack } from './core/synthetic.js';
 import { el, fmt, hint, histogramChart, layerChart } from './charts.js';
+import { initBatch } from './batch-ui.js';
 import { csv, encodeLabels, decodeLabels, download } from './export.js';
 
 const $ = (id) => document.getElementById(id);
@@ -146,7 +147,11 @@ $('sample').onchange = async (e) => {
 };
 addEventListener('dragover', (e) => { e.preventDefault(); $('stage').classList.add('over'); });
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('stage').classList.remove('over'); });
-addEventListener('drop', (e) => { e.preventDefault(); $('stage').classList.remove('over'); openFile(e.dataTransfer.files[0]); });
+addEventListener('drop', (e) => {
+  e.preventDefault(); $('stage').classList.remove('over');
+  const files = [...e.dataTransfer.files];
+  if (files.length > 1 && !$('steps').disabled) batch.start(files); else openFile(files[0]);
+});
 addEventListener('paste', (e) => { const f = [...e.clipboardData.files][0]; if (f) openFile(f); });
 
 // ---------- scale ----------
@@ -301,6 +306,12 @@ function tag(ctx, text, x, y, px) {
   ctx.fillStyle = '#fff'; ctx.fillText(text, x + 5 * px, y);
 }
 
+function drawLines(ctx, r, l, width) {
+  ctx.beginPath();
+  for (const s of l.samples) { ctx.moveTo(...frameToImage(r.frame, s.u, s.start)); ctx.lineTo(...frameToImage(r.frame, s.u, s.end)); }
+  ctx.lineWidth = width; ctx.strokeStyle = COLORS[l.phase]; ctx.stroke();
+}
+
 function drawResult(ctx, px, highlight) {
   const r = S.result;
   if ($('showClasses').checked) {
@@ -314,9 +325,8 @@ function drawResult(ctx, px, highlight) {
   for (const l of r.layers) {
     const on = highlight === l.id;
     if (highlight ? !on && !$('showLines').checked : S.excluded.has(l.id)) continue;
-    ctx.beginPath();
-    for (const s of l.samples) { ctx.moveTo(...frameToImage(r.frame, s.u, s.start)); ctx.lineTo(...frameToImage(r.frame, s.u, s.end)); }
-    ctx.lineWidth = (on ? 4 : 1.5) * px; ctx.strokeStyle = COLORS[l.phase]; ctx.globalAlpha = highlight && !on ? 0.25 : 1; ctx.stroke();
+    ctx.globalAlpha = highlight && !on ? 0.25 : 1;
+    drawLines(ctx, r, l, (on ? 4 : 1.5) * px);
   }
   ctx.globalAlpha = 1;
 }
@@ -365,7 +375,7 @@ const signature = () => JSON.stringify([S.roi, S.angle, options(), labelVersion]
 $('run').onclick = async () => {
   if (S.busy) return;
   const token = loading, bar = $('progress');
-  S.busy = true; $('run').disabled = true; $('error').textContent = ''; bar.hidden = false;
+  S.busy = true; $('run').disabled = true; $('batchOpen').disabled = true; $('error').textContent = ''; bar.hidden = false;
   const sig = signature();
   try {
     const labels = S.labels.some((x) => x) ? S.labels : null;
@@ -379,7 +389,7 @@ $('run').onclick = async () => {
     S.result = { ...r, classCanvas: c, signature: sig }; S.excluded = new Set(); S.hover = null;
     $('results').hidden = false;
     refresh();
-  } catch (e) { fail(e); } finally { S.busy = false; $('run').disabled = false; bar.hidden = true; }
+  } catch (e) { fail(e); } finally { S.busy = false; $('run').disabled = false; $('batchOpen').disabled = false; bar.hidden = true; }
 };
 
 // ---------- results ----------
@@ -432,11 +442,7 @@ function showResults() {
     const thin = Math.min(...layers.map((l) => l.median)) / scaled().k;
     if (thin < 2.5 * r.blurSigma) notes.push('⚠ Some layers are thinner than 2.5 times the blur, so their thickness is uncertain. Use a sharper or more magnified image if you can.');
   }
-  const odd = [];
-  for (const q of ['A', 'B']) {
-    const ls = used.filter((l) => l.phase === q), mid = summarize(ls.map((l) => l.median)).median;
-    if (ls.length >= 4) odd.push(...ls.filter((l) => l.median > 2 * mid || l.median < mid / 2).map((l) => l.id));
-  }
+  const odd = unusualLayers(used);
   if (odd.length) notes.push(`⚠ Unusual thickness: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ', …' : ''}. Clear the box in the layer table if this is not part of the stack.`);
   if (r.fragments) notes.push(`${r.fragments} short layer fragments were left out.${r.fragments > layers.length ? ' Try more smoothing along the layers in Settings, or paint strokes.' : ''}`);
   $('notes').textContent = notes.join(' ');
@@ -461,6 +467,22 @@ $('png').onclick = async () => {
   download(`${base()}_annotated.png`, await c.convertToBlob({ type: 'image/png' }));
 };
 
+const batch = initBatch({
+  $, ask, decode, names, drawLines,
+  busy: { get: () => S.busy, set: (v) => { S.busy = v; $('run').disabled = v; $('batchOpen').disabled = v; } },
+  setup() {
+    const p = pixelSize(), painted = S.labels.some((v) => v === 1 || v === 2);
+    return {
+      reference: S.img.name, labels: painted ? S.labels : null, refAngle: S.angle, roi: S.roi, options: options(),
+      angle: $('batchAngle').value === 'same' ? S.angle : null,
+      scaling: {
+        mode: $('batchScale').value, pixel: p.sx, stretchY: p.sy / p.sx,
+        unit: $('batchScale').value === 'each' ? $('unit').value : p.unit, barLength: +$('barLength').value || 0,
+      },
+    };
+  },
+});
+
 // ---------- state to screen ----------
 function refresh() {
   if (!S.img) return;
@@ -479,6 +501,7 @@ function refresh() {
   let hash = 0;
   if (has[1] || has[2] || has[3]) for (let i = 0; i < S.labels.length; i++) if (S.labels[i]) hash = (Math.imul(hash, 31) + i * 4 + S.labels[i]) | 0;
   labelVersion = hash;
+  batch.rename();
   if (S.result) { $('stale').hidden = signature() === S.result.signature; showResults(); }
   view.render();
 }

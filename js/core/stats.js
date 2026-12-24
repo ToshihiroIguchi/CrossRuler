@@ -19,6 +19,14 @@ export function summarize(values) {
   };
 }
 
+/** Ids of layers whose median is more than twice, or less than half, the typical median of their phase. */
+export function unusualLayers(layers) {
+  return ['A', 'B'].flatMap((phase) => {
+    const ls = layers.filter((l) => l.phase === phase), mid = summarize(ls.map((l) => l.median)).median;
+    return ls.length < 4 ? [] : ls.filter((l) => l.median > 2 * mid || l.median < mid / 2).map((l) => l.id);
+  });
+}
+
 export function niceStep(raw) {
   const p = 10 ** Math.floor(Math.log10(raw)), m = raw / p;
   return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;

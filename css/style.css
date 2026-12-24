@@ -42,13 +42,20 @@ summary { cursor: pointer; margin-top: 6px; }
 .sep { width: 1px; height: 20px; background: var(--line); }
 #status { position: absolute; bottom: 8px; left: 10px; background: #000a; color: #fff; padding: 3px 8px; border-radius: 5px; font-size: 12px; pointer-events: none; }
 #status:empty { display: none; }
-#results { flex: 1 1 45%; min-height: 0; overflow-y: auto; background: var(--surface); border-top: 1px solid var(--line); padding: 12px 16px; }
+#panels { flex: 1 1 45%; min-height: 0; overflow-y: auto; background: var(--surface); border-top: 1px solid var(--line); }
+#panels:not(:has(> section:not([hidden]))) { display: none; }
+#panels > section { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+#batchTable img { display: block; height: 44px; max-width: 90px; object-fit: contain; } #batchTable .pic { padding: 1px; border-color: transparent; background: none; }
+#batchTable td { vertical-align: middle; } #batchTable th:nth-child(3) { text-align: left; } #batchTable .note { white-space: normal; padding-right: 20px; min-width: 220px; text-align: left; } #batchTable tr.off td { color: var(--ink2); }
+#preview { max-width: 96vw; max-height: 96vh; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+#preview::backdrop { background: #000a; } #preview form { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 8px; }
+#preview img { display: block; max-width: 92vw; max-height: 84vh; }
 .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .bar h2 { margin: 0; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; font-variant-numeric: tabular-nums; } th, td { padding: 4px 12px 4px 0; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
 th { color: var(--ink2); font-weight: 500; } th:first-child, td:first-child, .left { text-align: left; }
 #layers tbody tr:hover { background: var(--bg); } #layers tr.off td { color: var(--ink2); }
-#charts { display: flex; flex-wrap: wrap; gap: 16px 28px; margin-top: 14px; }
+.charts { display: flex; flex-wrap: wrap; gap: 16px 28px; margin-top: 14px; }
 figure { margin: 0; flex: 1 1 320px; min-width: 0; max-width: 620px; } figcaption { font-weight: 600; margin-bottom: 4px; }
 figure.full { flex-basis: 100%; max-width: 1270px; } figure svg { display: block; width: 100%; height: auto; overflow: visible; }
 svg text { fill: var(--ink2); font: 11px system-ui, sans-serif; } svg .grid { stroke: var(--grid); } svg .base { stroke: var(--ink2); }
@@ -58,5 +65,5 @@ svg .median { stroke: var(--ink); stroke-dasharray: 3 3; } svg .hit { fill: tran
 #tip { position: fixed; z-index: 9; background: var(--ink); color: var(--surface); padding: 5px 9px; border-radius: 6px; font-size: 12px; pointer-events: none; white-space: pre-line; }
 @media (max-width: 800px) {
   body { height: auto; } main { flex-direction: column-reverse; } aside { width: auto; border-right: 0; } #work { display: block; }
-  #stage { height: 60vh; position: sticky; top: 0; z-index: 2; } #results { overflow: visible; }
+  #stage { height: 60vh; position: sticky; top: 0; z-index: 2; } #panels { overflow: visible; }
 }

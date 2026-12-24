@@ -112,7 +112,8 @@ export function otsu(values) {
 
 /**
  * Returns the probability of phase A per pixel. With strokes of both phases a classifier is trained;
- * without strokes the flattened brightness is split in two and phase A is the brighter part.
+ * opts.forest reuses a classifier trained on another image;
+ * without either the flattened brightness is split in two and phase A is the brighter part.
  */
 export function segment(al, opts = {}, onProgress = null) {
   const { frame, data, labels } = al;
@@ -128,24 +129,27 @@ export function segment(al, opts = {}, onProgress = null) {
   const ids = [[], []];
   if (labels) for (let i = 0; i < n; i++) if (mask[i]) { if (labels[i] === LABEL.B) ids[0].push(i); else if (labels[i] === LABEL.A) ids[1].push(i); }
   const trained = ids[0].length > 0 && ids[1].length > 0;
+  let forest = opts.forest ?? null;
   if (!trained && (ids[0].length || ids[1].length)) {
     throw new Error('Paint at least one stroke for each phase, or clear all strokes to use automatic mode.');
   }
 
   let prob;
-  if (trained) {
+  if (trained || forest) {
     const F = buildFeatures(img, mask, w, h, along);
-    const rand = rng(3), pick = [];
-    ids.forEach((list, c) => {
-      const m = Math.min(4000, list.length);
-      for (let k = 0; k < m; k++) pick.push([list.length <= 4000 ? list[k] : list[(rand() * list.length) | 0], c]);
-    });
-    const X = F.map((p) => Float32Array.from(pick, ([i]) => p[i]));
-    const forest = trainForest(X, Uint8Array.from(pick, ([, c]) => c));
+    if (trained) {
+      const rand = rng(3), pick = [];
+      ids.forEach((list, c) => {
+        const m = Math.min(4000, list.length);
+        for (let k = 0; k < m; k++) pick.push([list.length <= 4000 ? list[k] : list[(rand() * list.length) | 0], c]);
+      });
+      const X = F.map((p) => Float32Array.from(pick, ([i]) => p[i]));
+      forest = trainForest(X, Uint8Array.from(pick, ([, c]) => c));
+    }
     if (onProgress) onProgress(0.35, 'Classifying pixels');
     prob = predictForest(forest, F, n, mask, (p) => onProgress && onProgress(0.35 + 0.45 * p, 'Classifying pixels'));
     prob = makeBlur(mask, w, h, along / 2, 0.6)(prob);
-    for (let i = 0; i < n; i++) if (labels[i] === LABEL.A) prob[i] = 1; else if (labels[i] === LABEL.B) prob[i] = 0;
+    if (trained) for (let i = 0; i < n; i++) if (labels[i] === LABEL.A) prob[i] = 1; else if (labels[i] === LABEL.B) prob[i] = 0;
   } else {
     const s = makeBlur(mask, w, h, along, 0.8)(img), vals = [];
     for (let i = 0; i < n; i++) if (mask[i]) vals.push(s[i]);
@@ -155,5 +159,5 @@ export function segment(al, opts = {}, onProgress = null) {
     for (let i = 0; i < n; i++) if (mask[i]) prob[i] = 1 / (1 + Math.exp(-k * (s[i] - threshold)));
     if (opts.brightIsA === false) for (let i = 0; i < n; i++) prob[i] = 1 - prob[i];
   }
-  return { prob, mask, trained, period: period ? period * frame.scale : null, flattenSigma: sigma * frame.scale };
+  return { prob, mask, trained, forest, period: period ? period * frame.scale : null, flattenSigma: sigma * frame.scale };
 }

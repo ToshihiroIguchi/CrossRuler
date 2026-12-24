@@ -106,6 +106,19 @@
         <div class="row"><label><input id="blurCorrection" type="checkbox" checked> Correct for image blur</label></div>
       </details>
     </section>
+    <section>
+      <h2>6. More images</h2>
+      <p class="hint">Measures several images with the region, strokes and settings of the current one. The current image counts only if you select it too.</p>
+      <div class="row"><label for="batchScale">Scale</label><select id="batchScale">
+        <option value="same">same as the current image</option>
+        <option value="each">read from each image</option></select></div>
+      <div class="row"><label for="batchAngle">Angle</label><select id="batchAngle">
+        <option value="auto">estimate for each image</option>
+        <option value="same">same as the current image</option></select></div>
+      <button id="batchOpen" class="wide">Choose images to analyze</button>
+      <input id="batchFiles" type="file" accept="image/*,.tif,.tiff" multiple hidden>
+      <p id="batchError" class="error" role="alert"></p>
+    </section>
     </fieldset>
   </aside>
 
@@ -128,6 +141,7 @@
       <div id="status" aria-live="polite"></div>
     </div>
 
+    <div id="panels">
     <section id="results" hidden aria-label="Results">
       <div class="bar">
         <h2>Results</h2><span id="stale" class="stale" hidden>⚠ Settings changed since this analysis. Analyze again to update.</span>
@@ -136,13 +150,33 @@
       </div>
       <div id="notes" class="info"></div>
       <div class="scroll"><table id="summary"></table></div>
-      <div id="charts"></div>
+      <div id="charts" class="charts"></div>
       <h3>Layers</h3>
       <p class="hint">Clear a box to leave a layer out of the statistics. Point at a row to highlight the layer in the image.</p>
       <div class="scroll"><table id="layers"></table></div>
     </section>
+
+    <section id="batch" hidden aria-label="Results for several images">
+      <div class="bar">
+        <h2>Several images</h2>
+        <span id="batchProgress" class="info" aria-live="polite"></span><button id="batchStop">Stop</button>
+        <span class="grow"></span>
+        <button id="batchCsvImages">Images CSV</button><button id="batchCsvLayers">Layers CSV</button><button id="batchCsvAll">All measurements CSV</button>
+        <button id="batchClear">Close</button>
+      </div>
+      <p id="batchSetup" class="hint"></p>
+      <div class="row"><label><input id="batchSkipOdd" type="checkbox"> Leave out layers of unusual thickness (more than twice or less than half the median of their phase in the image)</label></div>
+      <h3>All images together</h3>
+      <div class="scroll"><table id="batchTotal"></table></div>
+      <div id="batchCharts" class="charts"></div>
+      <h3>Each image</h3>
+      <p class="hint">Clear a box to leave an image out. Click a picture to check the measurement lines.</p>
+      <div class="scroll"><table id="batchTable"></table></div>
+    </section>
+    </div>
   </div>
 </main>
+<dialog id="preview" aria-label="Measured image"><form method="dialog"><span id="previewName"></span><button>Close</button></form><img id="previewImg" alt=""></dialog>
 <div id="tip" hidden></div>
 </body>
 </html>

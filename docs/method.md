@@ -14,6 +14,12 @@
 - **Interface roughness** is the RMS deviation of an interface from its straight-line fit, averaged over both sides of the layer. It includes measurement noise and waviness.
 - **Continuity** is the share of measurement lines on which a layer is present.
 
+## Several images
+
+- A classifier trained on the reference image is reused for the other images. It works on shading-corrected values, so moderate changes in brightness and contrast do not matter.
+- **Mean**, **SD** and percentiles of all images together pool every measurement, so images with more measurements weigh more.
+- **Mean of images** and **SD between images** give each image the same weight. Use them to judge sample-to-sample variation.
+
 ## Verification
 
 `tests/` compares results with synthetic images of exactly known thickness, covering tilt, shading, waviness, blur, low contrast, interrupted layers and reduced resolution. Typical conditions must stay within 0.2 px mean bias.
