@@ -1,6 +1,6 @@
 # Method
 
-1. **Alignment.** The layer direction is estimated from image gradients (structure tensor) and refined by maximising the sharpness of the profile projected across the layers. The region is then resampled so that layers are horizontal. Regions above 2.5 megapixels are analysed at reduced resolution.
+1. **Alignment.** The layer direction is the one that gives the sharpest profile when the image is projected across the layers. All directions are compared, with extreme grey values clipped so that pores and particles do not mislead the search; the best one is then refined on the full signal. The region is then resampled so that layers are horizontal. Regions above 2.5 megapixels are analysed at reduced resolution.
 2. **Shading removal.** A quadratic surface is fitted and removed, then the local mean is subtracted and the result divided by the local standard deviation. The radius follows the repeat distance of the stack and can be set by hand.
 3. **Phase separation.** Without strokes, the smoothed brightness is split by Otsu's method. With strokes, a random forest is trained on brightness at several scales, interface strength and local texture. Painted pixels always keep their label.
 4. **Measurement lines.** Evenly spaced lines cross the layers at right angles. Each line averages a few neighbouring pixels. Layers cut off by the region border or by an excluded area are not measured. Runs shorter than a limit count as noise. The limit is 3 px, or half the thinnest layer that persists along the stack if that is less; it can be set by hand.

@@ -145,58 +145,78 @@ export function normalizeAngle(a) {
   return a;
 }
 
-/** Estimate the layer direction: structure tensor first, then maximise the sharpness of the projected profile. */
-export function estimateAngle(gray, w, h, roi) {
-  const scale = Math.max(1, Math.sqrt((roi.w * roi.h) / 160000));
-  const { frame: f, data } = alignRegion(gray, w, h, roi, 0, scale);
+const middle = (a) => Float32Array.from(a).sort()[a.length >> 1];
+
+/** Region at reduced size without slow shading. Clipping keeps a few very dark pores or bright particles from dominating. */
+function angleView(gray, w, h, roi, area) {
+  const { frame: f, data } = alignRegion(gray, w, h, roi, 0, Math.max(1, Math.sqrt((roi.w * roi.h) / area)));
   const bg = blur(data, f.w, f.h, Math.min(f.w, f.h) / 6);
   const sm = blur(data, f.w, f.h, 1.5);
   for (let i = 0; i < sm.length; i++) sm[i] -= bg[i];
+  const mid = middle(sm), lim = 2.5 * 1.4826 * middle(sm.map((x) => Math.abs(x - mid))) + 1e-6;
+  return { w: f.w, h: f.h, raw: sm, sm: sm.map((x) => Math.max(-lim, Math.min(lim, x - mid))) };
+}
+
+/** Sharpness of the profile projected across layers of direction deg. */
+function projectionSharpness({ w, h, sm }, deg) {
+  // A centred disc keeps the projection unbiased by the region outline.
+  const r = Math.min(w, h) / 2 - 1, cx = (w - 1) / 2, cy = (h - 1) / 2, m = Math.max(4, Math.floor(2 * r));
+  const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const sum = new Float64Array(m + 2), cnt = new Float64Array(m + 2);
+  for (let y = 0; y < h; y++) {
+    const dy = y - cy;
+    for (let x = 0; x < w; x++) {
+      const dx = x - cx;
+      if (dx * dx + dy * dy > r * r) continue;
+      const p = -dx * s + dy * c + r, k = Math.floor(p), t = p - k;
+      const val = sm[y * w + x];
+      sum[k] += val * (1 - t); cnt[k] += 1 - t;
+      sum[k + 1] += val * t; cnt[k + 1] += t;
+    }
+  }
+  let e = 0;
+  for (let k = 0; k < m; k++) {
+    const n = Math.min(cnt[k], cnt[k + 1]);
+    if (n < r * 0.3) continue;
+    const d = sum[k + 1] / cnt[k + 1] - sum[k] / cnt[k];
+    e += d * d * n;
+  }
+  return e;
+}
+
+function structureTensorAngle({ w, h, sm }) {
   let xx = 0, yy = 0, xy = 0;
-  for (let y = 1; y < f.h - 1; y++) {
-    for (let x = 1; x < f.w - 1; x++) {
-      const i = y * f.w + x;
-      const gx = sm[i + 1] - sm[i - 1], gy = sm[i + f.w] - sm[i - f.w];
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const gx = sm[i + 1] - sm[i - 1], gy = sm[i + w] - sm[i - w];
       xx += gx * gx; yy += gy * gy; xy += gx * gy;
     }
   }
-  const coarse = (0.5 * Math.atan2(2 * xy, xx - yy) * 180) / Math.PI + 90;
-  // A centred disc keeps the projection unbiased by the region outline.
-  const r = Math.min(f.w, f.h) / 2 - 1, cx = (f.w - 1) / 2, cy = (f.h - 1) / 2;
-  const m = Math.max(4, Math.floor(2 * r));
-  const score = (deg) => {
-    const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
-    const sum = new Float64Array(m + 2), cnt = new Float64Array(m + 2);
-    for (let y = 0; y < f.h; y++) {
-      const dy = y - cy;
-      for (let x = 0; x < f.w; x++) {
-        const dx = x - cx;
-        if (dx * dx + dy * dy > r * r) continue;
-        const p = -dx * s + dy * c + r, k = Math.floor(p), t = p - k;
-        const val = sm[y * f.w + x];
-        sum[k] += val * (1 - t); cnt[k] += 1 - t;
-        sum[k + 1] += val * t; cnt[k + 1] += t;
-      }
-    }
-    let e = 0;
-    for (let k = 0; k < m; k++) {
-      const n = Math.min(cnt[k], cnt[k + 1]);
-      if (n < r * 0.3) continue;
-      const d = sum[k + 1] / cnt[k + 1] - sum[k] / cnt[k];
-      e += d * d * n;
-    }
-    return e;
-  };
-  const search = (centre, span, step) => {
-    let best = centre, bs = -1;
+  return (0.5 * Math.atan2(2 * xy, xx - yy) * 180) / Math.PI + 90;
+}
+
+/**
+ * Estimate the layer direction by maximising the sharpness of the projected profile. All directions are tried at low
+ * resolution, because pores and grains can mislead local gradients. The gradient estimate is kept as a second
+ * candidate for layers too fine for the low resolution.
+ */
+export function estimateAngle(gray, w, h, roi) {
+  const small = angleView(gray, w, h, roi, 40000), full = angleView(gray, w, h, roi, 160000);
+  const search = (view, centre, span, step) => {
+    let angle = centre, score = -1;
     for (let d = -span; d <= span + 1e-9; d += step) {
-      const s = score(centre + d);
-      if (s > bs) { bs = s; best = centre + d; }
+      const s = projectionSharpness(view, centre + d);
+      if (s > score) { score = s; angle = centre + d; }
     }
-    return best;
+    return { angle, score };
   };
-  let a = search(coarse, 6, 0.75);
-  a = search(a, 0.6, 0.15);
-  a = search(a, 0.12, 0.04);
+  const global = search(full, search(small, 0, 90, 0.5).angle, 0.75, 0.25);
+  const local = search(full, structureTensorAngle(full), 6, 0.75);
+  // Thin bright or dark layers are clipped as well, so the last steps use the full signal.
+  const exact = { ...full, sm: full.raw };
+  let a = (local.score > global.score ? local : global).angle;
+  a = search(exact, a, 0.9, 0.15).angle;
+  a = search(exact, a, 0.12, 0.04).angle;
   return normalizeAngle(Math.round(a * 100) / 100);
 }

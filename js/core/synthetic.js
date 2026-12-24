@@ -8,7 +8,7 @@ import { rng } from './forest.js';
 export function makeStack({
   width = 640, height = 480, layers = 24, thicknessA = 10, thicknessB = 22, spread = 0.08, angle = 0,
   waviness = 0, levelA = 170, levelB = 90, blurSigma = 1.2, noise = 6, shadeX = 0, shadeY = 0,
-  gaps = 0, mottle = 0, seed = 1,
+  gaps = 0, mottle = 0, pores = 0, seed = 1,
 } = {}) {
   const rand = rng(seed);
   const normal = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
@@ -58,6 +58,16 @@ export function makeStack({
       const shade = (shadeX * dx) / width + (shadeY * dy) / height;
       const g = levelB + (levelA - levelB) * f + extra + shade + noise * normal();
       gray[y * width + x] = g < 0 ? 0 : g > 255 ? 255 : g;
+    }
+  }
+  // Pores: dark elongated spots, all tilted the same way and unrelated to the layers.
+  for (let i = 0; i < pores; i++) {
+    const px = rand() * width, py = rand() * height, long = 5 + rand() * 9, wide = 1.5 + rand() * 1.5;
+    for (let y = Math.max(0, Math.floor(py - long)); y <= Math.min(height - 1, py + long); y++) {
+      for (let x = Math.max(0, Math.floor(px - long)); x <= Math.min(width - 1, px + long); x++) {
+        const p = (x - px + y - py) * Math.SQRT1_2, q = (y - py - x + px) * Math.SQRT1_2;
+        if ((p / long) ** 2 + (q / wide) ** 2 < 1) gray[y * width + x] = 5;
+      }
     }
   }
   return { gray, width, height, truth, total, angle };
