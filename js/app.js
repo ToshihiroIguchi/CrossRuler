@@ -381,7 +381,7 @@ $('run').onclick = async () => {
     const labels = S.labels.some((x) => x) ? S.labels : null;
     const r = await ask('analyze', { roi: S.roi, angle: S.angle, labels, options: options() }, (v, t) => { bar.firstElementChild.value = v; bar.lastElementChild.textContent = t; });
     if (token !== loading) return;
-    if (!r.layers.length) throw new Error('No complete layers were found. Check the region and the layer angle, or paint a few strokes for each phase.');
+    if (!r.layers.length) throw new Error('No continuous layers were found. Check the region and the layer angle, or paint a few strokes for each phase. Images of fractured or very blurred stacks may not be measurable.');
     const c = new OffscreenCanvas(r.frame.w, r.frame.h), g = c.getContext('2d'), d = g.createImageData(r.frame.w, r.frame.h);
     r.classes.forEach((v, i) => { if (v) { const q = LABEL_RGBA[v]; d.data.set([q[0], q[1], q[2], 255], i * 4); } });
     g.putImageData(d, 0, 0);
@@ -442,6 +442,8 @@ function showResults() {
     const thin = Math.min(...layers.map((l) => l.median)) / scaled().k;
     if (thin < 2.5 * r.blurSigma) notes.push('⚠ Some layers are thinner than 2.5 times the blur, so their thickness is uncertain. Use a sharper or more magnified image if you can.');
   }
+  if (r.quality.level === 'poor') notes.push(`⚠ Low reliability: on average a layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region. Compare the overlay with the image, choose a region with continuous layers, or paint strokes.`);
+  if (r.quality.level === 'check') notes.push('⚠ The two phases are hard to tell apart in this image. Compare the overlay with the image, or paint strokes.');
   if (r.hiddenThin) notes.push(`⚠ ${r.hiddenThin === 1 ? 'One continuous layer is' : `${r.hiddenThin} continuous layers are`} thinner than the limit in Settings and not measured. Clear “Ignore layers thinner than” to set the limit automatically.`);
   const odd = unusualLayers(used);
   if (odd.length) notes.push(`⚠ Unusual thickness: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ', …' : ''}. Clear the box in the layer table if this is not part of the stack.`);
