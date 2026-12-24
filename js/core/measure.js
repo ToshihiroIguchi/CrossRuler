@@ -1,0 +1,339 @@
+// Turn a phase probability map into layer thickness measurements.
+import { summarize, detrendedRms } from './stats.js';
+
+const median = (a) => { const s = Float64Array.from(a).sort(), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+/** Average a plane over a band of columns, skipping invalid pixels. */
+function profileAt(planes, mask, w, h, u, half) {
+  const a = Math.max(0, u - half), b = Math.min(w - 1, u + half);
+  const out = planes.map(() => new Float64Array(h)), ok = new Uint8Array(h);
+  for (let v = 0; v < h; v++) {
+    let n = 0;
+    for (let x = a; x <= b; x++) {
+      const i = v * w + x;
+      if (!mask[i]) continue;
+      n++;
+      planes.forEach((p, k) => { out[k][v] += p[i]; });
+    }
+    if (n > (b - a + 1) / 2) { ok[v] = 1; out.forEach((o) => { o[v] /= n; }); }
+  }
+  return { out, ok };
+}
+
+/** Consecutive runs of equal state: 1 phase A, 2 phase B, 0 not measurable. */
+function runsOf(state) {
+  const runs = [];
+  for (let v = 0, s = 0; v <= state.length; v++) {
+    if (v === state.length || state[v] !== state[s]) { runs.push({ phase: state[s], a: s, b: v - 1 }); s = v; }
+  }
+  return runs;
+}
+
+function removeShortRuns(state, minLen) {
+  for (;;) {
+    const runs = runsOf(state);
+    let k = -1, len = minLen;
+    runs.forEach((r, i) => {
+      if (r.phase === 0 || i === 0 || i === runs.length - 1) return;
+      if (!runs[i - 1].phase || !runs[i + 1].phase) return;
+      const l = r.b - r.a + 1;
+      if (l < len) { len = l; k = i; }
+    });
+    if (k < 0) return runs;
+    state.fill(runs[k - 1].phase, runs[k].a, runs[k].b + 1);
+  }
+}
+
+// Error function (Abramowitz and Stegun 7.1.26).
+function erf(x) {
+  const t = 1 / (1 + 0.3275911 * Math.abs(x));
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  return x < 0 ? -y : y;
+}
+
+const CORE = 0.4; // central share of a layer that defines its grey level
+
+/** Crossing of a grey level nearest to a position, searched within [lo, hi]. */
+function crossing(g, level, sign, near, lo, hi) {
+  let best = NaN;
+  for (let v = lo; v < hi; v++) {
+    const d0 = (g[v] - level) * sign, d1 = (g[v + 1] - level) * sign;
+    if (d0 <= 0 && d1 > 0) {
+      const x = v + d0 / (d0 - d1);
+      if (!(Math.abs(x - near) >= Math.abs(best - near))) best = x;
+    }
+  }
+  return best;
+}
+
+/**
+ * Interface position from the length of profile below the level inside a window centred on the interface.
+ * With a single crossing this is that crossing; with noise it averages the competing crossings without bias.
+ */
+function centredCrossing(g, level, sign, start, half, m1, m2) {
+  let e = start;
+  for (let k = 0; k < 4; k++) {
+    const lo = Math.max(m1, Math.floor(e - half)), hi = Math.min(m2, Math.ceil(e + half));
+    let x = lo;
+    for (let v = lo; v < hi; v++) {
+      const d0 = (g[v] - level) * sign, d1 = (g[v + 1] - level) * sign;
+      x += d0 <= 0 && d1 <= 0 ? 1 : d0 > 0 && d1 > 0 ? 0 : d0 <= 0 ? d0 / (d0 - d1) : d1 / (d1 - d0);
+    }
+    if (Math.abs(x - e) < 0.01) return x;
+    e = x;
+  }
+  return e;
+}
+
+function scanLine(prob, img, mask, w, h, u, o) {
+  const { out: [p, g], ok } = profileAt([prob, img], mask, w, h, u, o.halfBand);
+  const state = new Uint8Array(h);
+  for (let v = 0; v < h; v++) state[v] = ok[v] ? (p[v] >= 0.5 ? 1 : 2) : 0;
+  const runs = removeShortRuns(state, o.minThickness).filter((r, i, all) => r.phase || (i > 0 && i < all.length - 1));
+  runs.forEach((r, i) => {
+    const q = runs[i + 1], l = r.b - r.a + 1, c = Math.floor((l * (1 - CORE)) / 2);
+    r.c0 = r.a + c;
+    r.c1 = r.b - c;
+    r.complete = i > 0 && i < runs.length - 1 && runs[i - 1].phase > 0 && runs[i + 1].phase > 0;
+    if (i === 0) r.start = r.a - 0.5;
+    r.end = r.b + 0.5;
+    if (q) q.start = r.end;
+    if (q && r.phase && q.phase) {
+      const d0 = p[r.b] - 0.5, d1 = p[q.a] - 0.5;
+      r.end = q.start = r.coarse = r.b + (d0 * d1 < 0 ? d0 / (d0 - d1) : 0.5);
+    }
+  });
+  // A layer cut off by the region border may not show its plateau: borrow the level of its nearest sibling.
+  runs.forEach((r, i) => {
+    if (r.complete || !r.phase) return;
+    const near = [i + 2, i - 2].find((j) => runs[j]?.phase === r.phase && runs[(i + j) / 2].phase);
+    if (near !== undefined && r.b - r.a < 0.7 * (runs[near].b - runs[near].a)) r.borrowed = near;
+  });
+  // The blur width is fitted to a wider average, which carries less noise.
+  const wide = o.halfBand >= 10 ? g : profileAt([img], mask, w, h, u, 10).out[0];
+  return { u, g, wide, runs };
+}
+
+/**
+ * Recover the unblurred level of every layer. Each core average is a mix of the layer and its neighbours whose
+ * weights follow from the interface positions and the blur width; the mix is inverted by Gauss-Seidel sweeps.
+ */
+function trueLevels(runs, core, sigma) {
+  const lev = core.slice();
+  if (sigma > 0) {
+    const k = 1 / (Math.SQRT2 * sigma), reach = 4 * sigma;
+    // Share of the signal at the core of run i that comes from beyond the interface at x.
+    const beyond = (r, x, side) => {
+      let s = 0;
+      for (let v = r.c0; v <= r.c1; v++) s += 0.5 * (1 - erf(side * (x - v) * k));
+      return s / (r.c1 - r.c0 + 1);
+    };
+    const mix = runs.map((r, i) => {
+      if (!r.phase || r.borrowed) return null;
+      const w = [];
+      let outer = 0;
+      for (let j = i + 1, prev = beyond(r, r.end, 1); j < runs.length && runs[j].phase; j++) {
+        const far = j + 1 < runs.length && runs[j + 1].phase && runs[j].end - r.c1 < reach ? beyond(r, runs[j].end, 1) : 0;
+        w.push([j, prev - far]); outer += prev - far; prev = far;
+        if (!far) break;
+      }
+      for (let j = i - 1, prev = beyond(r, r.start, -1); j >= 0 && runs[j].phase; j--) {
+        const far = j > 0 && runs[j - 1].phase && r.c0 - runs[j].start < reach ? beyond(r, runs[j].start, -1) : 0;
+        w.push([j, prev - far]); outer += prev - far; prev = far;
+        if (!far) break;
+      }
+      return { w, own: Math.max(0.5, 1 - outer), outer }; // the floor limits noise amplification in very thin layers
+    });
+    for (let sweep = 0; sweep < 12; sweep++) {
+      let moved = 0;
+      mix.forEach((m, i) => {
+        if (!m || !m.w.length || m.outer < 1e-6) return;
+        let nb = 0;
+        for (const [j, w] of m.w) nb += (w / m.outer) * lev[j];
+        const next = nb + (core[i] - nb) / m.own;
+        moved = Math.max(moved, Math.abs(next - lev[i]));
+        lev[i] = next;
+      });
+      if (moved < 0.01) break;
+    }
+  }
+  runs.forEach((r, i) => { if (r.borrowed !== undefined) lev[i] = lev[r.borrowed]; });
+  return lev;
+}
+
+/** Grey value predicted at v, a position in or at the end of run i: constant levels joined by blurred steps. */
+function modelAt(runs, lev, sigma, i, v) {
+  const k = 1 / (Math.SQRT2 * Math.max(0.2, sigma)), reach = 4 * Math.max(0.5, sigma);
+  let m = lev[i];
+  for (let j = i; j + 1 < runs.length && runs[j + 1].phase && runs[j].end - v < reach; j++) {
+    m += (lev[j + 1] - lev[j]) * 0.5 * (1 - erf((runs[j].end - v) * k));
+  }
+  for (let j = i; j > 0 && runs[j - 1].phase && v - runs[j].start < reach; j--) {
+    m += (lev[j - 1] - lev[j]) * 0.5 * (1 - erf((v - runs[j].start) * k));
+  }
+  return m;
+}
+
+/** Move every interface of a line to where the profile meets the level expected at the interface
+ * (midway between the two layers, plus the tails of nearby interfaces). */
+function refineLine(line, g, sigma, minReach) {
+  const { runs } = line, reach = Math.max(minReach, 1.5 * sigma);
+  const place = (ends) => runs.forEach((r, i) => { if (runs[i + 1]) { r.end = ends[i]; runs[i + 1].start = ends[i]; } });
+  place(runs.map((r) => r.coarse ?? r.end));
+  const core = runs.map((r) => {
+    let sum = 0;
+    for (let v = r.c0; v <= r.c1; v++) sum += g[v];
+    return sum / (r.c1 - r.c0 + 1);
+  });
+  let lev;
+  for (let k = 0; k < (sigma > 0 ? 12 : 1); k++) {
+    lev = trueLevels(runs, core, sigma);
+    const ends = runs.map((r) => r.end);
+    let moved = 0;
+    for (let i = 0; i + 1 < runs.length; i++) {
+      const r = runs[i], q = runs[i + 1];
+      if (!r.phase || !q.phase) continue;
+      const level = modelAt(runs, lev, sigma, i, r.end), sign = lev[i + 1] > lev[i] ? 1 : -1;
+      const m1 = (r.a + r.b) >> 1, m2 = (q.a + q.b + 1) >> 1;
+      const e = crossing(g, level, sign, r.coarse, Math.max(m1, Math.floor(r.coarse - reach)), Math.min(m2, Math.ceil(r.coarse + reach)));
+      const next = Number.isNaN(e) ? r.coarse : centredCrossing(g, level, sign, e, Math.max(2, 1.5 * sigma), m1, m2);
+      moved = Math.max(moved, Math.abs(next - ends[i]));
+      ends[i] = next;
+    }
+    place(ends);
+    if (moved < 0.01) break;
+  }
+  return lev;
+}
+
+/** Squared difference between a line and its model, over layers that lie fully inside the region. */
+function modelResidual({ runs }, g, lev, sigma) {
+  let ss = 0, n = 0;
+  runs.forEach((r, i) => {
+    if (!r.complete) return;
+    for (let v = r.a; v <= r.b; v++) { ss += (g[v] - modelAt(runs, lev, sigma, i, v)) ** 2; n++; }
+  });
+  return [ss, n];
+}
+
+/** One blur width for the whole region: the value whose forward model reproduces the profiles best. */
+function estimateBlur(lines, minReach) {
+  const step = Math.max(1, Math.floor(lines.length / 40));
+  const some = lines.filter((l, i) => i % step === step >> 1 && l.runs.some((r) => r.complete));
+  const sizes = some.flatMap((l) => l.runs.filter((r) => r.complete).map((r) => r.end - r.start));
+  if (!sizes.length) return 0;
+  // Beyond this blur the thinner layers no longer carry enough information.
+  const max = Math.max(0.6, 0.45 * Float64Array.from(sizes).sort()[Math.floor(sizes.length / 4)]);
+  const cost = (sigma) => {
+    let ss = 0, n = 0;
+    for (const l of some) {
+      const [a, b] = modelResidual(l, l.wide, refineLine(l, l.wide, sigma, minReach), sigma);
+      ss += a; n += b;
+    }
+    return ss / n;
+  };
+  const N = 12, grid = Array.from({ length: N }, (_, i) => 0.3 * (max / 0.3) ** (i / (N - 1)));
+  const c = grid.map(cost), k = c.indexOf(Math.min(...c));
+  let lo = grid[Math.max(0, k - 1)], hi = grid[Math.min(N - 1, k + 1)];
+  const phi = (Math.sqrt(5) - 1) / 2;
+  let x1 = hi - phi * (hi - lo), x2 = lo + phi * (hi - lo), f1 = cost(x1), f2 = cost(x2);
+  while (hi - lo > 0.03) {
+    if (f1 < f2) { hi = x2; x2 = x1; f2 = f1; x1 = hi - phi * (hi - lo); f1 = cost(x1); } else { lo = x1; x1 = x2; f1 = f2; x2 = lo + phi * (hi - lo); f2 = cost(x2); }
+  }
+  return (lo + hi) / 2;
+}
+
+function refineAll(lines, o) {
+  const sigma = o.blurCorrection ? estimateBlur(lines, o.reach) : 0;
+  for (const l of lines) refineLine(l, l.g, sigma, o.reach);
+  return o.blurCorrection ? sigma : null;
+}
+
+const overlap = (r, s) => Math.min(r.end, s.end) - Math.max(r.start, s.start);
+
+/** Follow runs from line to line, starting at the most typical line and moving outwards. */
+function track(lines, maxGap) {
+  const freq = new Map();
+  lines.forEach((l) => freq.set(l.runs.length, (freq.get(l.runs.length) || 0) + 1));
+  const typical = [...freq].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0];
+  const mid = (lines.length - 1) / 2;
+  let seed = -1;
+  lines.forEach((l, i) => { if (l.runs.length === typical && (seed < 0 || Math.abs(i - mid) < Math.abs(seed - mid))) seed = i; });
+  const tracks = lines[seed].runs.map((r) => ({ phase: r.phase, samples: [{ line: seed, ...r }] }));
+  for (const dir of [1, -1]) {
+    const last = new Map(tracks.filter((t) => t.samples.some((s) => s.line === seed)).map((t) => [t, { line: seed, start: t.samples[0].start, end: t.samples[0].end }]));
+    for (let i = seed + dir; i >= 0 && i < lines.length; i += dir) {
+      const live = [...last].filter(([, s]) => Math.abs(i - s.line) <= maxGap);
+      const pairs = [];
+      for (const r of lines[i].runs) {
+        const hits = live.filter(([t, s]) => t.phase === r.phase && overlap(r, s) > 0.5 * Math.min(r.end - r.start, s.end - s.start));
+        // One run covering several known layers means the layer between them is interrupted here.
+        if (hits.length > 1) { r.merged = true; continue; }
+        if (hits.length) pairs.push([overlap(r, hits[0][1]), r, hits[0][0]]); else pairs.push([0, r, null]);
+      }
+      const taken = new Set();
+      pairs.sort((a, b) => b[0] - a[0]);
+      for (const [, r, hit] of pairs) {
+        let t = hit;
+        if (!t || taken.has(t)) { t = { phase: r.phase, samples: [] }; tracks.push(t); }
+        taken.add(t);
+        t.samples.push({ line: i, ...r });
+        last.set(t, { line: i, start: r.start, end: r.end });
+      }
+    }
+  }
+  tracks.forEach((t) => t.samples.sort((a, b) => a.line - b.line));
+  return tracks;
+}
+
+/**
+ * @returns layers ordered across the stack. Positions are in working-frame pixels, thickness in the same
+ * unit; the caller applies the physical scale.
+ */
+export function measure({ prob, mask, data, frame }, opts = {}) {
+  const { w, h } = frame;
+  const o = {
+    lines: 200, halfBand: 1, minThickness: 3, refine: true, blurCorrection: true, minContinuity: 0.1, ...opts,
+  };
+  o.reach = o.reach ?? Math.max(3, o.minThickness);
+  const count = Math.max(1, Math.min(o.lines, w)), lines = [];
+  for (let k = 0; k < count; k++) {
+    const u = Math.min(w - 1, Math.floor(((k + 0.5) * w) / count));
+    const line = scanLine(prob, data, mask, w, h, u, o);
+    if (line.runs.some((r) => r.phase)) lines.push(line);
+  }
+  if (!lines.length) return { layers: [], lines: [] };
+
+  const blurSigma = o.refine ? refineAll(lines, o) : null;
+  for (const l of lines) l.runs = l.runs.filter((r) => r.phase && r.end > r.start);
+
+  const tracks = track(lines, Math.max(5, Math.ceil(count * 0.25)));
+  const layers = [];
+  for (const t of tracks) {
+    const good = t.samples.filter((s) => s.complete);
+    if (!good.length) continue;
+    // Lines on which this layer could have been measured, judged at its nearest known position.
+    let possible = 0, j = 0;
+    for (let i = 0; i < lines.length; i++) {
+      while (j < good.length - 1 && Math.abs(good[j + 1].line - i) <= Math.abs(good[j].line - i)) j++;
+      const v = Math.round((good[j].start + good[j].end) / 2);
+      const run = lines[i].runs.find((r) => r.start <= v && r.end >= v);
+      if (run && (run.complete || run.merged || run.phase !== t.phase)) possible++;
+    }
+    const x = good.map((s) => lines[s.line].u);
+    layers.push({
+      phase: t.phase === 1 ? 'A' : 'B',
+      center: good.reduce((s, r) => s + (r.start + r.end) / 2, 0) / good.length,
+      continuity: Math.min(1, good.length / Math.max(1, possible)),
+      coverage: good.length / lines.length,
+      samples: good.map((s, i) => ({ u: x[i], start: s.start, end: s.end, thickness: s.end - s.start })),
+      stats: summarize(good.map((s) => s.end - s.start)),
+      roughness: (detrendedRms(x, good.map((s) => s.start)) + detrendedRms(x, good.map((s) => s.end))) / 2,
+    });
+  }
+  layers.sort((a, b) => a.center - b.center);
+  const no = { A: 0, B: 0 };
+  const kept = layers.filter((l) => l.coverage >= o.minContinuity);
+  kept.forEach((l) => { l.id = `${l.phase}${++no[l.phase]}`; });
+  return { layers: kept, lines: lines.map((l) => l.u), fragments: layers.length - kept.length, blurSigma };
+}

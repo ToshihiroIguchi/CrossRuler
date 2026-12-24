@@ -1,0 +1,8 @@
+{
+  "name": "crossruler",
+  "version": "0.1.0",
+  "description": "Measure layer thickness distributions in cross-section images, entirely in the browser",
+  "type": "module",
+  "private": true,
+  "scripts": { "test": "node --test" }
+}

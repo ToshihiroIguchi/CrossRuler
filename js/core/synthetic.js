@@ -1,0 +1,53 @@
+// Synthetic layered images with known thickness, for tests and the built-in example.
+import { rng } from './forest.js';
+
+/**
+ * The image is rendered from exact interface positions, so the true thickness of every layer is known.
+ * Lengths are in pixels; levels are grey values.
+ */
+export function makeStack({
+  width = 640, height = 480, layers = 24, thicknessA = 10, thicknessB = 22, spread = 0.08, angle = 0,
+  waviness = 0, levelA = 170, levelB = 90, blurSigma = 1.2, noise = 6, shadeX = 0, shadeY = 0,
+  gaps = 0, seed = 1,
+} = {}) {
+  const rand = rng(seed);
+  const normal = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
+  const edges = [0], truth = [];
+  for (let i = 0; i < layers; i++) {
+    const phase = i % 2 ? 'A' : 'B', base = phase === 'A' ? thicknessA : thicknessB;
+    const t = Math.max(base * 0.4, base * (1 + spread * normal()));
+    truth.push({ phase, thickness: t });
+    edges.push(edges[i] + t);
+  }
+  const total = edges[layers], a = (angle * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const phi = rand() * 6.28;
+  const holes = [];
+  for (let i = 1; i < layers; i += 2) if (rand() < gaps) holes[i] = [(rand() - 0.5) * width * 0.7, 6 + rand() * 25];
+  // Gaussian blur of a step is an error function, so blurring is applied analytically.
+  const erf = (x) => {
+    const t = 1 / (1 + 0.3275911 * Math.abs(x));
+    const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+    return x < 0 ? -y : y;
+  };
+  const k = 1 / (Math.SQRT2 * Math.max(0.3, blurSigma)), cut = 4 * Math.max(0.3, blurSigma);
+  const gray = new Float32Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const dx = x - (width - 1) / 2, dy = y - (height - 1) / 2;
+      const u = dx * c + dy * s;
+      const v = -dx * s + dy * c + total / 2 + waviness * Math.sin(u / 60 + phi);
+      let f = 0; // fraction of phase A
+      if (v > -cut && v < total + cut) {
+        for (let i = 1; i < layers; i += 2) {
+          if (v < edges[i] - cut || v > edges[i + 1] + cut) continue;
+          if (holes[i] && Math.abs(u - holes[i][0]) < holes[i][1]) continue;
+          f += 0.5 * (erf((v - edges[i]) * k) - erf((v - edges[i + 1]) * k));
+        }
+      }
+      const shade = (shadeX * dx) / width + (shadeY * dy) / height;
+      const g = levelB + (levelA - levelB) * f + shade + noise * normal();
+      gray[y * width + x] = g < 0 ? 0 : g > 255 ? 255 : g;
+    }
+  }
+  return { gray, width, height, truth, total, angle };
+}

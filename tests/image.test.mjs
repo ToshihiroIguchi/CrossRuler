@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { estimateAngle, blur, makeFrame, frameToImage } from '../js/core/image.js';
+import { makeStack } from '../js/core/synthetic.js';
+
+for (const angle of [0, 3.3, -12, 45, 90, -70]) {
+  test(`angle estimate at ${angle} degrees`, () => {
+    const s = makeStack({ angle, shadeX: 60, noise: 10 });
+    const a = estimateAngle(s.gray, s.width, s.height, { x: 0, y: 0, w: s.width, h: s.height });
+    const d = Math.abs(((a - angle + 270) % 180) - 90);
+    assert.ok(d < 0.2, `got ${a}`);
+  });
+}
+
+test('blur keeps constants and impulse mass, with and without the box approximation', () => {
+  for (const sigma of [1, 3, 8]) {
+    const c = blur(new Float32Array(60 * 50).fill(7), 60, 50, sigma);
+    assert.ok(c.every((x) => Math.abs(x - 7) < 1e-3));
+    const n = 121, img = new Float32Array(n * n);
+    img[60 * n + 60] = 1;
+    const b = blur(img, n, n, sigma);
+    let m = 0, vx = 0;
+    b.forEach((x, i) => { m += x; vx += x * ((i % n) - 60) ** 2; });
+    assert.ok(Math.abs(m - 1) < 0.02);
+    assert.ok(Math.abs(Math.sqrt(vx / m) - sigma) < 0.12 * sigma, `sigma ${sigma}`);
+  }
+});
+
+test('the unrotated frame maps pixels onto themselves', () => {
+  const f = makeFrame({ x: 10, y: 20, w: 101, h: 40 }, 0);
+  assert.deepEqual(frameToImage(f, 0, 0), [10, 20]);
+  assert.deepEqual(frameToImage(f, 100, 39), [110, 59]);
+});

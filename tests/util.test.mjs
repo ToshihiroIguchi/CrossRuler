@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { deflateSync } from 'node:zlib';
+import { summarize, histogram } from '../js/core/stats.js';
+import { detectScaleBars, acrossScale, pixelSizeFromText } from '../js/core/scale.js';
+import { makeFrame } from '../js/core/image.js';
+import { decodeTiff } from '../js/core/tiff.js';
+import { makeStack } from '../js/core/synthetic.js';
+
+test('summary statistics', () => {
+  const s = summarize([4, 1, 3, 2]);
+  assert.deepEqual([s.n, s.mean, s.median, s.min, s.max], [4, 2.5, 2.5, 1, 4]);
+  assert.ok(Math.abs(s.sd - 1.29099) < 1e-4);
+});
+
+test('histogram counts everything once', () => {
+  const v = Array.from({ length: 500 }, (_, i) => 10 + Math.sin(i) * 3);
+  const h = histogram(v);
+  assert.equal(h.counts.reduce((a, b) => a + b), 500);
+  assert.ok(h.counts.length <= 41);
+  assert.equal(histogram([5, 5]).counts.reduce((a, b) => a + b), 2);
+  assert.equal(histogram([]).counts.length, 0);
+});
+
+test('scale bar is found in a legend strip and on top of the image', () => {
+  for (const [bg, fg] of [[0, 255], [255, 0]]) {
+    const s = makeStack({ width: 640, height: 520, noise: 12 });
+    for (let y = 480; y < 520; y++) s.gray.fill(bg, y * 640, (y + 1) * 640);
+    for (let y = 498; y < 502; y++) s.gray.fill(fg, y * 640 + 400, y * 640 + 523);
+    const [b] = detectScaleBars(s.gray, 640, 520);
+    assert.ok(b && Math.abs(b.length - 123) < 0.1, `length ${b?.length}`);
+    assert.ok(Math.abs(b.y1 - 499.5) < 1);
+  }
+});
+
+test('non-square pixels change the perpendicular distance', () => {
+  const roi = { x: 0, y: 0, w: 100, h: 100 };
+  assert.ok(Math.abs(acrossScale(makeFrame(roi, 0), 2, 3) - 3) < 1e-9);
+  assert.ok(Math.abs(acrossScale(makeFrame(roi, 90), 2, 3) - 2) < 1e-9);
+  assert.ok(Math.abs(acrossScale(makeFrame(roi, 30), 2, 2) - 2) < 1e-9);
+});
+
+test('pixel size is read from instrument metadata', () => {
+  assert.equal(pixelSizeFromText('[Scan]\r\nPixelWidth=1.5e-009\r\n'), 1.5e-9);
+  assert.ok(Math.abs(pixelSizeFromText('Image Pixel Size = 12.5 nm') - 12.5e-9) < 1e-18);
+  assert.equal(pixelSizeFromText('nothing here'), null);
+});
+
+function tiff(w, h, bps, comp, data, extra = []) {
+  const tags = [[256, 4, w], [257, 4, h], [258, 3, bps], [259, 3, comp], [262, 3, 1], [273, 4, 8], [277, 3, 1], [278, 4, h], [279, 4, data.length], ...extra];
+  const at = 8 + data.length + (data.length % 2), buf = new ArrayBuffer(at + 2 + tags.length * 12 + 4), dv = new DataView(buf);
+  dv.setUint16(0, 0x4949, true); dv.setUint16(2, 42, true); dv.setUint32(4, at, true);
+  new Uint8Array(buf).set(data, 8);
+  dv.setUint16(at, tags.length, true);
+  tags.forEach(([t, ty, v], i) => {
+    const p = at + 2 + i * 12;
+    dv.setUint16(p, t, true); dv.setUint16(p + 2, ty, true); dv.setUint32(p + 4, 1, true);
+    if (ty === 3) dv.setUint16(p + 8, v, true); else dv.setUint32(p + 8, v, true);
+  });
+  return buf;
+}
+
+// Encoder that mirrors the decoder's early code-width change.
+function lzwEncode(src) {
+  const out = []; let acc = 0, have = 0, bits = 9, next = 258, dict = new Map();
+  const put = (c) => { acc = (acc << bits) | c; have += bits; while (have >= 8) { out.push((acc >> (have - 8)) & 255); have -= 8; } acc &= (1 << have) - 1; };
+  put(256);
+  let cur = src[0];
+  for (let i = 1; i < src.length; i++) {
+    const key = cur * 256 + src[i];
+    if (dict.has(key)) { cur = dict.get(key); continue; }
+    put(cur); dict.set(key, next++);
+    if (next === 4094) { put(256); dict = new Map(); next = 258; bits = 9; } else if (next > (1 << bits) - 1) bits++;
+    cur = src[i];
+  }
+  put(cur); 
+  next++; if (next > (1 << bits) - 1) bits++;
+  put(257);
+  if (have) out.push((acc << (8 - have)) & 255);
+  return Uint8Array.from(out);
+}
+
+test('TIFF decoding: raw, LZW, Deflate with predictor, 16 bit', async () => {
+  const w = 200, h = 150, px = Uint8Array.from({ length: w * h }, (_, i) => (i * 7 + ((i / w) | 0) * 13 + ((i * i) % 31)) & 255);
+  const same = async (buf) => { const t = await decodeTiff(buf); assert.equal(t.width, w); assert.deepEqual(Uint8Array.from(t.gray), px); };
+  await same(tiff(w, h, 8, 1, px));
+  await same(tiff(w, h, 8, 5, lzwEncode(px)));
+  const diff = px.map((x, i) => (i % w ? x - px[i - 1] : x));
+  await same(tiff(w, h, 8, 8, deflateSync(diff), [[317, 3, 2]]));
+  const d16 = new Uint8Array(Uint16Array.from([0, 1000, 2000, 4000]).buffer);
+  assert.deepEqual([...(await decodeTiff(tiff(2, 2, 16, 1, d16))).gray], [0, 63.75, 127.5, 255]);
+});
