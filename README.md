@@ -2,6 +2,8 @@
 
 CrossRuler measures layer thickness in cross-section images of stacked structures such as coatings, films, laminates and natural layered materials. It runs entirely in the browser: there is nothing to install and images are never uploaded.
 
+**Open the app: https://toshihiroiguchi.github.io/CrossRuler/**
+
 ## What it does
 
 - Reads PNG, JPEG and TIFF (8/16/32 bit). The pixel size is taken from TIFF metadata when the instrument stored it in a supported form.
@@ -11,7 +13,7 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 - Reports the thickness distribution of each phase, statistics per layer, interface roughness and layer continuity.
 - Exports CSV tables, an annotated image and a project file that can be reopened later.
 
-## Run it
+## Run it yourself
 
 Serve the folder with any static web server:
 
@@ -19,7 +21,7 @@ Serve the folder with any static web server:
 python -m http.server 8000
 ```
 
-Then open http://localhost:8000. Opening `index.html` directly from disk does not work, because browsers block module workers there. For GitHub Pages, publish the repository root of the `main` branch.
+Then open http://localhost:8000. Opening `index.html` directly from disk does not work, because browsers block module workers there. The public site is GitHub Pages serving the root of the `main` branch, so every push to `main` updates it.
 
 ## Use it
 
