@@ -92,7 +92,7 @@ function scanLine(prob, img, mask, w, h, u, o) {
   let runs = removeShortRuns(state, o.minThickness);
   for (const [a, b] of o.fill?.get(u) ?? []) {
     const k = runs.findIndex((r) => r.a === a && r.b === b);
-    if (k > 0 && k < runs.length - 1 && runs[k - 1].phase && runs[k + 1].phase) { state.fill(runs[k - 1].phase, a, b + 1); runs = runsOf(state); }
+    if (k > 0 && k < runs.length - 1 && runs[k].phase && runs[k - 1].phase && runs[k + 1].phase) { state.fill(runs[k - 1].phase, a, b + 1); runs = runsOf(state); }
   }
   runs = runs.filter((r, i, all) => r.phase || (i > 0 && i < all.length - 1));
   runs.forEach((r, i) => {
@@ -108,6 +108,11 @@ function scanLine(prob, img, mask, w, h, u, o) {
       r.end = q.start = r.coarse = r.b + (d0 * d1 < 0 ? d0 / (d0 - d1) : 0.5);
     }
   });
+  // An excluded area inside a layer leaves two halves. They are no layers of their own and are not followed.
+  runs.forEach((r, i) => {
+    const a = runs[i - 1], b = runs[i + 1];
+    if (!r.phase && a?.phase && a.phase === b?.phase && r.b - r.a < a.b - a.a + b.b - b.a) a.skip = b.skip = true;
+  });
   // A layer cut off by the region border may not show its plateau: borrow the level of its nearest sibling.
   runs.forEach((r, i) => {
     if (r.complete || !r.phase) return;
@@ -116,7 +121,7 @@ function scanLine(prob, img, mask, w, h, u, o) {
   });
   // The blur width is fitted to a wider average, which carries less noise.
   const wide = o.halfBand >= 10 ? g : profileAt([img], mask, w, h, u, 10).out[0];
-  return { u, g, wide, runs };
+  return { u, g, wide, runs, lo: ok.indexOf(1), hi: ok.lastIndexOf(1) };
 }
 
 /**
@@ -278,6 +283,7 @@ const overlap = (r, s) => Math.min(r.end, s.end) - Math.max(r.start, s.start);
 
 /** Follow runs from line to line, starting at the most typical line and moving outwards. */
 function track(lines, maxGap) {
+  lines = lines.map((l) => ({ runs: l.runs.filter((r) => !r.skip) }));
   const freq = new Map();
   lines.forEach((l) => freq.set(l.runs.length, (freq.get(l.runs.length) || 0) + 1));
   const typical = [...freq].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0];
@@ -311,12 +317,27 @@ function track(lines, maxGap) {
     }
   }
   tracks.forEach((t) => t.samples.sort((a, b) => a.line - b.line));
-  return joinTracks(tracks);
+  return joinTracks(tracks, maxGap);
 }
 
-/** Join pieces of one layer that an interruption has separated: same phase, no shared line, same depth where they face. */
-function joinTracks(tracks) {
-  const done = [];
+/**
+ * Join pieces of one layer that an interruption has separated: same phase, no shared line, same depth where they face.
+ * Across more than maxGap lines the stack may have shifted, so another layer must span the gap and show by how much.
+ */
+function joinTracks(tracks, maxGap) {
+  const done = [], mid = (s) => (s.start + s.end) / 2;
+  const near = (list, line) => list.reduce((p, s) => (Math.abs(s.line - line) < Math.abs(p.line - line) ? s : p));
+  /** Shift of the stack between two lines, from the closest layer that was followed without wide gaps from one to the other. */
+  const shift = (from, to) => {
+    let best = null;
+    for (const { samples } of tracks) {
+      const a = Math.min(from.line, to.line), b = Math.max(from.line, to.line);
+      if (samples[0].line > a || samples.at(-1).line < b || samples.filter((s) => s.line >= a && s.line <= b).length < 0.8 * (b - a + 1)) continue;
+      const p = near(samples, from.line), q = near(samples, to.line), d = Math.abs(mid(p) - mid(from));
+      if (!best || d < best.d) best = { d, by: mid(q) - mid(p) };
+    }
+    return best?.by ?? null;
+  };
   const facing = (a, b) => {
     const p = a.samples, q = b.samples;
     let best = null, j = 0;
@@ -328,18 +349,39 @@ function joinTracks(tracks) {
     // The median of a few samples at the facing ends is not thrown off by one rough spot.
     const end = (list, x) => { const i = list.indexOf(x), part = list.slice(Math.max(0, i - 4), i + 5); return { start: median(part.map((z) => z.start)), end: median(part.map((z) => z.end)) }; };
     const x = end(p, best.s), y = end(q, best.r);
+    if (best.d > maxGap) {
+      const by = shift(best.s, best.r);
+      if (by === null) return null;
+      x.start += by; x.end += by;
+    }
     return overlap(x, y) > 0.5 * Math.min(x.end - x.start, y.end - y.start) ? best.d : null;
   };
   for (const t of tracks.slice().sort((a, b) => b.samples.length - a.samples.length)) {
-    let host = null, near = Infinity;
+    let host = null, least = Infinity;
     for (const d of done) {
       if (d.phase !== t.phase) continue;
       const g = facing(d, t);
-      if (g !== null && g < near) { near = g; host = d; }
+      if (g !== null && g < least) { least = g; host = d; }
     }
     if (host) host.samples = [...host.samples, ...t.samples].sort((a, b) => a.line - b.line); else done.push(t);
   }
   return done;
+}
+
+/**
+ * Where a layer is interrupted, the run at its depth joins its two neighbours. Such runs belong to neither of them, and
+ * they can outnumber the lines on which the layer is present, so they are taken out before the final tracking.
+ */
+function skipBridges(lines, layers, maxGap) {
+  for (const { phase, samples } of layers) {
+    for (let i = 0, j = 0; i < lines.length; i++) {
+      while (j < samples.length - 1 && Math.abs(samples[j + 1].line - i) <= Math.abs(samples[j].line - i)) j++;
+      const s = samples[j];
+      if (s.line === i || Math.abs(s.line - i) > maxGap) continue;
+      const r = lines[i].runs.find((x) => x.start < s.start && x.end > s.end);
+      if (r?.phase && r.phase !== phase) r.skip = r.merged = true;
+    }
+  }
 }
 
 /**
@@ -357,8 +399,19 @@ function persistentThin(lines, limit, maxGap) {
   return out;
 }
 
-/** A layer is found on a fair share of all lines, and on many of the lines between its ends; scattered spots are not. */
-const isLayer = (samples, lines, share) => samples.length >= share * lines && samples.length >= 0.4 * (samples.at(-1).line - samples[0].line + 1);
+/** Pieces of an interrupted layer continue at the same depth and thickness, whereas scattered spots jump about. */
+function aligned(samples) {
+  const pieces = [];
+  for (const s of samples) if (pieces.length && s.line - pieces.at(-1).at(-1).line <= 1) pieces.at(-1).push(s); else pieces.push([s]);
+  if (pieces.length < 3) return false;
+  const depth = (p) => median(p.map((s) => (s.start + s.end) / 2)), size = pieces.map((p) => median(p.map((s) => s.end - s.start)));
+  const jumps = pieces.slice(1).map((p, i) => Math.abs(depth(p.slice(0, 5)) - depth(pieces[i].slice(-5)))), typical = median(size);
+  return median(jumps) < 0.1 * typical + 0.25 && median(size.map((x) => Math.abs(x - typical))) < 0.1 * typical + 0.25;
+}
+
+/** A layer is found on a fair share of all lines, and on many of the lines between its ends or in aligned pieces. */
+const isLayer = (samples, lines, share) => samples.length >= share * lines
+  && (samples.length >= 0.4 * (samples.at(-1).line - samples[0].line + 1) || aligned(samples));
 
 /**
  * @returns layers ordered across the stack. Positions are in working-frame pixels, thickness in the same
@@ -391,7 +444,8 @@ export function measure({ prob, mask, data, frame }, opts = {}) {
   if (o.minThickness > 1) lines = scan(o.minThickness);
 
   // Spots that do not continue along the stack are no layers: give them back to the layer around them.
-  const spots = track(lines, maxGap).filter((t) => !isLayer(t.samples, lines.length, o.minContinuity)), fill = new Map();
+  const real = [], spots = [], fill = new Map();
+  for (const t of track(lines, maxGap)) if (t.phase) (isLayer(t.samples, lines.length, o.minContinuity) ? real : spots).push(t);
   for (const t of spots) for (const s of t.samples) {
     const { runs, u } = lines[s.line], k = runs.findIndex((r) => r.a === s.a && r.b === s.b), size = s.b - s.a;
     if (k <= 0 || k >= runs.length - 1 || size > runs[k - 1].b - runs[k - 1].a || size > runs[k + 1].b - runs[k + 1].a) continue;
@@ -399,6 +453,7 @@ export function measure({ prob, mask, data, frame }, opts = {}) {
     fill.get(u).push([s.a, s.b]);
   }
   if (fill.size) lines = scan(o.minThickness, fill);
+  skipBridges(lines, real, maxGap);
 
   const blurSigma = o.refine ? refineAll(lines, o) : null;
   for (const l of lines) l.runs = l.runs.filter((r) => r.phase && r.end > r.start);
@@ -411,12 +466,14 @@ export function measure({ prob, mask, data, frame }, opts = {}) {
     if (!good.length) continue;
     if (!isLayer(good, lines.length, o.minContinuity)) { dropped++; continue; }
     // Lines on which this layer could have been measured, judged at its nearest known position.
-    let possible = 0, j = 0;
+    let possible = 0, inside = 0, j = 0;
     for (let i = 0; i < lines.length; i++) {
       while (j < good.length - 1 && Math.abs(good[j + 1].line - i) <= Math.abs(good[j].line - i)) j++;
       const v = Math.round((good[j].start + good[j].end) / 2);
       const run = lines[i].runs.find((r) => r.start <= v && r.end >= v);
       if (run && (run.complete || run.merged || run.phase !== t.phase)) possible++;
+      const { lo, hi } = lines[i];
+      if (lo < good[j].start - 1 && hi > good[j].end + 1) inside++;
     }
     const x = good.map((s) => lines[s.line].u);
     layers.push({
@@ -424,6 +481,7 @@ export function measure({ prob, mask, data, frame }, opts = {}) {
       center: good.reduce((s, r) => s + (r.start + r.end) / 2, 0) / good.length,
       continuity: Math.min(1, good.length / Math.max(1, possible)),
       coverage: good.length / lines.length,
+      seen: Math.min(1, good.length / Math.max(1, inside)), // coverage of the lines that reach across the layer inside the region
       samples: good.map((s, i) => ({ u: x[i], start: s.start, end: s.end, thickness: s.end - s.start })),
       stats: summarize(good.map((s) => s.end - s.start)),
       roughness: (detrendedRms(x, good.map((s) => s.start)) + detrendedRms(x, good.map((s) => s.end))) / 2,
