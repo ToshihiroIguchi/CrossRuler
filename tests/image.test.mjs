@@ -1,7 +1,7 @@
 import { findDirection } from '../js/core/direction.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { estimateAngle, blur, makeFrame, frameToImage } from '../js/core/image.js';
+import { alignRegion, bilinear, blur, estimateAngle, frameToImage, makeFrame } from '../js/core/image.js';
 import { makeStack } from '../js/core/synthetic.js';
 
 for (const angle of [0, 3.3, -12, 45, 90, -70]) {
@@ -47,4 +47,14 @@ test('the unrotated frame maps pixels onto themselves', () => {
   const f = makeFrame({ x: 10, y: 20, w: 101, h: 40 }, 0);
   assert.deepEqual(frameToImage(f, 0, 0), [10, 20]);
   assert.deepEqual(frameToImage(f, 100, 39), [110, 59]);
+});
+
+test('a region is resampled at reduced size as if the whole image had been blurred', () => {
+  const { gray, width: w, height: h } = makeStack({ layers: 10, thicknessA: 9, thicknessB: 12, noise: 8 });
+  for (const scale of [2, 12]) {
+    const { frame: f, data, mask } = alignRegion(gray, w, h, { x: 60, y: 50, w: 90, h: 70 }, 20, scale), whole = blur(gray, w, h, 0.4 * scale);
+    for (let v = 0, i = 0; v < f.h; v++) for (let u = 0; u < f.w; u++, i++) {
+      if (mask[i]) assert.ok(Math.abs(data[i] - bilinear(whole, w, h, ...frameToImage(f, u, v))) < 0.01);
+    }
+  }
 });

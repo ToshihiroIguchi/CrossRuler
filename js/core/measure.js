@@ -325,36 +325,56 @@ function track(lines, maxGap) {
  * Across more than maxGap lines the stack may have shifted, so another layer must span the gap and show by how much.
  */
 function joinTracks(tracks, maxGap) {
-  const done = [], mid = (s) => (s.start + s.end) / 2;
-  const near = (list, line) => list.reduce((p, s) => (Math.abs(s.line - line) < Math.abs(p.line - line) ? s : p));
+  const done = [], mid = (s) => (s.start + s.end) / 2, size = 1 + Math.max(...tracks.map((t) => t.samples.at(-1).line));
+  // Fragmented labels give thousands of tracks that are compared in pairs, so samples are looked up by line:
+  // upTo[line] is the number of samples up to and including this line.
+  const index = new Map();
+  const add = (t) => {
+    const upTo = new Uint16Array(size);
+    for (const s of t.samples) upTo[s.line]++;
+    for (let i = 1; i < size; i++) upTo[i] += upTo[i - 1];
+    index.set(t, upTo);
+  };
+  tracks.forEach(add);
+  const near = (samples, upTo, line) => {
+    const p = samples[upTo[line] - 1], q = samples[upTo[line]];
+    return !q || (p && line - p.line <= q.line - line) ? p : q;
+  };
   /** Shift of the stack between two lines, from the closest layer that was followed without wide gaps from one to the other. */
   const shift = (from, to) => {
+    const a = Math.min(from.line, to.line), b = Math.max(from.line, to.line);
     let best = null;
-    for (const { samples } of tracks) {
-      const a = Math.min(from.line, to.line), b = Math.max(from.line, to.line);
-      if (samples[0].line > a || samples.at(-1).line < b || samples.filter((s) => s.line >= a && s.line <= b).length < 0.8 * (b - a + 1)) continue;
-      const p = near(samples, from.line), q = near(samples, to.line), d = Math.abs(mid(p) - mid(from));
-      if (!best || d < best.d) best = { d, by: mid(q) - mid(p) };
+    for (const t of tracks) {
+      const { samples } = t;
+      if (samples[0].line > a || samples.at(-1).line < b) continue;
+      const upTo = index.get(t);
+      if (upTo[b] - (a ? upTo[a - 1] : 0) < 0.8 * (b - a + 1)) continue;
+      const p = near(samples, upTo, from.line), d = Math.abs(mid(p) - mid(from));
+      if (!best || d < best.d) best = { d, by: mid(near(samples, upTo, to.line)) - mid(p) };
     }
     return best?.by ?? null;
   };
+  // The median of a few samples at the facing ends is not thrown off by one rough spot.
+  const end = (list, i) => { const part = list.slice(Math.max(0, i - 4), i + 5); return { start: median(part.map((z) => z.start)), end: median(part.map((z) => z.end)) }; };
   const facing = (a, b) => {
-    const p = a.samples, q = b.samples;
-    let best = null, j = 0;
-    for (const s of p) {
-      while (j < q.length && q[j].line < s.line) j++;
-      if (q[j]?.line === s.line) return null;
-      for (const r of [q[j - 1], q[j]]) if (r && (!best || Math.abs(r.line - s.line) < best.d)) best = { d: Math.abs(r.line - s.line), r, s };
+    const p = a.samples, q = b.samples, upTo = index.get(a);
+    let d = Infinity, i = -1, j = -1; // closest pair p[i], q[j]; the first one in p, then in q, if several are equally close
+    for (let k = 0; k < q.length; k++) {
+      const { line } = q[k], after = upTo[line];
+      if (after && p[after - 1].line === line) return null;
+      for (const m of [after - 1, after]) {
+        if (m < 0 || m >= p.length) continue;
+        const e = Math.abs(p[m].line - line);
+        if (e < d || (e === d && m < i)) { d = e; i = m; j = k; }
+      }
     }
-    // The median of a few samples at the facing ends is not thrown off by one rough spot.
-    const end = (list, x) => { const i = list.indexOf(x), part = list.slice(Math.max(0, i - 4), i + 5); return { start: median(part.map((z) => z.start)), end: median(part.map((z) => z.end)) }; };
-    const x = end(p, best.s), y = end(q, best.r);
-    if (best.d > maxGap) {
-      const by = shift(best.s, best.r);
+    const x = end(p, i), y = end(q, j);
+    if (d > maxGap) {
+      const by = shift(p[i], q[j]);
       if (by === null) return null;
       x.start += by; x.end += by;
     }
-    return overlap(x, y) > 0.5 * Math.min(x.end - x.start, y.end - y.start) ? best.d : null;
+    return overlap(x, y) > 0.5 * Math.min(x.end - x.start, y.end - y.start) ? d : null;
   };
   for (const t of tracks.slice().sort((a, b) => b.samples.length - a.samples.length)) {
     let host = null, least = Infinity;
@@ -363,7 +383,7 @@ function joinTracks(tracks, maxGap) {
       const g = facing(d, t);
       if (g !== null && g < least) { least = g; host = d; }
     }
-    if (host) host.samples = [...host.samples, ...t.samples].sort((a, b) => a.line - b.line); else done.push(t);
+    if (host) { host.samples = [...host.samples, ...t.samples].sort((a, b) => a.line - b.line); add(host); } else done.push(t);
   }
   return done;
 }

@@ -19,11 +19,11 @@ function kernel(sigma) {
 
 // One line of convolution; samples outside the line count as zero (see blur for normalisation).
 function convolveLine(src, dst, n, k) {
-  const r = (k.length - 1) / 2;
+  const m = k.length, r = (m - 1) / 2;
   for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - r), b = Math.min(n - 1, i + r);
     let s = 0;
-    for (let j = a; j <= b; j++) s += src[j] * k[j - i + r];
+    if (i >= r && i + r < n) for (let j = 0, o = i - r; j < m; j++) s += src[o + j] * k[j];
+    else for (let j = Math.max(0, i - r), b = Math.min(n - 1, i + r); j <= b; j++) s += src[j] * k[j - i + r];
     dst[i] = s;
   }
 }
@@ -53,26 +53,33 @@ function boxRadii(sigma) {
   return [0, 1, 2].map((i) => ((i < m ? lo : lo + 2) - 1) / 2);
 }
 
-function separable(img, w, h, su, sv) {
-  let out = Float32Array.from(img);
-  const pass = (n, sigma, read, write, lines) => {
-    if (!(sigma > 0.05)) return;
-    const big = sigma > 4;
-    const arg = big ? boxRadii(sigma) : kernel(sigma);
-    const a = new Float64Array(n), b = new Float64Array(n);
-    for (let l = 0; l < lines; l++) {
-      read(l, a);
-      if (big) boxLine(a, b, n, arg); else convolveLine(a, b, n, arg);
-      write(l, b);
-    }
-  };
-  pass(w, su,
-    (l, a) => { for (let i = 0, o = l * w; i < w; i++) a[i] = out[o + i]; },
-    (l, b) => { for (let i = 0, o = l * w; i < w; i++) out[o + i] = b[i]; }, h);
-  pass(h, sv,
-    (l, a) => { for (let i = 0, o = l; i < h; i++, o += w) a[i] = out[o]; },
-    (l, b) => { for (let i = 0, o = l; i < h; i++, o += w) out[o] = b[i]; }, w);
+/** Rows and columns exchanged; in small tiles, because long steps through memory are slow. */
+function transpose(img, w, h) {
+  const out = new Float32Array(w * h), T = 32;
+  for (let y0 = 0; y0 < h; y0 += T) for (let x0 = 0; x0 < w; x0 += T) {
+    const y1 = Math.min(h, y0 + T), x1 = Math.min(w, x0 + T);
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) out[x * h + y] = img[y * w + x];
+  }
   return out;
+}
+
+/** Blur every row in place. */
+function blurRows(img, w, h, sigma) {
+  const big = sigma > 4, arg = big ? boxRadii(sigma) : kernel(sigma), a = new Float64Array(w), b = new Float64Array(w);
+  for (let o = 0; o < w * h; o += w) {
+    for (let i = 0; i < w; i++) a[i] = img[o + i];
+    if (big) boxLine(a, b, w, arg); else convolveLine(a, b, w, arg);
+    for (let i = 0; i < w; i++) img[o + i] = b[i];
+  }
+}
+
+function separable(img, w, h, su, sv) {
+  const out = Float32Array.from(img);
+  if (su > 0.05) blurRows(out, w, h, su);
+  if (!(sv > 0.05)) return out;
+  const turned = transpose(out, w, h);
+  blurRows(turned, h, w, sv);
+  return transpose(turned, h, w);
 }
 
 /** Blurring operator that ignores masked-out pixels and image borders (normalised convolution). */
@@ -120,7 +127,16 @@ export function frameToImage(f, u, v) {
 /** Resample a region so that layers become horizontal. */
 export function alignRegion(gray, w, h, roi, angle, scale = 1, labels = null) {
   const f = makeFrame(roi, angle, scale);
-  const src = scale > 1.2 ? blur(gray, w, h, 0.4 * scale) : gray;
+  // Only the surroundings that the blur can reach are blurred with the region.
+  const sigma = scale > 1.2 ? 0.4 * scale : 0, reach = Math.ceil(5 * sigma) + 3;
+  const x0 = sigma ? Math.max(0, Math.floor(roi.x) - reach) : 0, y0 = sigma ? Math.max(0, Math.floor(roi.y) - reach) : 0;
+  const sw = sigma ? Math.min(w, Math.ceil(roi.x + roi.w) + reach) - x0 : w, sh = sigma ? Math.min(h, Math.ceil(roi.y + roi.h) + reach) - y0 : h;
+  let src = gray;
+  if (sigma) {
+    src = new Float32Array(sw * sh);
+    for (let y = 0; y < sh; y++) src.set(gray.subarray((y0 + y) * w + x0, (y0 + y) * w + x0 + sw), y * sw);
+    src = blur(src, sw, sh, sigma);
+  }
   const n = f.w * f.h;
   const data = new Float32Array(n), mask = new Uint8Array(n), lab = labels ? new Uint8Array(n) : null;
   const x1 = roi.x + roi.w - 0.5, y1 = roi.y + roi.h - 0.5;
@@ -129,7 +145,7 @@ export function alignRegion(gray, w, h, roi, angle, scale = 1, labels = null) {
       const [x, y] = frameToImage(f, u, v);
       if (x < roi.x - 0.5 || y < roi.y - 0.5 || x > x1 || y > y1) continue;
       mask[i] = 1;
-      data[i] = bilinear(src, w, h, x, y);
+      data[i] = bilinear(src, sw, sh, x - x0, y - y0);
       if (lab) {
         const xi = Math.min(w - 1, Math.max(0, Math.round(x))), yi = Math.min(h - 1, Math.max(0, Math.round(y)));
         lab[i] = labels[yi * w + xi];
