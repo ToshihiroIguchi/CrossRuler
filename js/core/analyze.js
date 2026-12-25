@@ -24,6 +24,7 @@ export function judge(layers, { field, simple }, stack = null, striped = []) {
   return { level: coverage < 0.6 ? 'poor' : reasons.length ? 'check' : 'ok', coverage, reasons, striped };
 }
 
+const COVERS = 5; // most layers that can be given up as surroundings of a stack
 const GOOD = 0.6, ENOUGH = 0.5; // shares of the region above which no other candidate, or no costly one, is tried
 
 /** Share of the measurable part of the region that lies inside layers followed along the stack. */
@@ -43,10 +44,12 @@ function attempt(al, { options, settings, onProgress }, field) {
  * Thick surroundings differ more from a stack than its fine layers differ from each other, so the whole stack can be
  * labelled as one layer. Where stripes show that this happened, only the stack is solved again. The new result has to be
  * sound, to leave few stripes and to hold at least three times as many layers as are given up with the surroundings.
+ * More than COVERS layers around the stack are a stack of their own, which is kept; the stripes are then only reported.
  */
 function solveStack({ result }, stack, al, how) {
   const { w, h } = al.frame;
   const inner = { ...al, mask: stack.mask }, lost = result.layers.length - acrossStack(result.layers, stack, w).length;
+  if (lost > COVERS) return null;
   // Uneven brightness inside a stack can hide its layers as well, so a threshold on the flattened image comes first.
   let best = null, top = 0;
   for (const field of [{ cost: 1, simple: true }, { cost: 1, patchy: false }, { cost: 0.35, patchy: true }]) {
@@ -59,6 +62,9 @@ function solveStack({ result }, stack, al, how) {
   }
   return best;
 }
+
+/** Whether a candidate can replace the result of the model: it has to gain the missed layers without losing much of what the model explained. */
+export const replaces = (candidate, best) => candidate.share > Math.max(ENOUGH, 0.8 * best.share) && candidate.result.layers.length >= best.result.layers.length + 3;
 
 /**
  * Label and measure an aligned region. Printed text, a torn edge or another odd spot can take the place of a phase and
@@ -80,8 +86,7 @@ export function solve(al, options, settings, onProgress = null, costs = [1, 0.6,
   if (stack) {
     // The layers may continue beyond the stack, so both are compared unless the stack is small; the rest then only costs time.
     if (stack.fill > 0.3) simple = trySimple();
-    // The whole region has to gain the missed layers without losing much of what the model explained.
-    const sound = simple && simple.share > Math.max(ENOUGH, 0.8 * best.share) && simple.result.layers.length >= best.result.layers.length + 3 && !missed(simple);
+    const sound = simple && replaces(simple, best) && !missed(simple);
     const whole = sound ? coverage(simple) : 0;
     // Layers beyond the stack count only if most of them are real.
     const { w, h } = al.frame, across = sound ? acrossStack(simple.result.layers, stack, w) : [];
@@ -124,7 +129,7 @@ export function analyze({ gray, w, h, roi, angle = 0, labels = null, options = {
   };
   const { seg, result, inside = false } = solve(al, { ...options, forest }, settings, onProgress);
   // Wider stripes are only reported: with merged rows they are found, but not located well enough to solve them alone.
-  const left = (step) => hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers, { step }), stack = left(1) ?? left(3);
+  const left = (step) => hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers, { step }), stack = left(1) ?? left(3) ?? left(6);
   const classes = new Uint8Array(seg.prob.length);
   for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
   return { ...result, inside, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };

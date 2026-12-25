@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyze, judge, solve } from '../js/core/analyze.js';
+import { analyze, judge, replaces, solve } from '../js/core/analyze.js';
 import { analyzeItem } from '../js/core/batch.js';
 import { thickOuterLayers, unusualLayers } from '../js/core/stats.js';
 import { findDirection } from '../js/core/direction.js';
@@ -144,10 +144,10 @@ for (const [name, spec] of [['in a region 100 px wide', { w: 100 }], ['at 1 degr
   });
 }
 
-for (const half of [14, 22, 28]) {
-  test(`missed layers of ${half} px between thick covers give a warning`, () => {
+for (const [half, contrast] of [[14, 3], [18, 2], [28, 3], [40, 3]]) {
+  test(`missed layers of ${half} px with a contrast of ${contrast} between thick covers give a warning`, () => {
     const w = 400, h = 700, rand = rng(5), gray = new Float32Array(w * h);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) gray[y * w + x] = (y >= 150 && y < 550 ? 70 + (Math.floor(y / half) % 2 ? 3 : 0) : y < 60 || y >= 640 ? 70 : 190) + 12 * (rand() + rand() + rand() - 1.5);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) gray[y * w + x] = (y >= 150 && y < 550 ? 70 + (Math.floor(y / half) % 2 ? contrast : 0) : y < 60 || y >= 640 ? 70 : 190) + 12 * (rand() + rand() + rand() - 1.5);
     const { quality } = analyze({ gray, w, h, roi: { x: 0, y: 0, w, h } });
     assert.equal(quality.level, 'check');
     assert.ok(quality.reasons.includes('stripes'));
@@ -159,7 +159,29 @@ test('the explained share of a stack narrower than the region stays within 1', (
   const got = solve(al, {}, { lines: 200 });
   assert.equal(got.inside, true);
   assert.ok(got.share > 0.5 && got.share <= 1.05, `share ${got.share}`);
-  assert.ok(!solve(al, { whole: true }, { lines: 200 }).inside);
+  const whole = solve(al, { whole: true }, { lines: 200 }), rows = whole.result.layers.reduce((t, l) => t + l.coverage * l.stats.mean, 0);
+  assert.ok(!whole.inside);
+  assert.ok(Math.abs(whole.share - rows / s.h) < 0.01, 'angles are compared by the share of the whole region');
+});
+
+test('a candidate replaces the model only if it explains about as much and adds layers', () => {
+  const got = (share, n) => ({ share, result: { layers: new Array(n) } });
+  assert.ok(replaces(got(0.85, 40), got(0.9, 5)));
+  assert.ok(!replaces(got(0.55, 40), got(0.9, 5))); // explains far less
+  assert.ok(!replaces(got(0.95, 6), got(0.9, 5))); // adds no stack
+  assert.ok(!replaces(got(0.4, 40), got(0.1, 1))); // explains little by itself
+});
+
+test('a regular stack of thick layers is kept when one of them holds fine stripes', () => {
+  const w = 400, h = 560, rand = rng(5), gray = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const k = y < 180 ? Math.floor(y / 30) : y < 380 ? 6 : 7 + Math.floor((y - 380) / 30);
+    gray[y * w + x] = (k === 6 ? 70 + (Math.floor(y / 5) % 2 ? 8 : 0) : k % 2 ? 190 : 70) + 12 * (rand() + rand() + rand() - 1.5);
+  }
+  const res = analyze({ gray, w, h, roi: { x: 0, y: 0, w, h } });
+  assert.ok(!res.inside);
+  assert.ok(res.layers.filter((l) => Math.abs(l.stats.median - 30) < 1).length >= 10);
+  assert.ok(res.quality.reasons.includes('stripes'));
 });
 
 test('scratches across thick layers do not turn the direction', () => {
