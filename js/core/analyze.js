@@ -24,7 +24,7 @@ export function judge(layers, { field, simple }, stack = null, striped = []) {
   return { level: coverage < 0.6 ? 'poor' : reasons.length ? 'check' : 'ok', coverage, reasons, striped };
 }
 
-const COVERS = 5; // most layers that can be given up as surroundings of a stack
+const COVERS = 5, MANY = 8; // more regular layers than COVERS are given up only for MANY times as many fine ones
 const GOOD = 0.6, ENOUGH = 0.5; // shares of the region above which no other candidate, or no costly one, is tried
 
 /** Share of the measurable part of the region that lies inside layers followed along the stack. */
@@ -40,22 +40,30 @@ function attempt(al, { options, settings, onProgress }, field) {
   return { seg, result, share: explained(result.layers, seg.mask, width), field };
 }
 
+/** Number of layers that are followed well and are about equally thick, as in a stack; fragments of rough surroundings are not. */
+export function regularCount(layers) {
+  const good = layers.filter((l) => l.seen >= GOOD).map((l) => l.stats.median).sort((a, b) => a - b), mid = good[good.length >> 1];
+  return good.filter((x) => x <= 2 * mid && x >= mid / 2).length;
+}
+
 /**
  * Thick surroundings differ more from a stack than its fine layers differ from each other, so the whole stack can be
  * labelled as one layer. Where stripes show that this happened, only the stack is solved again. The new result has to be
  * sound, to leave few stripes and to hold at least three times as many layers as are given up with the surroundings.
- * More than COVERS layers around the stack are a stack of their own, which is kept; the stripes are then only reported.
+ * More than COVERS regular layers around it can be a stack of their own, which is kept unless the fine layers are far
+ * more numerous; the stripes are then only reported.
  */
 function solveStack({ result }, stack, al, how) {
   const { w, h } = al.frame;
-  const inner = { ...al, mask: stack.mask }, lost = result.layers.length - acrossStack(result.layers, stack, w).length;
-  if (lost > COVERS) return null;
+  const inner = { ...al, mask: stack.mask }, across = acrossStack(result.layers, stack, w);
+  const lost = result.layers.filter((l) => !across.includes(l.id)), regular = regularCount(lost);
+  const least = Math.max(3, 3 * lost.length, regular > COVERS ? MANY * regular : 0);
   // Uneven brightness inside a stack can hide its layers as well, so a threshold on the flattened image comes first.
   let best = null, top = 0;
   for (const field of [{ cost: 1, simple: true }, { cost: 1, patchy: false }, { cost: 0.35, patchy: true }]) {
     if (field.patchy && how.options.flatten === false) continue;
     const got = attempt(inner, how, field), { layers } = got.result, { coverage } = judge(layers, got.seg);
-    if (layers.length < 3 * Math.max(1, lost) || coverage < GOOD || got.share < ENOUGH || coverage * got.share <= top) continue;
+    if (layers.length < least || coverage < GOOD || got.share < ENOUGH || coverage * got.share <= top) continue;
     if ((hiddenStack(al.data, got.seg.mask, w, h, layers)?.share ?? 0) > 0.25) continue;
     best = { ...got, inside: true }; top = coverage * got.share;
     if (top > 0.7) break;
@@ -82,7 +90,7 @@ export function solve(al, options, settings, onProgress = null, costs = [1, 0.6,
   // Where brightness varies from patch to patch, a threshold on the flattened image can be the better description.
   // Pores and grains break its layers up, so it is trusted only if they cover most of the region.
   const trySimple = () => attempt(al, how, { cost: costs[0], simple: true }), coverage = ({ seg, result }) => judge(result.layers, seg).coverage;
-  let simple = null;
+  let simple = null, halos = false;
   if (stack) {
     // The layers may continue beyond the stack, so both are compared unless the stack is small; the rest then only costs time.
     if (stack.fill > 0.3) simple = trySimple();
@@ -91,14 +99,14 @@ export function solve(al, options, settings, onProgress = null, costs = [1, 0.6,
     // Layers beyond the stack count only if most of them are real.
     const { w, h } = al.frame, across = sound ? acrossStack(simple.result.layers, stack, w) : [];
     const beyond = sound ? simple.result.layers.filter((l) => !across.includes(l.id)) : [];
-    const halos = beyond.length > 0 && haloLayers(beyond, al.data, simple.seg.mask, w, h).length >= 0.5 * beyond.length;
+    halos = beyond.length > 0 && haloLayers(beyond, al.data, simple.seg.mask, w, h).length >= 0.5 * beyond.length;
     if (whole > 0.75 && !halos) return simple;
     const inside = solveStack(best, stack, al, how);
     if (inside && (halos || coverage(inside) > whole + 0.1)) return inside;
-    if (whole) return simple;
+    if (whole && !halos) return simple;
   }
   simple ??= trySimple();
-  if (simple.share > ENOUGH && simple.share > 1.05 * best.share) return simple;
+  if (!halos && simple.share > ENOUGH && simple.share > 1.05 * best.share) return simple;
   if (best.share > ENOUGH) return best;
   // The other candidates are compared on a coarser grid, and the chosen one is solved again on the full grid.
   const others = costs.flatMap((cost) => [{ cost, patchy: false }, { cost, patchy: true }]).slice(1);

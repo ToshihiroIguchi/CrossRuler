@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyze, judge, replaces, solve } from '../js/core/analyze.js';
+import { analyze, judge, regularCount, replaces, solve } from '../js/core/analyze.js';
 import { analyzeItem } from '../js/core/batch.js';
 import { thickOuterLayers, unusualLayers } from '../js/core/stats.js';
 import { findDirection } from '../js/core/direction.js';
@@ -182,6 +182,27 @@ test('a regular stack of thick layers is kept when one of them holds fine stripe
   assert.ok(!res.inside);
   assert.ok(res.layers.filter((l) => Math.abs(l.stats.median - 30) < 1).length >= 10);
   assert.ok(res.quality.reasons.includes('stripes'));
+});
+
+for (const contrast of [8, 25]) {
+  test(`fine layers with a contrast of ${contrast} between four cover layers on each side are measured`, () => {
+    const w = 400, h = 640, rand = rng(5), gray = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const k = y < 120 ? Math.floor(y / 30) : y >= 520 ? 1 + Math.floor((y - 520) / 30) : -1;
+      gray[y * w + x] = (k < 0 ? 70 + (Math.floor(y / 5) % 2 ? contrast : 0) : k % 2 ? 190 : 70) + 12 * (rand() + rand() + rand() - 1.5);
+    }
+    const res = analyze({ gray, w, h, roi: { x: 0, y: 0, w, h } }), fine = res.layers.filter((l) => Math.abs(l.stats.median - 5) < 0.5);
+    assert.ok(fine.length >= 74 && fine.length <= 80, `${fine.length} of 80 layers`);
+    assert.ok(!res.layers.some((l) => l.stats.median > 8 && Math.abs(l.stats.median - 30) > 1), 'no layers that are not in the image');
+  });
+}
+
+test('fragments in rough surroundings are no regular stack', () => {
+  const layers = (n, seen, median) => Array.from({ length: n }, (_, i) => ({ seen, stats: { median: median(i) } }));
+  assert.equal(regularCount(layers(6, 1, () => 30)), 6);
+  assert.equal(regularCount(layers(6, 0.3, () => 30)), 0);
+  assert.ok(regularCount(layers(7, 1, (i) => 4 ** i)) <= 1);
+  assert.equal(regularCount([]), 0);
 });
 
 test('scratches across thick layers do not turn the direction', () => {
