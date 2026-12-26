@@ -11,6 +11,7 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 - Copes with tilted layers, uneven brightness, blur and low contrast.
 - Separates two phases by brightness, or learns them from a few brush strokes when brightness is not enough.
 - Reports the thickness distribution of each phase, statistics per layer, interface roughness and layer continuity.
+- Measures how much of each layer is interrupted, and how much of that is void or filled by something else.
 - Measures several images in one go and combines the results.
 - Exports CSV tables, an annotated image and a project file that can be reopened later.
 
@@ -56,6 +57,8 @@ Any other static web server works as well, as long as it sends `.js` files as Ja
 3. **Region and direction.** Select the area to measure, without legends or surroundings. The dashed lines must run along the layers.
 4. **Phases.** Press *Analyze* first without strokes. If the phases are confused, paint a few short strokes inside layers of both phases and analyze again. *Exclude* removes defects from the measurement.
 5. **Results.** Turn on *Phases* and *Lines* above the image to check the measurement by eye. Clear the box of any layer that should not count. Outermost layers that are much thicker than the others are left out at first; tick their box to include them.
+
+Interruptions are marked with bars along the layer: magenta for voids, yellow where something else fills the gap, white if unclear. If voids are not recognised, open *Settings* and enter the grey level (0 to 255) below which something is a void. *Interruptions CSV* lists every one with its length and position.
 
 ### Several images
 

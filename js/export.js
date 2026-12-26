@@ -9,6 +9,11 @@ export function cell(v) {
 }
 export const csv = (rows) => `\ufeff${rows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`;
 
+/** Columns on interruptions in tables of layers and images. */
+export const gapColumns = (unit) => [`length_checked_${unit}`, 'interruptions', `interrupted_length_${unit}`, 'interrupted_share', 'void_share', 'filled_share', 'unclear_share'];
+/** Left empty where nothing could be checked. */
+export const gapCells = (g) => (g.layers ? [g.length, g.count, g.gap, g.rate, g.voidShare, g.filledShare, g.unclearShare] : new Array(7).fill(''));
+
 /** Run-length coding for the label map, as [value, count, value, count, ...]. */
 export function encodeLabels(a) {
   const out = [];

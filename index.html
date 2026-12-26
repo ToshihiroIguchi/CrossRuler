@@ -104,6 +104,7 @@
         <div class="row"><label><input id="flatten" type="checkbox" checked> Remove shading</label>
           <label for="flattenSigma">radius</label><input id="flattenSigma" type="number" min="0" max="5000" placeholder="auto"><span>px</span></div>
         <div class="row"><label><input id="blurCorrection" type="checkbox" checked> Correct for image blur</label></div>
+        <div class="row"><label for="voidLevel">Voids are darker than</label><input id="voidLevel" type="number" min="1" max="255" placeholder="auto"><span>of 255</span></div>
       </details>
     </section>
     <section>
@@ -135,6 +136,7 @@
         <button id="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
         <span class="sep"></span>
         <label><input id="showLines" type="checkbox" checked> Lines</label>
+        <label><input id="showGaps" type="checkbox" checked> Interruptions</label>
         <label><input id="showClasses" type="checkbox"> Phases</label>
         <label><input id="showStrokes" type="checkbox" checked> Strokes</label>
       </div>
@@ -146,10 +148,11 @@
       <div class="bar">
         <h2>Results</h2><span id="stale" class="stale" hidden>⚠ Settings changed since this analysis. Analyze again to update.</span>
         <span class="grow"></span>
-        <button id="csvLayers">Layers CSV</button><button id="csvAll">All measurements CSV</button><button id="png">Annotated PNG</button>
+        <button id="csvLayers">Layers CSV</button><button id="csvAll">All measurements CSV</button><button id="csvGaps">Interruptions CSV</button><button id="png">Annotated PNG</button>
       </div>
       <div id="notes" class="info"></div>
       <div class="scroll"><table id="summary"></table></div>
+      <div class="scroll"><table id="gaps"></table></div>
       <div id="charts" class="charts"></div>
       <h3>Layers</h3>
       <p class="hint">Clear a box to leave a layer out of the statistics. Point at a row to highlight the layer in the image.</p>

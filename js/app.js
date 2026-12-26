@@ -1,16 +1,18 @@
 import { Viewer } from './viewer.js';
 import { rgbaToGray, frameToImage, normalizeAngle } from './core/image.js';
 import { clampRoi } from './core/analyze.js';
-import { UNITS, acrossScale, pixelSizeFromText } from './core/scale.js';
+import { UNITS, acrossScale, alongScale, pixelSizeFromText } from './core/scale.js';
 import { summarize, thickOuterLayers, unusualLayers } from './core/stats.js';
+import { addGaps, gapStats } from './core/gaps.js';
 import { isTiff, decodeTiff } from './core/tiff.js';
 import { makeStack } from './core/synthetic.js';
 import { el, fmt, hint, histogramChart, layerChart } from './charts.js';
 import { initBatch } from './batch-ui.js';
-import { csv, encodeLabels, decodeLabels, download } from './export.js';
+import { csv, gapCells, gapColumns, encodeLabels, decodeLabels, download } from './export.js';
 
 const $ = (id) => document.getElementById(id);
 const COLORS = { A: '#3987e5', B: '#eb6834' };
+const GAP_COLORS = { void: '#ff3df2', filled: '#ffe600', unclear: '#ffffff' };
 const LABEL_RGBA = [null, [57, 135, 229, 170], [235, 104, 52, 170], [150, 150, 150, 200]];
 const VALUE = { A: 1, B: 2, ignore: 3, erase: 0 };
 
@@ -102,7 +104,7 @@ async function openFile(file) {
   } catch (e) { fail(e); }
 }
 
-const OPTION_IDS = ['lines', 'lineWidth', 'minThickness', 'smoothAlong', 'flattenSigma', 'bright', 'nameA', 'nameB', 'unit', 'barLength', 'stretchY'];
+const OPTION_IDS = ['lines', 'lineWidth', 'minThickness', 'smoothAlong', 'flattenSigma', 'voidLevel', 'bright', 'nameA', 'nameB', 'unit', 'barLength', 'stretchY'];
 const CHECK_IDS = ['flatten', 'blurCorrection'];
 
 function applyProject(p) {
@@ -140,7 +142,8 @@ $('sample').onchange = async (e) => {
       await setImage(await decode(await r.blob()), 'nacre.jpg');
       $('barLength').value = 2; $('unit').value = 'µm'; refresh();
     } else if (v === 'synthetic') {
-      const s = makeStack({ width: 900, height: 640, layers: 28, thicknessA: 12, thicknessB: 24, angle: 4, shadeX: 90, shadeY: 40, levelA: 150, levelB: 105, noise: 9, blurSigma: 2, gaps: 0.25 });
+      const s = makeStack({ width: 900, height: 640, layers: 28, thicknessA: 12, thicknessB: 24, angle: 4, shadeX: 90, shadeY: 40, levelA: 150, levelB: 105, noise: 9, blurSigma: 2, gaps: 0.25,
+        breaks: [[5, -210, 28], [9, 60, 45], [13, -90, 16], [17, 190, 34], [21, -30, 22]].map(([layer, from, size]) => ({ layer, from, to: from + size, level: 15 })) });
       await setImage({ ...s, text: '' }, 'synthetic stack');
     }
   } catch (err) { fail(err); }
@@ -277,7 +280,7 @@ $('brush').oninput = () => { $('brushOut').textContent = `${$('brush').value} px
 $('zoomIn').onclick = () => view.zoomAt(1.4);
 $('zoomOut').onclick = () => view.zoomAt(1 / 1.4);
 $('fit').onclick = () => view.fit();
-for (const id of ['showLines', 'showClasses', 'showStrokes']) $(id).onchange = () => view.render();
+for (const id of ['showLines', 'showGaps', 'showClasses', 'showStrokes']) $(id).onchange = () => view.render();
 
 addEventListener('keydown', (e) => {
   if (!S.img || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
@@ -312,6 +315,16 @@ function drawLines(ctx, r, l, width) {
   ctx.lineWidth = width; ctx.strokeStyle = COLORS[l.phase]; ctx.stroke();
 }
 
+/** Interruptions as bars along the layer, coloured by what fills them. */
+function drawGaps(ctx, r, l, width) {
+  for (const p of (l.interruptions?.gaps ?? []).flatMap((g) => g.parts)) {
+    for (const [w, color] of [[width * 1.7, '#000b'], [width, GAP_COLORS[p.kind]]]) {
+      ctx.beginPath(); ctx.moveTo(...frameToImage(r.frame, p.start, p.v0)); ctx.lineTo(...frameToImage(r.frame, p.end, p.v1));
+      ctx.lineWidth = w; ctx.strokeStyle = color; ctx.stroke();
+    }
+  }
+}
+
 function drawResult(ctx, px, highlight) {
   const r = S.result;
   if ($('showClasses').checked) {
@@ -321,7 +334,12 @@ function drawResult(ctx, px, highlight) {
     ctx.globalAlpha = 0.35; ctx.imageSmoothingEnabled = false;
     ctx.drawImage(r.classCanvas, -f.w / 2, -f.h / 2); ctx.restore();
   }
-  if (!$('showLines').checked && !highlight) return;
+  if ($('showLines').checked || highlight) drawLayers(ctx, px, highlight);
+  if ($('showGaps').checked) for (const l of r.layers) if (highlight ? highlight === l.id : !S.excluded.has(l.id)) drawGaps(ctx, r, l, 3.5 * px);
+}
+
+function drawLayers(ctx, px, highlight) {
+  const r = S.result;
   for (const l of r.layers) {
     const on = highlight === l.id;
     if (highlight ? !on && !$('showLines').checked : S.excluded.has(l.id)) continue;
@@ -365,7 +383,7 @@ function draw(ctx, px) {
 const options = () => ({
   lines: Math.min(2000, Math.max(1, Math.round(+$('lines').value) || 200)), lineWidth: Math.max(1, +$('lineWidth').value || 5),
   minThickness: Math.max(0, +$('minThickness').value || 0), smoothAlong: Math.max(0, +$('smoothAlong').value || 0),
-  flatten: $('flatten').checked, flattenSigma: Math.max(0, +$('flattenSigma').value || 0),
+  flatten: $('flatten').checked, flattenSigma: Math.max(0, +$('flattenSigma').value || 0), voidLevel: Math.max(0, +$('voidLevel').value || 0),
   blurCorrection: $('blurCorrection').checked, brightIsA: $('bright').value === '1',
 });
 /** Identifies the inputs of an analysis, to tell when a result is out of date. */
@@ -396,29 +414,37 @@ $('run').onclick = async () => {
 const names = () => ({ A: $('nameA').value.trim() || 'Phase A', B: $('nameB').value.trim() || 'Phase B' });
 
 function scaled() {
-  const p = pixelSize(), k = acrossScale(S.result.frame, p.sx, p.sy);
+  const p = pixelSize(), k = acrossScale(S.result.frame, p.sx, p.sy), ku = alongScale(S.result.frame, p.sx, p.sy);
   const layers = S.result.layers.map((l) => ({
-    id: l.id, phase: l.phase, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples,
+    id: l.id, phase: l.phase, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples, interruptions: l.interruptions, gaps: gapStats([l], ku),
     values: l.samples.map((s) => s.thickness * k), ...summarize(l.samples.map((s) => s.thickness * k)),
   }));
-  return { layers, unit: p.unit, k };
+  return { layers, unit: p.unit, k, ku };
 }
 
 const head = (cells) => el('thead', {}, el('tr', {}, ...cells.map((c) => el('th', { scope: 'col' }, c))));
+const pct = (x) => (Number.isFinite(x) ? `${(x * 100).toFixed(1)} %` : '–');
 const row = (cells) => el('tr', {}, ...cells.map((c) => el('td', {}, c)));
 
 function showResults() {
-  const { layers, unit } = scaled(), nm = names(), used = layers.filter((l) => !S.excluded.has(l.id));
-  const body = el('tbody'), charts = $('charts');
+  const { layers, unit, ku } = scaled(), nm = names(), used = layers.filter((l) => !S.excluded.has(l.id));
+  const body = el('tbody'), gapBody = el('tbody'), charts = $('charts');
   charts.replaceChildren();
   for (const p of ['A', 'B']) {
     const ls = used.filter((l) => l.phase === p), v = ls.flatMap((l) => l.values), s = summarize(v), m = summarize(ls.map((l) => l.mean));
     const cont = ls.reduce((t, l) => t + l.continuity, 0) / ls.length;
     const name = el('span', {}, el('i', { class: `dot ${p.toLowerCase()}` }), nm[p]);
-    body.append(row([name, `${ls.length}`, `${s.n}`, fmt(s.mean), fmt(s.sd), `${fmt(s.cv * 100, 3)} %`, fmt(m.sd), fmt(s.min), fmt(s.p5), fmt(s.median), fmt(s.p95), fmt(s.max), Number.isFinite(cont) ? `${(cont * 100).toFixed(1)} %` : '–']));
+    body.append(row([name, `${ls.length}`, `${s.n}`, fmt(s.mean), fmt(s.sd), `${fmt(s.cv * 100, 3)} %`, fmt(m.sd), fmt(s.min), fmt(s.p5), fmt(s.median), fmt(s.p95), fmt(s.max), pct(cont)]));
+    const g = addGaps(ls.map((l) => l.gaps));
+    gapBody.append(row([name.cloneNode(true), `${g.layers}`, fmt(g.length), `${g.count}`, pct(g.rate), fmt(g.meanLength), pct(g.voidShare), pct(g.filledShare), pct(g.unclearShare)]));
     if (v.length) charts.append(histogramChart(v, nm[p], `f${p.toLowerCase()}`, unit, s.median));
   }
   $('summary').replaceChildren(head([`Thickness (${unit})`, 'Layers', 'Measurements', 'Mean', 'SD', 'CV', 'SD of layer means', 'Min', '5 %', 'Median', '95 %', 'Max', 'Continuity']), body);
+  const kind = (k, text) => el('span', {}, el('i', { class: `dot ${k}` }), text);
+  $('gaps').replaceChildren(head([`Interruptions (${unit})`, 'Layers', 'Length checked', 'Interruptions', 'Interrupted', 'Mean length', kind('void', 'Void'), kind('filled', 'Filled'), kind('unclear', 'Unclear')]), gapBody);
+  const gh = $('gaps').querySelectorAll('th');
+  hint(gh[2], 'Total length of the layers between their first and last measurement'); hint(gh[4], 'Interrupted length divided by the length checked');
+  hint(gh[6], 'Share of the interrupted length that is void'); hint(gh[7], 'Share of the interrupted length that is filled by something other than the layer'); hint(gh[8], 'Share of the interrupted length that could not be judged');
   if (used.length) charts.append(layerChart(used, nm, unit, highlight));
 
   const tb = el('tbody');
@@ -426,14 +452,15 @@ function showResults() {
     const off = S.excluded.has(l.id), box = el('input', { type: 'checkbox', 'aria-label': `Include ${l.id}` });
     box.checked = !off;
     box.onchange = () => { if (box.checked) S.excluded.delete(l.id); else S.excluded.add(l.id); const i = layers.indexOf(l); showResults(); $('layers').querySelectorAll('tbody input')[i]?.focus(); view.render(); };
-    const r = row([el('label', {}, box, ` ${l.id}`), el('span', {}, el('i', { class: `dot ${l.phase.toLowerCase()}` }), nm[l.phase]), `${l.n}`, fmt(l.mean), fmt(l.sd), fmt(l.min), fmt(l.max), fmt(l.roughness, 3), `${(l.continuity * 100).toFixed(1)} %`]);
+    const r = row([el('label', {}, box, ` ${l.id}`), el('span', {}, el('i', { class: `dot ${l.phase.toLowerCase()}` }), nm[l.phase]), `${l.n}`, fmt(l.mean), fmt(l.sd), fmt(l.min), fmt(l.max), fmt(l.roughness, 3), pct(l.continuity), pct(l.gaps.rate), pct(l.gaps.voidShare)]);
     r.classList.toggle('off', off);
     r.onpointerenter = () => highlight(l.id); r.onpointerleave = () => highlight(null);
     tb.append(r);
   }
-  $('layers').replaceChildren(head(['Layer', 'Phase', 'Measurements', `Mean (${unit})`, 'SD', 'Min', 'Max', 'Interface roughness', 'Continuity']), tb);
+  $('layers').replaceChildren(head(['Layer', 'Phase', 'Measurements', `Mean (${unit})`, 'SD', 'Min', 'Max', 'Interface roughness', 'Continuity', 'Interrupted', 'Void share']), tb);
   const ths = $('layers').querySelectorAll('th');
-  hint(ths[7], 'RMS deviation of the interfaces from a straight line'); hint(ths[8], 'Share of measurement lines on which the layer is present');
+  hint(ths[7], 'RMS deviation of the interfaces from a straight line'); hint(ths[8], 'Share of measurement lines on which the layer is present, also counting lines beyond its ends');
+  hint(ths[9], 'Interrupted share of the layer between its ends'); hint(ths[10], 'Share of the interrupted length that is void');
 
   const r = S.result, notes = [r.trained ? 'Phases learned from your strokes.' : 'Phases separated automatically by brightness.'];
   if (unit === 'px') notes.push('No scale is set, so lengths are in pixels.');
@@ -448,6 +475,9 @@ function showResults() {
   if (reasons.includes('stripes')) notes.push(`⚠ Layers were probably missed: a regular pattern of thinner layers shows ${striped.length ? `inside ${striped.slice(0, 8).join(', ')}${striped.length > 8 ? ', …' : ''}` : 'where nothing was measured'}. Choose a region inside the stack without its surroundings, or paint strokes on the thin layers.`);
   if (reasons.includes('gaps')) notes.push(`⚠ On average a layer could be followed through only ${Math.round(coverage * 100)} % of the region. Compare the overlay with the image.`);
   if (r.quality.level === 'check' && reasons.includes('phases')) notes.push('⚠ The two phases are hard to tell apart in this image. Compare the overlay with the image, or paint strokes.');
+  if (r.gapResolution) notes.push(`Interruptions shorter than about ${fmt(r.gapResolution * ku, 2)} ${unit} can be missed.`);
+  if (used.some((l) => !l.gaps.layers)) notes.push('⚠ Interruptions could not be judged in some layers, because their contrast is too low.');
+  if (!r.voids && used.some((l) => l.gaps.count)) notes.push('⚠ Voids cannot be told from the darker phase, so interruptions are listed as unclear. Set a grey level for voids in Settings if you can see a difference.');
   if (r.hiddenThin) notes.push(`⚠ ${r.hiddenThin === 1 ? 'One continuous layer is' : `${r.hiddenThin} continuous layers are`} thinner than the limit in Settings and not measured. Clear “Ignore layers thinner than” to set the limit automatically.`);
   const outer = S.outer.filter((id) => S.excluded.has(id));
   if (outer.length) notes.push(`Thick outermost layers left out: ${outer.join(', ')}. Tick the box in the layer table to include them.`);
@@ -461,14 +491,20 @@ function highlight(id) { if (S.hover !== id) { S.hover = id; view.render(); } }
 
 $('csvLayers').onclick = () => {
   const { layers, unit } = scaled(), nm = names();
-  download(`${base()}_layers.csv`, csv([['layer', 'phase', 'included', 'measurements', `mean_${unit}`, `sd_${unit}`, `min_${unit}`, `median_${unit}`, `max_${unit}`, `interface_roughness_${unit}`, 'continuity'],
-    ...layers.map((l) => [l.id, nm[l.phase], S.excluded.has(l.id) ? 'no' : 'yes', l.n, l.mean, l.sd, l.min, l.median, l.max, l.roughness, l.continuity])]), 'text/csv');
+  download(`${base()}_layers.csv`, csv([['layer', 'phase', 'included', 'measurements', `mean_${unit}`, `sd_${unit}`, `min_${unit}`, `median_${unit}`, `max_${unit}`, `interface_roughness_${unit}`, 'continuity', ...gapColumns(unit)],
+    ...layers.map((l) => [l.id, nm[l.phase], S.excluded.has(l.id) ? 'no' : 'yes', l.n, l.mean, l.sd, l.min, l.median, l.max, l.roughness, l.continuity, ...gapCells(l.gaps)])]), 'text/csv');
 };
 $('csvAll').onclick = () => {
   const { layers, unit } = scaled(), nm = names(), f = S.result.frame;
   const rows = [['layer', 'phase', 'included', `thickness_${unit}`, 'x_start_px', 'y_start_px', 'x_end_px', 'y_end_px']];
   for (const l of layers) l.samples.forEach((s, i) => rows.push([l.id, nm[l.phase], S.excluded.has(l.id) ? 'no' : 'yes', l.values[i], ...frameToImage(f, s.u, s.start), ...frameToImage(f, s.u, s.end)]));
   download(`${base()}_measurements.csv`, csv(rows), 'text/csv');
+};
+$('csvGaps').onclick = () => {
+  const { layers, unit, ku } = scaled(), nm = names(), f = S.result.frame;
+  const rows = [['layer', 'phase', 'included', 'interruption', 'kind', `length_${unit}`, 'x_start_px', 'y_start_px', 'x_end_px', 'y_end_px']];
+  for (const l of layers) l.interruptions?.gaps.forEach((g, i) => { for (const p of g.parts) rows.push([l.id, nm[l.phase], S.excluded.has(l.id) ? 'no' : 'yes', i + 1, p.kind, (p.end - p.start) * ku, ...frameToImage(f, p.start, p.v0), ...frameToImage(f, p.end, p.v1)]); });
+  download(`${base()}_interruptions.csv`, csv(rows), 'text/csv');
 };
 $('png').onclick = async () => {
   const c = new OffscreenCanvas(S.img.w, S.img.h), g = c.getContext('2d');
@@ -478,7 +514,7 @@ $('png').onclick = async () => {
 };
 
 const batch = initBatch({
-  $, ask, decode, names, drawLines,
+  $, ask, decode, names, drawLines, drawGaps,
   busy: { get: () => S.busy, set: (v) => { S.busy = v; $('run').disabled = v; $('batchOpen').disabled = v; } },
   setup() {
     const p = pixelSize();

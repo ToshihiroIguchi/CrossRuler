@@ -2,12 +2,13 @@
 import { combine, phaseStats } from './core/batch.js';
 import { frameToImage } from './core/image.js';
 import { el, fmt, histogramChart } from './charts.js';
-import { csv, download } from './export.js';
+import { csv, download, gapCells, gapColumns } from './export.js';
 
-export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
+export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, setup }) {
   let items = [], unit = 'px', stop = false, running = false;
   let shownNames = '', totalAt = 0, totalCost = 0;
 
+  const pct = (x) => (Number.isFinite(x) ? `${(x * 100).toFixed(1)} %` : '–');
   const skipped = ({ outer, odd }, id) => ($('batchSkipOuter').checked && outer.includes(id)) || ($('batchSkipOdd').checked && odd.includes(id));
   const kept = (it) => (it.result ? it.result.layers.filter((l) => !skipped(it.result, l.id)) : []);
   /** Statistics of one image and phase, kept because the table is redrawn after every image. */
@@ -28,6 +29,7 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
     g.scale(k, k); g.drawImage(full, 0, 0); g.translate(0.5, 0.5);
     if (r) {
       for (const l of r.layers) drawLines(g, r, l, 1.2 / k);
+      for (const l of r.layers) drawGaps(g, r, l, 2.5 / k);
       g.strokeStyle = '#ffd34d'; g.lineWidth = 2 / k; g.strokeRect(r.roi.x - 0.5, r.roi.y - 0.5, r.roi.w, r.roi.h);
       if (r.bar) { g.strokeStyle = '#7dff9b'; g.lineWidth = 4 / k; g.beginPath(); g.moveTo(r.bar.x1, r.bar.y1); g.lineTo(r.bar.x2, r.bar.y2); g.stroke(); }
     }
@@ -83,10 +85,10 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
     $('batchCharts').replaceChildren();
     for (const p of ['A', 'B']) {
       const c = combine(sets, p);
-      total.append(el('tr', {}, ...[phase(p), c.images, c.layers, c.n, fmt(c.mean), fmt(c.sd), `${fmt(c.cv * 100, 3)} %`, fmt(c.p5), fmt(c.median), fmt(c.p95), fmt(c.meanOfImages), fmt(c.sdBetweenImages)].map((x) => el('td', {}, x instanceof Node ? x : String(x)))));
+      total.append(el('tr', {}, ...[phase(p), c.images, c.layers, c.n, fmt(c.mean), fmt(c.sd), `${fmt(c.cv * 100, 3)} %`, fmt(c.p5), fmt(c.median), fmt(c.p95), fmt(c.meanOfImages), fmt(c.sdBetweenImages), pct(c.gaps.rate), pct(c.gaps.voidShare)].map((x) => el('td', {}, x instanceof Node ? x : String(x)))));
       if (c.n) $('batchCharts').append(histogramChart(sets.flat().filter((l) => l.phase === p).flatMap((l) => l.values), nm[p], `f${p.toLowerCase()}`, unit, c.median));
     }
-    $('batchTotal').replaceChildren(head([`Thickness (${unit})`, 'Images', 'Layers', 'Measurements', 'Mean', 'SD', 'CV', '5 %', 'Median', '95 %', 'Mean of images', 'SD between images']), total);
+    $('batchTotal').replaceChildren(head([`Thickness (${unit})`, 'Images', 'Layers', 'Measurements', 'Mean', 'SD', 'CV', '5 %', 'Median', '95 %', 'Mean of images', 'SD between images', 'Interrupted', 'Void share']), total);
     totalAt = performance.now(); totalCost = totalAt - t0;
   }
 
@@ -98,7 +100,6 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
 
     const head = (cells) => el('thead', {}, el('tr', {}, ...cells.map((c) => el('th', { scope: 'col' }, c))));
     const phase = (p) => el('span', {}, el('i', { class: `dot ${p.toLowerCase()}` }), nm[p]);
-    const pct = (x) => (Number.isFinite(x) ? `${(x * 100).toFixed(1)} %` : '–');
     // Pooling all measurements gets slow with many images, so limit its share of the time while measuring.
     const renamed = JSON.stringify(nm) !== shownNames;
     shownNames = JSON.stringify(nm);
@@ -113,32 +114,32 @@ export function initBatch({ $, ask, decode, names, drawLines, busy, setup }) {
       if (it.url) pic.onclick = () => { $('previewName').textContent = it.name; $('previewImg').src = it.url; $('preview').showModal(); };
       const a = stats(it, 'A'), b = stats(it, 'B'), r = it.result;
       const cells = [];
-      for (const s of [a, b]) cells.push(...(r ? [String(s.layers), fmt(s.mean), fmt(s.sd), pct(s.continuity)] : ['', '', '', '']));
+      for (const s of [a, b]) cells.push(...(r ? [String(s.layers), fmt(s.mean), fmt(s.sd), pct(s.continuity), pct(s.gaps.rate), pct(s.gaps.voidShare)] : new Array(6).fill('')));
       cells.push(r ? `${+r.angle.toFixed(2)}°` : '', r && unit !== 'px' ? fmt(r.pixel) : '');
       const note = r ? r.warnings.map((w) => `⚠ ${w}`).join('. ') : `${it.failed ? '✕ ' : ''}${it.state}`;
       const tr = el('tr', {}, el('td', {}, el('label', {}, box, ` ${it.name}`)), el('td', {}, pic), el('td', { class: 'note' }, note), ...cells.map((c) => el('td', {}, c)));
       tr.classList.toggle('off', !it.on || !r);
       body.append(tr);
     });
-    $('batchTable').replaceChildren(head(['Image', '', 'Notes', `${nm.A}: layers`, `Mean (${unit})`, 'SD', 'Continuity', `${nm.B}: layers`, `Mean (${unit})`, 'SD', 'Continuity', 'Angle', unit === 'px' ? '' : `${unit} per px`]), body);
+    $('batchTable').replaceChildren(head(['Image', '', 'Notes', `${nm.A}: layers`, `Mean (${unit})`, 'SD', 'Continuity', 'Interrupted', 'Void share', `${nm.B}: layers`, `Mean (${unit})`, 'SD', 'Continuity', 'Interrupted', 'Void share', 'Angle', unit === 'px' ? '' : `${unit} per px`]), body);
   }
 
   const yes = (it, l) => (it.on && kept(it).includes(l) ? 'yes' : 'no');
   const done = () => items.filter((it) => it.result);
   $('batchCsvImages').onclick = () => {
-    const nm = names(), rows = [['image', 'included', 'phase', 'layers', 'measurements', `mean_${unit}`, `sd_${unit}`, `min_${unit}`, `median_${unit}`, `max_${unit}`, `sd_of_layer_means_${unit}`, 'continuity', 'angle_deg', `pixel_size_${unit}`, 'blur_sigma_px', 'notes']];
+    const nm = names(), rows = [['image', 'included', 'phase', 'layers', 'measurements', `mean_${unit}`, `sd_${unit}`, `min_${unit}`, `median_${unit}`, `max_${unit}`, `sd_of_layer_means_${unit}`, 'continuity', ...gapColumns(unit), 'angle_deg', `pixel_size_${unit}`, 'blur_sigma_px', 'notes']];
     for (const it of items) {
-      if (!it.result) { rows.push([it.name, 'no', ...new Array(13).fill(''), it.state]); continue; }
+      if (!it.result) { rows.push([it.name, 'no', ...new Array(20).fill(''), it.state]); continue; }
       for (const p of ['A', 'B']) {
         const s = stats(it, p), r = it.result;
-        rows.push([it.name, it.on ? 'yes' : 'no', nm[p], s.layers, s.n, s.mean, s.sd, s.min, s.median, s.max, s.sdLayerMeans, s.continuity, r.angle, r.pixel, r.blurSigma ?? '', r.warnings.join('; ')]);
+        rows.push([it.name, it.on ? 'yes' : 'no', nm[p], s.layers, s.n, s.mean, s.sd, s.min, s.median, s.max, s.sdLayerMeans, s.continuity, ...gapCells(s.gaps), r.angle, r.pixel, r.blurSigma ?? '', r.warnings.join('; ')]);
       }
     }
     download('batch_images.csv', csv(rows), 'text/csv');
   };
   $('batchCsvLayers').onclick = () => {
-    const nm = names(), rows = [['image', 'layer', 'phase', 'included', 'measurements', `mean_${unit}`, `sd_${unit}`, `min_${unit}`, `median_${unit}`, `max_${unit}`, `interface_roughness_${unit}`, 'continuity']];
-    for (const it of done()) for (const l of it.result.layers) rows.push([it.name, l.id, nm[l.phase], yes(it, l), l.n, l.mean, l.sd, l.min, l.median, l.max, l.roughness, l.continuity]);
+    const nm = names(), rows = [['image', 'layer', 'phase', 'included', 'measurements', `mean_${unit}`, `sd_${unit}`, `min_${unit}`, `median_${unit}`, `max_${unit}`, `interface_roughness_${unit}`, 'continuity', ...gapColumns(unit)]];
+    for (const it of done()) for (const l of it.result.layers) rows.push([it.name, l.id, nm[l.phase], yes(it, l), l.n, l.mean, l.sd, l.min, l.median, l.max, l.roughness, l.continuity, ...gapCells(l.gaps)]);
     download('batch_layers.csv', csv(rows), 'text/csv');
   };
   $('batchCsvAll').onclick = () => {

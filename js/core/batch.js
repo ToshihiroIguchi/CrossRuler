@@ -4,7 +4,8 @@ import { runSteps } from './steps.js';
 import { findDirectionSteps } from './direction.js';
 import { analyze, analyzeSteps, clampRoi } from './analyze.js';
 import { LABEL } from './segment.js';
-import { UNITS, acrossScale, detectScaleBars, pixelSizeFromText } from './scale.js';
+import { UNITS, acrossScale, alongScale, detectScaleBars, pixelSizeFromText } from './scale.js';
+import { addGaps, gapStats } from './gaps.js';
 import { summarize, thickOuterLayers, unusualLayers } from './stats.js';
 
 const matchingBar = (bars, length) => bars.find((b) => Math.abs(b.length / length - 1) < 0.02);
@@ -84,10 +85,10 @@ export function* analyzeItemSteps(img, setup) {
   if (!r.layers.length) throw new Error(['No complete layers were found', ...warnings].join('. ') + '.');
   if (setup.workScale && r.frame.scale > 1.05 * setup.workScale) warnings.push('Large region, measured at a lower resolution than the reference image');
 
-  const k = acrossScale(r.frame, pixel, pixel * scaling.stretchY);
+  const k = acrossScale(r.frame, pixel, pixel * scaling.stretchY), ku = alongScale(r.frame, pixel, pixel * scaling.stretchY);
   const layers = r.layers.map((l) => {
     const values = l.samples.map((s) => s.thickness * k);
-    return { id: l.id, phase: l.phase, center: l.center, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples, values, ...summarize(values) };
+    return { id: l.id, phase: l.phase, center: l.center, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples, interruptions: l.interruptions, gaps: gapStats([l], ku), values, ...summarize(values) };
   });
   const outer = thickOuterLayers(layers), odd = unusualLayers(layers, outer), other = odd.filter((id) => !outer.includes(id));
   if (outer.length) warnings.push(`Thick outermost layers: ${outer.join(', ')}`);
@@ -99,6 +100,8 @@ export function* analyzeItemSteps(img, setup) {
   if (reasons.includes('stripes')) warnings.push(`Layers were probably missed: thinner layers show ${striped.length ? `inside ${striped.slice(0, 6).join(', ')}${striped.length > 6 ? ', …' : ''}` : 'where nothing was measured'}`);
   if (reasons.includes('gaps')) warnings.push(`A layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region on average`);
   if (r.quality.level === 'check' && reasons.includes('phases')) warnings.push('The two phases are hard to tell apart');
+  if (layers.some((l) => !l.gaps.layers)) warnings.push('Interruptions could not be judged in some layers, because their contrast is too low');
+  if (!r.voids && layers.some((l) => l.gaps.count)) warnings.push('Voids cannot be told from the darker phase');
   if (r.hiddenThin) warnings.push(`Continuous layers thinner than the limit in Settings were not measured: ${r.hiddenThin}`);
   if (r.fragments > layers.length) warnings.push(`${r.fragments} layer fragments left out`);
   return { roi, angle, pixel, bar, layers, outer, odd, frame: r.frame, blurSigma: r.blurSigma, fragments: r.fragments, warnings };
@@ -111,7 +114,7 @@ export function phaseStats(layers, phase) {
   const ls = layers.filter((l) => l.phase === phase);
   return {
     layers: ls.length, ...summarize(ls.flatMap((l) => l.values)), sdLayerMeans: summarize(ls.map((l) => l.mean)).sd,
-    continuity: ls.length ? ls.reduce((t, l) => t + l.continuity, 0) / ls.length : NaN,
+    continuity: ls.length ? ls.reduce((t, l) => t + l.continuity, 0) / ls.length : NaN, gaps: addGaps(ls.map((l) => l.gaps)),
   };
 }
 

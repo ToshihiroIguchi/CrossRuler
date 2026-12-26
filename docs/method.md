@@ -8,12 +8,15 @@
 6. **Blur correction.** Blur lowers the contrast of thin layers, which makes them look thicker than they are. One Gaussian blur width is fitted for the region by comparing a model of blurred steps with the profiles. The unblurred levels follow from that width and are used in step 5. The resulting shift is averaged along each layer with a running median, so that the correction removes the bias without widening the distribution.
 7. **Layer tracking.** Runs of one phase are linked from line to line. Where a layer is interrupted, its neighbours merge into one run; such runs are left out of the thickness statistics and lower the continuity of the interrupted layer. Pieces of one layer on both sides of an interruption are joined; across a wide gap only if another layer spans it and shows that the stack has not shifted. Tracks present on fewer than 15 % of the lines, or on fewer than 40 % of the lines between their ends without continuing at the same depth and thickness, are spots, not layers; they are given back to the layer around them.
 8. **Outermost layers.** The first and the last measured layer often enclose the stack rather than belong to it. Each is left out of the statistics if its median thickness is more than twice the typical median of the inner layers of its phase, of which there must be at least two. It stays in the tables and can be included again.
+9. **Interruptions.** Each layer is followed pixel by pixel along its length, from its first to its last measurement. Beyond these the layer may simply have ended, so nothing is counted there. The local grey levels of the layer and of its neighbours are running medians over nearby measurement lines. The layer counts as present where a box of half its thickness, at or near its expected position, is closer to the level of the layer than to that of its neighbours. Grey values are averaged along the layer just enough to keep noise from looking like an interruption; if that is not possible, no value is given. An interruption is a **void** where it is clearly darker than both phases, and **filled** otherwise. How dark voids are is found from the image: pixels in the layers that lie below the darker phase by more than noise and a quarter of the contrast, or by the grey level entered in Settings. Parts darker than both phases but not as dark as the voids are **unclear**, and so is everything if the darker phase is nearly black. In dark layers voids are looked for first, because step 3 takes them for the layer.
 
 ## Reported values
 
 - **SD** covers all local measurements. **SD of layer means** covers only the variation between layers.
 - **Interface roughness** is the RMS deviation of an interface from its straight-line fit, averaged over both sides of the layer. It includes measurement noise and waviness.
 - **Continuity** is the share of measurement lines on which a layer is present.
+- **Interrupted** is the interrupted length divided by the length checked, which runs from the first to the last measurement of every layer without excluded areas. Unlike 1 − continuity it does not count the region beyond the ends of a layer, and it has the resolution of a pixel, not of the measurement lines.
+- **Void**, **filled** and **unclear** are shares of the interrupted length, not of the number of interruptions. One interruption can have parts of each kind. Phases and images are combined by adding up lengths.
 - **Reliability.** A warning appears when a layer can be followed on less than 60 % of the lines that cross it inside the region, on average, when the grey values of the two phases hardly differ, or when the plain threshold of step 3 was used. Below 75 % a milder note appears. Another warning appears when the stripe pattern of a missed stack (step 3) is left in the result; for this, wider stripes with a repeat distance of up to about 120 px are looked for as well. These limits were chosen from a small set of images; always compare the overlay with the image.
 
 ## Several images
@@ -24,13 +27,18 @@
 
 ## Verification
 
-`tests/` compares results with synthetic images of exactly known thickness, covering tilt, shading, waviness, blur, low contrast, interrupted layers, pores, a granular phase, patchy brightness and reduced resolution. Typical conditions must stay within 0.2 px mean bias.
+`tests/` compares results with synthetic images of exactly known thickness, covering tilt, shading, waviness, blur, low contrast, interrupted layers, voids, pores, a granular phase, patchy brightness and reduced resolution. Typical conditions must stay within 0.2 px mean bias. Interruptions of 12 to 30 px must be found completely, with their total length per layer within 3 px of 62 px and the void share within 0.03.
 
 ## Limits
 
 - Pores with bright rims that touch a layer are partly counted as that layer, which can make thin layers look thicker (0.6 px on 8 px layers in a synthetic example).
 - A stack of fine layers inside a larger region is measured on its own only if its repeat distance is below about 20 px, or somewhat more if its contrast is good, and if the region is at least 80 px wide. Selecting the stack itself is faster and more reliable.
 - A single faint layer that is missed inside a thick one gives no warning; only a pattern of at least three stripes does.
+- Interruptions are judged by brightness alone. A void whose floor or rim is bright counts as filled or as the layer, and a hole left by preparation looks like a void. Compare the coloured bars with the image, and set the grey level of voids by hand if needed.
+- Interruptions shorter than about 3 times the blur width can be missed, and short voids in blurred images look up to 3 px too long. The shortest reliable length is shown with the results.
+- Voids that take up more than half of a dark layer are taken for the layer. Voids in dark layers also count in the thickness statistics.
+- Layers of which less than 15 % is left are not followed at all, so their interruptions are missing from the totals.
+- A cross-section shows interruptions along lines. The share of the layer area that is missing needs several sections.
 - Two phases per region. Stacks with more materials need separate regions or strokes that group them.
 - Layers thinner than about 2.5 times the blur width cannot be measured reliably. The app shows a warning.
 - The blur model is Gaussian and equal everywhere. Edge brightening and interdiffused interfaces deviate from it; compare the results with the correction switched off.

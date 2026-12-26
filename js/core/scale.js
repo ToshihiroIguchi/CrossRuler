@@ -10,6 +10,9 @@ export function acrossScale(frame, sx, sy) {
   return (frame.scale * sx * sy) / Math.hypot(sx * frame.c, sy * frame.s);
 }
 
+/** The same for the direction along the layers. */
+export const alongScale = (frame, sx, sy) => frame.scale * Math.hypot(sx * frame.c, sy * frame.s);
+
 /** Scan the image for horizontal solid bars, as printed in instrument legends. Best candidate first. */
 export function detectScaleBars(gray, w, h, rect = null) {
   const x0 = Math.max(0, Math.floor(rect?.x ?? 0)), y0 = Math.max(0, Math.floor(rect?.y ?? 0));

@@ -119,3 +119,12 @@ test('a work scale from a small reference does not lift the pixel limit', () => 
   assert.ok(Math.abs(r.frame.scale - Math.sqrt((w * h) / MAX_PIXELS)) < 1e-9);
   assert.match(r.warnings.join(), /lower resolution/);
 });
+
+test('interruptions are combined by length and reported in physical units', () => {
+  const breaks = Array.from({ length: 12 }, (_, i) => ({ layer: 2 * i + 1, from: 0, to: 40, level: i % 2 ? 5 : undefined }));
+  const broken = analyzeItem(image({ breaks }).img, setup({}, { pixel: 0.5 })), whole = analyzeItem(image({}).img, setup({}, { pixel: 0.5 }));
+  const g = phaseStats(broken.layers, 'A').gaps, all = combine([broken.layers, whole.layers], 'A').gaps;
+  assert.ok(Math.abs(g.meanLength - 20) < 0.5, `${g.meanLength}`);
+  assert.ok(Math.abs(g.voidShare - 0.5) < 0.05, `${g.voidShare}`);
+  assert.ok(Math.abs(all.rate - g.rate / 2) < 0.003 && all.voidShare === g.voidShare);
+});
