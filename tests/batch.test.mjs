@@ -140,3 +140,12 @@ test('a grey level set for voids follows the brightness and contrast of each ima
     if (phase === 'A') assert.equal(g.voidShare, 1);
   }
 });
+
+test('voids are unclear where the grey level carried over falls to black', () => {
+  const breaks = (level) => Array.from({ length: 12 }, (_, i) => ({ layer: 2 * i + 1, from: 0, to: 40, level }));
+  const prepared = prepareSetup(image({ breaks: breaks(20) }).img, payload({ options: { voidLevel: 50 } }));
+  const r = analyzeItem(image({ levelA: 130, levelB: 30, noise: 3, breaks: breaks(0) }).img, prepared), g = phaseStats(r.layers, 'A').gaps;
+  assert.ok(g.count > 0);
+  assert.equal(g.filledShare, 0); assert.equal(g.unclearShare, 1);
+  assert.match(r.warnings.join(), /Voids cannot be told/);
+});

@@ -3,8 +3,9 @@
 const median = (a) => { const s = Float64Array.from(a).sort(), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const NEAR = 15; // measurements on either side that give the local position and grey levels
 const SURE = 4; // a grey level counts as different beyond this many standard deviations
+const LOCAL = 2.5; // the same for single places along a layer, where several columns in a row have to agree
 const SMOOTHING = [0, 1, 2, 3, 5, 8, 12]; // half widths tried along the layer, in px
-const LAYER = 0, FILLED = 1, VOID = 2, UNCLEAR = 3, SKIP = 4;
+const LAYER = 0, FILLED = 1, VOID = 2, UNCLEAR = 3, SKIP = 4, FAINT = 5; // from SKIP on nothing is judged: excluded areas and too little contrast
 const KIND = { [FILLED]: 'filled', [VOID]: 'void', [UNCLEAR]: 'unclear' };
 
 /** Straight lines between points; x ascending. Returns a value for every integer from x[0] to the last x. */
@@ -65,7 +66,7 @@ function prepare(layer, sums, w, h, other) {
   // A void in a dark layer was measured as if it were the layer. Compared with the neighbours, it is darker than the rest.
   const here = s.map((q) => mean(q.u, centre[q.u - from], box(size[q.u - from]))), step = here.map((g, i) => g - beside[i]), known = step.filter((g) => g === g);
   const usual = known.length ? median(known) : NaN;
-  const own = local(here.map((g, i) => (step[i] < usual - 0.35 * Math.abs(usual) ? NaN : g))), next = local(beside);
+  const own = local(here.map((g, i) => (usual < 0 && step[i] < 1.35 * usual ? NaN : g))), next = local(beside);
   if (!own || !next) return null;
   const cols = centre.length, reach = Math.ceil(median(size) / 4) + 1;
   // The layer may have become thinner or moved to one side, so it is looked for in boxes above and below the centre too.
@@ -101,8 +102,8 @@ function voidLevel(parts, limit, dark) {
 
 /**
  * Pieces of one layer that were tracked as separate layers, in order along the stack. Two pieces belong together if they
- * share no line, face each other across at most a quarter of the region, and lie nearest to each other, by less than half
- * the repeat distance of their phase.
+ * share no line, face each other across at most a quarter of the region at depths that differ by less than half the repeat
+ * distance of their phase, have no other such piece between them, and are nearest in depth among those that remain.
  */
 function chains(layers, w) {
   const depth = (samples) => median(samples.map((s) => (s.start + s.end) / 2));
@@ -115,19 +116,21 @@ function chains(layers, w) {
   });
   const off = (a, b) => (a !== b && a.phase === b.phase && b.first > a.last && b.first - a.last <= 0.25 * w ? Math.abs(b.head - a.tail) : Infinity);
   const nearest = (cost) => { let k = -1, best = Infinity; ends.forEach((e, j) => { const c = cost(e); if (c < best) { best = c; k = j; } }); return k; };
-  const next = ends.map((a, i) => {
-    const j = nearest((b) => off(a, b));
-    return j >= 0 && steps[a.phase].length && off(a, ends[j]) < 0.5 * median(steps[a.phase]) && nearest((c) => off(c, ends[j])) === i ? j : -1;
-  });
+  const limit = { A: steps.A.length ? 0.5 * median(steps.A) : 0, B: steps.B.length ? 0.5 * median(steps.B) : 0 };
+  const fits = (a, b) => off(a, b) < limit[a.phase];
+  const direct = (a, b) => (fits(a, b) && !ends.some((c) => c.first > a.last && c.last < b.first && (fits(a, c) || fits(c, b))) ? off(a, b) : Infinity);
+  const next = ends.map((a, i) => { const j = nearest((b) => direct(a, b)); return j >= 0 && nearest((c) => direct(c, ends[j])) === i ? j : -1; });
   return layers.map((_, i) => i).filter((i) => !next.includes(i)).map((i) => { const c = []; for (let k = i; k >= 0; k = next[k]) c.push(k); return c; });
 }
 
 function classify(p, r, voids, edge, border) {
   const { cols, level, beyond, bright } = p, boxes = r ? p.boxes.map((b) => smooth(b, r)) : p.boxes, middle = boxes[boxes.length >> 1];
   const state = new Uint8Array(cols), sign = bright ? 1 : -1;
+  const noise = 1.4826 * median(p.sampled.map((i) => Math.abs(middle[i] - level[i])).filter(Number.isFinite)); // not empty, or the layer would have been rejected
   const isVoid = (i) => voids && middle[i] < (voids.limit ?? Math.min(level[i], beyond[i]) - voids.depth);
   for (let i = 0; i < cols; i++) {
     if (middle[i] !== middle[i]) { state[i] = SKIP; continue; }
+    if (sign * (level[i] - beyond[i]) < 2 * LOCAL * noise) { state[i] = FAINT; continue; } // contrast can fade along a layer
     let best = -Infinity;
     for (const b of boxes) if (b[i] === b[i]) best = Math.max(best, sign * b[i]);
     const present = best >= (sign * (level[i] + beyond[i])) / 2;
@@ -145,7 +148,7 @@ function classify(p, r, voids, edge, border) {
   const all = stretches(state);
   all.forEach(([k, a, b], j) => {
     const left = all[j - 1]?.[0], right = all[j + 1]?.[0];
-    if (k === SKIP || k === VOID || b - a > edge) return;
+    if (k >= SKIP || k === VOID || b - a > edge) return;
     if (k !== LAYER && (left === VOID || right === VOID)) {
       // Beside a layer the void ends halfway between the two grey levels.
       for (let i = a; i < b; i++) {
@@ -163,8 +166,9 @@ function classify(p, r, voids, edge, border) {
  * Interruptions of every layer between its first and its last measurement; beyond them the layer may simply have ended.
  * @param limit grey level below which something is a void, or null to find it from the image
  * @param relative the same as a place on the scale from the darker phase (0) to the brighter one (1), or null
- * @returns one entry per layer, or null where the contrast is too low: { length, gaps: [{ start, end, parts: [{ kind, start,
- * end, v0, v1 }] }], ... }. Lengths and positions are working-frame pixels; `length` leaves out excluded areas.
+ * @returns one entry per layer, or null where the contrast is too low: { length, faint, gaps: [{ start, end, parts: [{ kind, start,
+ * end, v0, v1 }] }], ... }. Lengths and positions are working-frame pixels; `length` leaves out excluded areas and
+ * the `faint` length on which the contrast is too low.
  * `resolution` is the length below which interruptions can be missed, `voids` whether voids could be told apart,
  * `levels` the typical grey levels of the two phases. Where one layer was tracked as several pieces, the space between two
  * pieces is checked too and counts for the first of them.
@@ -179,7 +183,9 @@ export function findGaps(layers, data, mask, { w, h }, { blurSigma = 0, limit = 
   if (!good.length) return { layers: layers.map(() => null), voids: false, resolution: null, levels: null };
   const typicalLevel = (pick) => median(good.flatMap((p) => p.sampled.map((i) => pick(p.level[i], p.beyond[i]))));
   const levels = { dark: typicalLevel(Math.min), bright: typicalLevel(Math.max) };
-  const voids = voidLevel(good, relative === null ? limit : levels.dark + relative * (levels.bright - levels.dark), levels.dark);
+  const carried = relative === null ? limit : levels.dark + relative * (levels.bright - levels.dark);
+  // A level carried over from another image can end up at black or below, where nothing could be recognised as a void.
+  const voids = relative !== null && !(carried >= 2) ? null : voidLevel(good, carried, levels.dark);
   const blur = blurSigma ?? 0, edge = Math.max(2, Math.ceil(2.5 * blur) + 1), border = Math.ceil(1.5 * blur) + 1;
   const smoothing = (own) => SMOOTHING.find((r) => SURE * spread(own, r) < 0.5), width = {};
   for (const phase of ['A', 'B']) width[phase] = smoothing(good.filter((p) => p.layer.phase === phase));
@@ -193,12 +199,12 @@ export function findGaps(layers, data, mask, { w, h }, { blurSigma = 0, limit = 
     resolution = Math.max(resolution ?? 0, sure(r));
     const state = classify(p, r, voids, edge + r, border + r);
     // Shorter pieces are noise: first islands inside an interruption, then interruptions.
-    for (const [k, a, b] of stretches(state)) if (k === LAYER && a > 0 && b < p.cols && b - a < least(r) && state[a - 1] !== SKIP && state[b] !== SKIP) state.fill(state[a - 1], a, b);
+    for (const [k, a, b] of stretches(state)) if (k === LAYER && a > 0 && b < p.cols && b - a < least(r) && state[a - 1] < SKIP && state[b] < SKIP) state.fill(state[a - 1], a, b);
     const gaps = [];
     let open = null;
     for (const [k, a, b] of stretches(state)) {
-      if (k === LAYER) open = null;
-      if (k === LAYER || k === SKIP) continue; // an interruption goes on behind an excluded area
+      if (k === LAYER || k === FAINT) open = null;
+      if (k === LAYER || k >= SKIP) continue; // an interruption goes on behind an excluded area
       if (!open) gaps.push(open = { start: p.from + a - 0.5, end: 0, parts: [] });
       open.end = p.from + b - 0.5;
       open.parts.push({ kind: KIND[k], start: p.from + a - 0.5, end: open.end, v0: p.centre[a], v1: p.centre[b - 1] });
@@ -208,9 +214,9 @@ export function findGaps(layers, data, mask, { w, h }, { blurSigma = 0, limit = 
     for (const g of kept) if (size(g) < sure(r) && g.parts.every((x) => x.kind !== 'void')) for (const x of g.parts) x.kind = 'unclear';
     groups[n].forEach((k, i) => {
       const from = layers[k].samples[0].u, next = groups[n][i + 1], to = next === undefined ? p.from + p.cols : layers[next].samples[0].u;
-      let length = 0;
-      for (let u = from; u < to; u++) if (state[u - p.from] !== SKIP) length++;
-      found[k] = { length, gaps: kept.filter((g) => g.start >= from - 0.5 && g.start < to - 0.5) };
+      let length = 0, faint = 0;
+      for (let u = from; u < to; u++) { const s = state[u - p.from]; if (s < SKIP) length++; else if (s === FAINT) faint++; }
+      found[k] = { length, faint, gaps: kept.filter((g) => g.start >= from - 0.5 && g.start < to - 0.5) };
     });
   });
   return { layers: found, voids: !!voids, resolution, levels };

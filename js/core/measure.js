@@ -238,6 +238,26 @@ function estimateBlur(lines, minReach) {
   return (lo + hi) / 2;
 }
 
+/**
+ * Blur width that follows from the steepness of the interfaces alone. It is rougher than estimateBlur, but patterns inside
+ * the layers, which the model takes for the tails of a wide blur, do not affect it. Returns null without interfaces.
+ */
+function edgeWidth(lines) {
+  const rise = [];
+  for (const { g, runs } of lines) for (let i = 0; i + 1 < runs.length; i++) {
+    const r = runs[i], q = runs[i + 1], v = Math.round(r.end);
+    if (!r.phase || !q.phase || v < 1 || v + 1 >= g.length) continue;
+    const mean = (x) => { let s = 0; for (let k = x.c0; k <= x.c1; k++) s += g[k]; return s / (x.c1 - x.c0 + 1); }, step = mean(q) - mean(r);
+    if (step) rise.push((g[v + 1] - g[v - 1]) / step);
+  }
+  if (!rise.length) return null;
+  // A step blurred by sigma rises by erf(1 / (sigma * sqrt(2))) between 1 px before and 1 px behind its middle.
+  const share = median(rise);
+  let lo = 0.1, hi = 1000;
+  for (let k = 0; k < 40; k++) { const mid = Math.sqrt(lo * hi); if (erf(1 / (mid * Math.SQRT2)) > share) lo = mid; else hi = mid; }
+  return lo;
+}
+
 function refineAll(lines, o) {
   const blur = estimateBlur(lines, o.reach), sigma = o.blurCorrection ? blur : 0;
   for (const l of lines) {
@@ -408,7 +428,7 @@ function measureLayers({ prob, data, frame }, profileAt, opts) {
   if (fill.size) lines = scan(o.minThickness, fill);
   skipBridges(lines, real, maxGap);
 
-  const blur = o.refine ? refineAll(lines, o) : null, blurSigma = o.blurCorrection ? blur : null; // blur is known even if it is not corrected for
+  const blur = o.refine ? refineAll(lines, o) : null, blurSigma = o.blurCorrection ? blur : null, blurEdge = blur === null ? null : edgeWidth(lines); // blur is known even if it is not corrected for
   for (const l of lines) l.runs = l.runs.filter((r) => r.phase && r.end > r.start);
 
   const tracks = track(lines, maxGap);
@@ -443,5 +463,5 @@ function measureLayers({ prob, data, frame }, profileAt, opts) {
   layers.sort((a, b) => a.center - b.center);
   const no = { A: 0, B: 0 };
   layers.forEach((l) => { l.id = `${l.phase}${++no[l.phase]}`; });
-  return { layers, lines: lines.map((l) => l.u), fragments: Math.max(dropped, spots.length), blurSigma, blur, minThickness: o.minThickness, hiddenThin };
+  return { layers, lines: lines.map((l) => l.u), fragments: Math.max(dropped, spots.length), blurSigma, blur, blurEdge, minThickness: o.minThickness, hiddenThin };
 }

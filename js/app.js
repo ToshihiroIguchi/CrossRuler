@@ -477,7 +477,8 @@ function showResults() {
   if (reasons.includes('gaps')) notes.push(`⚠ On average a layer could be followed through only ${Math.round(coverage * 100)} % of the region. Compare the overlay with the image.`);
   if (r.quality.level === 'check' && reasons.includes('phases')) notes.push('⚠ The two phases are hard to tell apart in this image. Compare the overlay with the image, or paint strokes.');
   if (r.gapResolution) notes.push(`Interruptions shorter than about ${fmt(r.gapResolution * ku, 2)} ${unit} can be missed.`);
-  if (used.some((l) => !l.gaps.layers)) notes.push('⚠ Interruptions could not be judged in some layers, because their contrast is too low.');
+  if (used.some((l) => !l.gaps.layers || l.interruptions.faint)) notes.push('⚠ Interruptions could not be judged in some layers or parts of them, because their contrast is too low.');
+  if (!r.blurSure && used.some((l) => l.gaps.count)) notes.push('⚠ The blur of the image could not be determined, so the lengths and kinds of short interruptions are uncertain.');
   if (!r.voids && used.some((l) => l.gaps.count)) notes.push('⚠ Voids cannot be told from the darker phase, so interruptions are listed as unclear. Set a grey level for voids in Settings if you can see a difference.');
   if (r.hiddenThin) notes.push(`⚠ ${r.hiddenThin === 1 ? 'One continuous layer is' : `${r.hiddenThin} continuous layers are`} thinner than the limit in Settings and not measured. Clear “Ignore layers thinner than” to set the limit automatically.`);
   const outer = S.outer.filter((id) => S.excluded.has(id));

@@ -107,7 +107,8 @@ export function* analyzeItemSteps(img, setup) {
   if (reasons.includes('stripes')) warnings.push(`Layers were probably missed: thinner layers show ${striped.length ? `inside ${striped.slice(0, 6).join(', ')}${striped.length > 6 ? ', …' : ''}` : 'where nothing was measured'}`);
   if (reasons.includes('gaps')) warnings.push(`A layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region on average`);
   if (r.quality.level === 'check' && reasons.includes('phases')) warnings.push('The two phases are hard to tell apart');
-  if (layers.some((l) => !l.gaps.layers)) warnings.push('Interruptions could not be judged in some layers, because their contrast is too low');
+  if (layers.some((l) => !l.gaps.layers || l.interruptions.faint)) warnings.push('Interruptions could not be judged in some layers or parts of them, because their contrast is too low');
+  if (!r.blurSure && layers.some((l) => l.gaps.count)) warnings.push('The blur of the image could not be determined, so the lengths and kinds of short interruptions are uncertain');
   if (!r.voids && layers.some((l) => l.gaps.count)) warnings.push('Voids cannot be told from the darker phase');
   if (r.hiddenThin) warnings.push(`Continuous layers thinner than the limit in Settings were not measured: ${r.hiddenThin}`);
   if (r.fragments > layers.length) warnings.push(`${r.fragments} layer fragments left out`);

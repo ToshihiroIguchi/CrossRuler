@@ -26,6 +26,7 @@ export function judge(layers, { field, simple }, stack = null, striped = []) {
   return { level: coverage < 0.6 ? 'poor' : reasons.length ? 'check' : 'ok', coverage, reasons, striped };
 }
 
+const DOUBTFUL_BLUR = 3; // px, the most that is assumed for interruptions if the blur of the image could not be determined
 const COVERS = 5, MANY = 8; // more regular layers than COVERS are given up only for MANY times as many fine ones
 const GOOD = 0.6, ENOUGH = 0.5; // shares of the region above which no other candidate, or no costly one, is tried
 
@@ -152,13 +153,15 @@ export function* analyzeSteps({ gray, w, h, roi, angle = 0, labels = null, optio
   const { seg, result, inside = false } = yield* solveSteps(al, { ...options, forest }, settings, onProgress);
   // Wider stripes are only reported: with merged rows they are found, but not located well enough to solve them alone.
   const left = (step) => hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers, { step }), stack = left(1) ?? left(3) ?? left(6);
+  // If the interfaces are much steeper or flatter than the blur allows, something else was taken for blur.
+  const { blur, blurEdge } = result, blurSure = blurEdge === null || (blur <= 2 * blurEdge + 2 && blurEdge <= 2 * blur + 2);
   const gaps = findGaps(result.layers, al.data, seg.mask, al.frame, {
-    blurSigma: result.blur, limit: options.voidLevel > 0 ? options.voidLevel : null, relative: options.voidRelative ?? null,
+    blurSigma: blurSure ? blur : Math.min(blur, blurEdge, DOUBTFUL_BLUR), limit: options.voidLevel > 0 ? options.voidLevel : null, relative: options.voidRelative ?? null,
   });
   result.layers.forEach((l, i) => { l.interruptions = gaps.layers[i]; });
   const classes = new Uint8Array(seg.prob.length);
   for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
-  return { ...result, inside, voids: gaps.voids, gapResolution: gaps.resolution, levels: gaps.levels, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
+  return { ...result, inside, voids: gaps.voids, gapResolution: gaps.resolution, levels: gaps.levels, blurSure, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
 }
 
 export const analyze = (...args) => runSteps(analyzeSteps(...args));

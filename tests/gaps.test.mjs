@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { run } from './helpers.mjs';
 import { findGaps, gapStats } from '../js/core/gaps.js';
 import { alongScale } from '../js/core/scale.js';
+import { analyze } from '../js/core/analyze.js';
+import { rng } from '../js/core/forest.js';
 import { makeFrame } from '../js/core/image.js';
 
 const every = (...places) => Array.from({ length: 12 }, (_, i) => places.map((p) => ({ layer: 2 * i + 1, ...p }))).flat();
@@ -145,4 +147,60 @@ test('an excluded area inside an interruption does not split it', () => {
   const g = stats(run({ breaks: every({ from: -40, to: 40, level: VOID }) }, { labels }).res, 'A');
   assert.equal(g.count, g.layers);
   assert.ok(Math.abs(g.meanLength - 60) < 1);
+});
+
+/** Layers 30 px apart, each tracked as the given pieces { from, to, depth }; between them everything is a void. */
+function pieces(list, noise = 3) {
+  const n = 5, w = 800, h = 30 * n + 40, data = new Float32Array(w * h).fill(90), layers = [];
+  let state = 7;
+  const rand = () => { state = (state * 16807) % 2147483647; return state / 2147483647; };
+  for (let i = 0; i < n; i++) {
+    const at = (depth) => 20 + 30 * i + depth, first = list[0], last = list.at(-1);
+    for (let u = first.from; u < last.to; u++) {
+      const k = list.findIndex((x) => u < x.to), inside = u >= list[k].from, q = list[k], b = list[k - 1];
+      const depth = inside ? q.depth : b.depth + ((q.depth - b.depth) * (u - b.to)) / (q.from - b.to);
+      for (let v = Math.round(at(depth)); v < Math.round(at(depth)) + 10; v++) data[v * w + u] = inside ? 170 : VOID;
+    }
+    for (const q of list) {
+      const samples = [];
+      for (let u = q.from; u < q.to; u += 4) samples.push({ u, start: at(q.depth) - 0.5, end: at(q.depth) + 9.5 });
+      layers.push({ phase: 'A', samples, stats: { median: 10 } });
+    }
+  }
+  for (let i = 0; i < data.length; i++) data[i] += noise * (rand() + rand() - 1);
+  return findGaps(layers, data, new Uint8Array(w * h).fill(1), { w, h }).layers;
+}
+
+test('a layer tracked as three pieces is followed from piece to piece', () => {
+  // The third piece is nearer in depth to the first one than the second piece is.
+  for (const [second, third] of [[4, 1], [5, 0], [3, 3]]) {
+    const found = pieces([{ from: 0, to: 300, depth: 0 }, { from: 340, to: 420, depth: second }, { from: 460, to: 800, depth: third }]);
+    const count = found.reduce((t, l) => t + l.gaps.length, 0), length = found.reduce((t, l) => t + l.length, 0);
+    assert.equal(count, 10, `depths ${second}, ${third}: ${count} interruptions`);
+    assert.ok(Math.abs(length - 5 * 800) < 5 * 10, `length checked ${length}`);
+  }
+});
+
+test('parts of a layer without enough contrast are left out', () => {
+  for (const noise of [15, 20]) {
+    const found = direct((i, u) => 95 + 75 * Math.min(1, Math.max(0, (450 - u) / 100)), noise, 0);
+    for (const l of found) {
+      assert.equal(l.gaps.length, 0, `noise ${noise}: ${l.gaps.length} false interruptions`);
+      assert.ok(l.faint > 100 && l.length > 300, `${l.faint} px left out, ${l.length} px checked`);
+    }
+  }
+});
+
+test('patterns inside thick layers are not taken for blur', () => {
+  // Sharp interfaces, but the brightness of every layer rises and falls towards its middle, which resembles a wide blur.
+  const w = 500, h = 640, gray = new Float32Array(w * h), rand = rng(3);
+  for (let v = 0; v < h; v++) for (let u = 0; u < w; u++) {
+    const k = Math.floor(v / 80), hump = 45 * Math.sin((Math.PI * ((v % 80) + 0.5)) / 80), gap = k % 2 === 0 && Math.abs(u - 250) < 40;
+    gray[v * w + u] = (k % 2 === 0 && !gap ? 125 + hump : 115 - hump) + 6 * (rand() + rand() - 1);
+  }
+  const res = analyze({ gray, w, h, roi: { x: 0, y: 0, w, h } });
+  assert.ok(res.blur > 10, `the fit gives ${res.blur} px`);
+  assert.equal(res.blurSure, false);
+  assert.ok(res.gapResolution < 15, `resolution ${res.gapResolution} px`);
+  for (const spec of [{ blurSigma: 0.5 }, { blurSigma: 3, thicknessA: 14 }, { blurSigma: 5, thicknessA: 14, thicknessB: 30, layers: 20, noise: 12 }]) assert.equal(run(spec).res.blurSure, true);
 });
