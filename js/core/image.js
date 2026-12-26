@@ -1,4 +1,5 @@
 // Image primitives. Images are Float32Array in row-major order; pixel centres sit on integers.
+import { blurPlane } from './kernels.js';
 
 export function rgbaToGray(rgba, w, h) {
   const out = new Float32Array(w * h);
@@ -17,34 +18,7 @@ function kernel(sigma) {
   return k;
 }
 
-// One line of convolution; samples outside the line count as zero (see blur for normalisation).
-function convolveLine(src, dst, n, k) {
-  const m = k.length, r = (m - 1) / 2;
-  for (let i = 0; i < n; i++) {
-    let s = 0;
-    if (i >= r && i + r < n) for (let j = 0, o = i - r; j < m; j++) s += src[o + j] * k[j];
-    else for (let j = Math.max(0, i - r), b = Math.min(n - 1, i + r); j <= b; j++) s += src[j] * k[j - i + r];
-    dst[i] = s;
-  }
-}
-
 // Three box passes approximate a Gaussian in constant time per pixel.
-function boxLine(src, dst, n, radii) {
-  let a = src, b = dst;
-  for (const r of radii) {
-    const inv = 1 / (2 * r + 1);
-    let s = 0;
-    for (let i = 0; i <= Math.min(r, n - 1); i++) s += a[i];
-    for (let i = 0; i < n; i++) {
-      b[i] = s * inv;
-      if (i + r + 1 < n) s += a[i + r + 1];
-      if (i - r >= 0) s -= a[i - r];
-    }
-    [a, b] = [b, a];
-  }
-  if (a !== dst) for (let i = 0; i < n; i++) dst[i] = a[i];
-}
-
 function boxRadii(sigma) {
   const ideal = Math.sqrt((12 * sigma * sigma) / 3 + 1);
   let lo = Math.floor(ideal);
@@ -53,46 +27,17 @@ function boxRadii(sigma) {
   return [0, 1, 2].map((i) => ((i < m ? lo : lo + 2) - 1) / 2);
 }
 
-/** Rows and columns exchanged; in small tiles, because long steps through memory are slow. */
-function transpose(img, w, h) {
-  const out = new Float32Array(w * h), T = 32;
-  for (let y0 = 0; y0 < h; y0 += T) for (let x0 = 0; x0 < w; x0 += T) {
-    const y1 = Math.min(h, y0 + T), x1 = Math.min(w, x0 + T);
-    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) out[x * h + y] = img[y * w + x];
-  }
-  return out;
-}
-
-/** Blur every row in place. */
-function blurRows(img, w, h, sigma) {
-  const big = sigma > 4, arg = big ? boxRadii(sigma) : kernel(sigma), a = new Float64Array(w), b = new Float64Array(w);
-  for (let o = 0; o < w * h; o += w) {
-    for (let i = 0; i < w; i++) a[i] = img[o + i];
-    if (big) boxLine(a, b, w, arg); else convolveLine(a, b, w, arg);
-    for (let i = 0; i < w; i++) img[o + i] = b[i];
-  }
-}
-
-function separable(img, w, h, su, sv) {
-  const out = Float32Array.from(img);
-  if (su > 0.05) blurRows(out, w, h, su);
-  if (!(sv > 0.05)) return out;
-  const turned = transpose(out, w, h);
-  blurRows(turned, h, w, sv);
-  return transpose(turned, h, w);
-}
+const blurShape = (sigma) => (sigma > 4 ? { radii: boxRadii(sigma) } : sigma > 0.05 ? { weights: kernel(sigma) } : null);
 
 /** Blurring operator that ignores masked-out pixels and image borders (normalised convolution). */
 export function makeBlur(mask, w, h, su, sv = su) {
-  const ones = mask ? Float32Array.from(mask) : new Float32Array(w * h).fill(1);
-  const norm = separable(ones, w, h, su, sv);
-  return (img) => {
+  const ones = mask ? Float32Array.from(mask) : new Float32Array(w * h).fill(1), rows = blurShape(su), columns = blurShape(sv);
+  const norm = blurPlane(ones, w, h, rows, columns);
+  return Object.assign((img) => {
     const src = new Float32Array(w * h);
     for (let i = 0; i < src.length; i++) src[i] = ones[i] ? img[i] : 0;
-    const out = separable(src, w, h, su, sv);
-    for (let i = 0; i < out.length; i++) out[i] = norm[i] > 1e-4 ? out[i] / norm[i] : 0;
-    return out;
-  };
+    return blurPlane(src, w, h, rows, columns, norm);
+  }, { norm, shape: rows });
 }
 
 export const blur = (img, w, h, su, sv = su, mask = null) => makeBlur(mask, w, h, su, sv)(img);

@@ -1,6 +1,7 @@
 import { alignRegion } from './image.js';
-import { segment } from './segment.js';
+import { LABEL, segmentSteps } from './segment.js';
 import { measure } from './measure.js';
+import { job, runSteps } from './steps.js';
 import { acrossStack, haloLayers, hiddenStack } from './hidden.js';
 
 export const MAX_PIXELS = 2.5e6;
@@ -31,14 +32,17 @@ const GOOD = 0.6, ENOUGH = 0.5; // shares of the region above which no other can
 const explained = (layers, mask, width) => (layers.reduce((t, l) => t + l.coverage * l.stats.mean, 0) * width) / Math.max(1, mask.reduce((t, m) => t + m, 0));
 
 /** Label and measure an aligned region with one variant of the model. */
-function attempt(al, { options, settings, onProgress }, field) {
-  const seg = segment(al, { ...options, field: { ...options.field, ...field } }, onProgress);
+function* attemptSteps(al, { options, settings, onProgress }, field) {
+  const seg = yield* segmentSteps(al, { ...options, field: { ...options.field, ...field } }, onProgress);
   if (onProgress) onProgress(0.85, 'Measuring layers');
   const result = measure({ prob: seg.prob, mask: seg.mask, data: al.data, frame: al.frame }, settings);
   // Only lines that meet the mask are measured, so a narrow stack takes up only their part of the width.
   const width = (result.lines.length * al.frame.w) / Math.min(settings.lines ?? 200, al.frame.w);
   return { seg, result, share: explained(result.layers, seg.mask, width), field };
 }
+
+/** The same as a job; with `mask` only that part of the region is used. */
+export const attemptJob = (al, { how, field, mask }) => runSteps(attemptSteps(mask ? { ...al, mask } : al, how, field));
 
 /** Number of layers that are followed well and are about equally thick, as in a stack; fragments of rough surroundings are not. */
 export function regularCount(layers) {
@@ -53,16 +57,17 @@ export function regularCount(layers) {
  * More than COVERS regular layers around it can be a stack of their own, which is kept unless the fine layers are far
  * more numerous; the stripes are then only reported.
  */
-function solveStack({ result }, stack, al, how) {
+function* solveStackSteps({ result }, stack, al, other) {
   const { w, h } = al.frame;
-  const inner = { ...al, mask: stack.mask }, across = acrossStack(result.layers, stack, w);
+  const across = acrossStack(result.layers, stack, w);
   const lost = result.layers.filter((l) => !across.includes(l.id)), regular = regularCount(lost);
   const least = Math.max(3, 3 * lost.length, regular > COVERS ? MANY * regular : 0);
   // Uneven brightness inside a stack can hide its layers as well, so a threshold on the flattened image comes first.
   let best = null, top = 0;
-  for (const field of [{ cost: 1, simple: true }, { cost: 1, patchy: false }, { cost: 0.35, patchy: true }]) {
-    if (field.patchy && how.options.flatten === false) continue;
-    const got = attempt(inner, how, field), { layers } = got.result, { coverage } = judge(layers, got.seg);
+  const tries = other([{ cost: 1, simple: true }, { cost: 1, patchy: false }, { cost: 0.35, patchy: true }], stack.mask);
+  yield tries;
+  for (const next of tries) {
+    const got = yield next, { layers } = got.result, { coverage } = judge(layers, got.seg);
     if (layers.length < least || coverage < GOOD || got.share < ENOUGH || coverage * got.share <= top) continue;
     if ((hiddenStack(al.data, got.seg.mask, w, h, layers)?.share ?? 0) > 0.25) continue;
     best = { ...got, inside: true }; top = coverage * got.share;
@@ -80,20 +85,25 @@ export const replaces = (candidate, best) => candidate.share > Math.max(ENOUGH, 
  * tried, and after it the model with local shading removed and with interfaces made cheaper step by step.
  * `options.whole` keeps to the whole region, so that shares can be compared between angles.
  */
-export function solve(al, options, settings, onProgress = null, costs = [1, 0.6, 0.35]) {
+export function* solveSteps(al, options, settings, onProgress = null, costs = [1, 0.6, 0.35]) {
   const how = { options, settings, onProgress };
-  let best = attempt(al, how, { cost: costs[0], patchy: false });
+  // Other candidates are jobs. They are announced early, because one that fails takes as long as one that succeeds.
+  const other = (fields, mask = null) => fields.filter((f) => !(f.patchy && options.flatten === false))
+    .map((field) => job('attempt', attemptJob, al, { how: { options, settings }, field, mask }));
+  const [threshold] = other([{ cost: costs[0], simple: true }]);
+  if (!options.forest && !al.labels?.some((l) => l === LABEL.A || l === LABEL.B)) yield [threshold];
+  let best = yield* attemptSteps(al, how, { cost: costs[0], patchy: false });
   if (best.seg.trained || best.seg.forest) return best;
   const missed = ({ seg, result }) => hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers);
   const stack = options.whole ? null : missed(best);
   if (!stack && best.share > GOOD) return best;
   // Where brightness varies from patch to patch, a threshold on the flattened image can be the better description.
   // Pores and grains break its layers up, so it is trusted only if they cover most of the region.
-  const trySimple = () => attempt(al, how, { cost: costs[0], simple: true }), coverage = ({ seg, result }) => judge(result.layers, seg).coverage;
+  const coverage = ({ seg, result }) => judge(result.layers, seg).coverage;
   let simple = null, halos = false;
   if (stack) {
     // The layers may continue beyond the stack, so both are compared unless the stack is small; the rest then only costs time.
-    if (stack.fill > 0.3) simple = trySimple();
+    if (stack.fill > 0.3) simple = yield threshold;
     const sound = simple && replaces(simple, best) && !missed(simple);
     const whole = sound ? coverage(simple) : 0;
     // Layers beyond the stack count only if most of them are real.
@@ -101,28 +111,31 @@ export function solve(al, options, settings, onProgress = null, costs = [1, 0.6,
     const beyond = sound ? simple.result.layers.filter((l) => !across.includes(l.id)) : [];
     halos = beyond.length > 0 && haloLayers(beyond, al.data, simple.seg.mask, w, h).length >= 0.5 * beyond.length;
     if (whole > 0.75 && !halos) return simple;
-    const inside = solveStack(best, stack, al, how);
+    const inside = yield* solveStackSteps(best, stack, al, other);
     if (inside && (halos || coverage(inside) > whole + 0.1)) return inside;
     if (whole && !halos) return simple;
   }
-  simple ??= trySimple();
+  simple ??= yield threshold;
   if (!halos && simple.share > ENOUGH && simple.share > 1.05 * best.share) return simple;
   if (best.share > ENOUGH) return best;
   // The other candidates are compared on a coarser grid, and the chosen one is solved again on the full grid.
-  const others = costs.flatMap((cost) => [{ cost, patchy: false }, { cost, patchy: true }]).slice(1);
-  for (const field of others) {
-    if (field.patchy && options.flatten === false) continue;
-    const got = attempt(al, how, { ...field, columns: 120 });
-    if (got.share > (field.cost < best.field.cost ? 1.3 : 1.05) * best.share) best = got;
+  const others = other(costs.flatMap((cost) => [{ cost, patchy: false, columns: 120 }, { cost, patchy: true, columns: 120 }]).slice(1));
+  if (onProgress) onProgress(0.9, 'Trying other settings');
+  yield others;
+  for (const next of others) {
+    const got = yield next;
+    if (got.share > (got.field.cost < best.field.cost ? 1.3 : 1.05) * best.share) best = got;
     if (best.share > ENOUGH) break;
   }
   if (!best.field.columns || al.frame.w <= 180) return best;
-  const { cost, patchy } = best.field, fine = attempt(al, how, { cost, patchy });
+  const { cost, patchy } = best.field, fine = yield* attemptSteps(al, how, { cost, patchy });
   return fine.share > 0.8 * best.share ? fine : best;
 }
 
+export const solve = (...args) => runSteps(solveSteps(...args));
+
 /** Full pipeline. Option lengths are image pixels; result lengths are working-frame pixels (see frame.scale). */
-export function analyze({ gray, w, h, roi, angle = 0, labels = null, options = {}, forest = null, workScale = 0 }, onProgress = null) {
+export function* analyzeSteps({ gray, w, h, roi, angle = 0, labels = null, options = {}, forest = null, workScale = 0 }, onProgress = null) {
   const r = clampRoi(roi, w, h);
   const scale = Math.max(1, workScale, Math.sqrt((r.w * r.h) / MAX_PIXELS));
   if (onProgress) onProgress(0.05, 'Aligning region');
@@ -135,10 +148,12 @@ export function analyze({ gray, w, h, roi, angle = 0, labels = null, options = {
     refine: options.refine !== false,
     blurCorrection: options.blurCorrection !== false,
   };
-  const { seg, result, inside = false } = solve(al, { ...options, forest }, settings, onProgress);
+  const { seg, result, inside = false } = yield* solveSteps(al, { ...options, forest }, settings, onProgress);
   // Wider stripes are only reported: with merged rows they are found, but not located well enough to solve them alone.
   const left = (step) => hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers, { step }), stack = left(1) ?? left(3) ?? left(6);
   const classes = new Uint8Array(seg.prob.length);
   for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
   return { ...result, inside, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
 }
+
+export const analyze = (...args) => runSteps(analyzeSteps(...args));

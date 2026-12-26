@@ -1,6 +1,6 @@
 // Classify the pixels of an aligned region into phase A and phase B.
 import { makeBlur } from './image.js';
-import { layerField } from './field.js';
+import { layerFieldSteps } from './field.js';
 import { trainForest, predictForest, rng } from './forest.js';
 
 export const LABEL = { NONE: 0, A: 1, B: 2, IGNORE: 3 };
@@ -117,7 +117,7 @@ export function otsu(values) {
  * without either, one model labels the whole region (field.js), or with opts.field.simple a threshold splits the
  * flattened brightness; phase A is the brighter part.
  */
-export function segment(al, opts = {}, onProgress = null) {
+export function* segmentSteps(al, opts = {}, onProgress = null) {
   const { frame, data, labels } = al;
   const { w, h } = frame, n = w * h;
   const mask = Uint8Array.from(al.mask);
@@ -163,7 +163,7 @@ export function segment(al, opts = {}, onProgress = null) {
       for (let i = 0; i < n; i++) if (mask[i]) prob[i] = 1 / (1 + Math.exp(-k * (s[i] - cut.threshold)));
       threshold = true;
     } else {
-      field = layerField(patchy ? img : level, img, mask, w, h, { ...(patchy && { starts: [['flat', 4], ['flat', 16]] }), along: (3 * (opts.smoothAlong ?? 8)) / 8, ...(opts.flattenSigma > 0 && { sigma }), shading: opts.flatten !== false, ...how });
+      field = yield* layerFieldSteps(patchy ? img : level, img, mask, w, h, { ...(patchy && { starts: [['flat', 4], ['flat', 16]] }), along: (3 * (opts.smoothAlong ?? 8)) / 8, ...(opts.flattenSigma > 0 && { sigma }), shading: opts.flatten !== false, ...how });
       if (field) {
         const mean = [0, 0], num = [0, 0];
         for (let i = 0; i < n; i++) if (mask[i]) { mean[field.label[i]] += img[i]; num[field.label[i]]++; }

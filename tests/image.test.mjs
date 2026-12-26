@@ -1,3 +1,4 @@
+import './kernels.mjs';
 import { findDirection } from '../js/core/direction.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';

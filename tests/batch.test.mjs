@@ -1,3 +1,4 @@
+import './kernels.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeItem, combine, phaseStats, prepareSetup, referenceBar } from '../js/core/batch.js';

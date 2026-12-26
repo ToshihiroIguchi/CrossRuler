@@ -1,7 +1,8 @@
 // Apply the setup of one reference image to further images.
 import { normalizeAngle } from './image.js';
-import { findDirection } from './direction.js';
-import { analyze, clampRoi } from './analyze.js';
+import { runSteps } from './steps.js';
+import { findDirectionSteps } from './direction.js';
+import { analyze, analyzeSteps, clampRoi } from './analyze.js';
 import { LABEL } from './segment.js';
 import { UNITS, acrossScale, detectScaleBars, pixelSizeFromText } from './scale.js';
 import { summarize, thickOuterLayers, unusualLayers } from './stats.js';
@@ -67,7 +68,7 @@ function itemPixel(img, roi, scaling, warnings) {
  *                scaling: { mode: 'same' | 'each', pixel, refPixel, unit, barLength, stretchY, refBar } }
  * The reference image itself keeps its own strokes, angle and scale.
  */
-export function analyzeItem(img, setup) {
+export function* analyzeItemSteps(img, setup) {
   const warnings = [], { ref, scaling } = setup;
   const whole = setup.roi.w === ref.w && setup.roi.h === ref.h;
   if (img.w !== ref.w || img.h !== ref.h) warnings.push(`Image size differs (${img.w} × ${img.h} px)`);
@@ -75,11 +76,11 @@ export function analyzeItem(img, setup) {
   if (!whole && roi.w * roi.h < 0.5 * setup.roi.w * setup.roi.h) throw new Error('The region does not fit this image.');
   const own = isReference(img, ref);
   const { pixel, bar } = own && scaling.refPixel ? { pixel: scaling.refPixel, bar: null } : itemPixel(img, roi, scaling, warnings);
-  const angle = own ? setup.refAngle : setup.angle ?? findDirection(img.gray, img.w, img.h, roi);
+  const angle = own ? setup.refAngle : setup.angle ?? (yield* findDirectionSteps(img.gray, img.w, img.h, roi));
   if (Number.isFinite(setup.refAngle) && Math.abs(normalizeAngle(angle - setup.refAngle)) > 10) {
     warnings.push(`The estimated angle ${+angle.toFixed(2)}° is far from ${+setup.refAngle.toFixed(2)}° in the reference image. If it is wrong, set Angle to "same as the current image"`);
   }
-  const r = analyze({ gray: img.gray, w: img.w, h: img.h, roi, angle, labels: own ? setup.labels : null, forest: setup.forest, workScale: setup.workScale, options: setup.options });
+  const r = yield* analyzeSteps({ gray: img.gray, w: img.w, h: img.h, roi, angle, labels: own ? setup.labels : null, forest: setup.forest, workScale: setup.workScale, options: setup.options });
   if (!r.layers.length) throw new Error(['No complete layers were found', ...warnings].join('. ') + '.');
   if (setup.workScale && r.frame.scale > 1.05 * setup.workScale) warnings.push('Large region, measured at a lower resolution than the reference image');
 
@@ -102,6 +103,8 @@ export function analyzeItem(img, setup) {
   if (r.fragments > layers.length) warnings.push(`${r.fragments} layer fragments left out`);
   return { roi, angle, pixel, bar, layers, outer, odd, frame: r.frame, blurSigma: r.blurSigma, fragments: r.fragments, warnings };
 }
+
+export const analyzeItem = (img, setup) => runSteps(analyzeItemSteps(img, setup));
 
 /** Statistics of one phase over a set of layers. */
 export function phaseStats(layers, phase) {

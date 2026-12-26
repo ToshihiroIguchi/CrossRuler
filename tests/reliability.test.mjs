@@ -1,3 +1,4 @@
+import './kernels.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze, judge, regularCount, replaces, solve } from '../js/core/analyze.js';

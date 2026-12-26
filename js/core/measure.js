@@ -1,24 +1,8 @@
 // Turn a phase probability map into layer thickness measurements.
+import { findHosts, withProfiles } from './kernels.js';
 import { summarize, detrendedRms } from './stats.js';
 
 const median = (a) => { const s = Float64Array.from(a).sort(), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-
-/** Average a plane over a band of columns, skipping invalid pixels. */
-function profileAt(planes, mask, w, h, u, half) {
-  const a = Math.max(0, u - half), b = Math.min(w - 1, u + half);
-  const out = planes.map(() => new Float64Array(h)), ok = new Uint8Array(h);
-  for (let v = 0; v < h; v++) {
-    let n = 0;
-    for (let x = a; x <= b; x++) {
-      const i = v * w + x;
-      if (!mask[i]) continue;
-      n++;
-      planes.forEach((p, k) => { out[k][v] += p[i]; });
-    }
-    if (n > (b - a + 1) / 2) { ok[v] = 1; out.forEach((o) => { o[v] /= n; }); }
-  }
-  return { out, ok };
-}
 
 /** Consecutive runs of equal state: 1 phase A, 2 phase B, 0 not measurable. */
 function runsOf(state) {
@@ -85,8 +69,9 @@ function centredCrossing(g, level, sign, start, half, m1, m2) {
   return e;
 }
 
-function scanLine(prob, img, mask, w, h, u, o) {
-  const { out: [p, g], ok } = profileAt([prob, img], mask, w, h, u, o.halfBand);
+/** One line across the layers. profileAt averages planes over a band of columns. */
+function scanLine(profileAt, prob, img, h, u, o) {
+  const { out: [p, g], ok } = profileAt([prob, img], u, o.halfBand);
   const state = new Uint8Array(h);
   for (let v = 0; v < h; v++) state[v] = ok[v] ? (p[v] >= 0.5 ? 1 : 2) : 0;
   let runs = removeShortRuns(state, o.minThickness);
@@ -120,7 +105,7 @@ function scanLine(prob, img, mask, w, h, u, o) {
     if (near !== undefined && r.b - r.a < 0.7 * (runs[near].b - runs[near].a)) r.borrowed = near;
   });
   // The blur width is fitted to a wider average, which carries less noise.
-  const wide = o.halfBand >= 10 ? g : profileAt([img], mask, w, h, u, 10).out[0];
+  const wide = o.halfBand >= 10 ? g : profileAt([img], u, 10).out[0];
   return { u, g, wide, runs, lo: ok.indexOf(1), hi: ok.lastIndexOf(1) };
 }
 
@@ -324,67 +309,13 @@ function track(lines, maxGap) {
  * Join pieces of one layer that an interruption has separated: same phase, no shared line, same depth where they face.
  * Across more than maxGap lines the stack may have shifted, so another layer must span the gap and show by how much.
  */
-function joinTracks(tracks, maxGap) {
-  const done = [], mid = (s) => (s.start + s.end) / 2, size = 1 + Math.max(...tracks.map((t) => t.samples.at(-1).line));
-  // Fragmented labels give thousands of tracks that are compared in pairs, so samples are looked up by line:
-  // upTo[line] is the number of samples up to and including this line.
-  const index = new Map();
-  const add = (t) => {
-    const upTo = new Uint16Array(size);
-    for (const s of t.samples) upTo[s.line]++;
-    for (let i = 1; i < size; i++) upTo[i] += upTo[i - 1];
-    index.set(t, upTo);
-  };
-  tracks.forEach(add);
-  const near = (samples, upTo, line) => {
-    const p = samples[upTo[line] - 1], q = samples[upTo[line]];
-    return !q || (p && line - p.line <= q.line - line) ? p : q;
-  };
-  /** Shift of the stack between two lines, from the closest layer that was followed without wide gaps from one to the other. */
-  const shift = (from, to) => {
-    const a = Math.min(from.line, to.line), b = Math.max(from.line, to.line);
-    let best = null;
-    for (const t of tracks) {
-      const { samples } = t;
-      if (samples[0].line > a || samples.at(-1).line < b) continue;
-      const upTo = index.get(t);
-      if (upTo[b] - (a ? upTo[a - 1] : 0) < 0.8 * (b - a + 1)) continue;
-      const p = near(samples, upTo, from.line), d = Math.abs(mid(p) - mid(from));
-      if (!best || d < best.d) best = { d, by: mid(near(samples, upTo, to.line)) - mid(p) };
-    }
-    return best?.by ?? null;
-  };
-  // The median of a few samples at the facing ends is not thrown off by one rough spot.
-  const end = (list, i) => { const part = list.slice(Math.max(0, i - 4), i + 5); return { start: median(part.map((z) => z.start)), end: median(part.map((z) => z.end)) }; };
-  const facing = (a, b) => {
-    const p = a.samples, q = b.samples, upTo = index.get(a);
-    let d = Infinity, i = -1, j = -1; // closest pair p[i], q[j]; the first one in p, then in q, if several are equally close
-    for (let k = 0; k < q.length; k++) {
-      const { line } = q[k], after = upTo[line];
-      if (after && p[after - 1].line === line) return null;
-      for (const m of [after - 1, after]) {
-        if (m < 0 || m >= p.length) continue;
-        const e = Math.abs(p[m].line - line);
-        if (e < d || (e === d && m < i)) { d = e; i = m; j = k; }
-      }
-    }
-    const x = end(p, i), y = end(q, j);
-    if (d > maxGap) {
-      const by = shift(p[i], q[j]);
-      if (by === null) return null;
-      x.start += by; x.end += by;
-    }
-    return overlap(x, y) > 0.5 * Math.min(x.end - x.start, y.end - y.start) ? d : null;
-  };
-  for (const t of tracks.slice().sort((a, b) => b.samples.length - a.samples.length)) {
-    let host = null, least = Infinity;
-    for (const d of done) {
-      if (d.phase !== t.phase) continue;
-      const g = facing(d, t);
-      if (g !== null && g < least) { least = g; host = d; }
-    }
-    if (host) { host.samples = [...host.samples, ...t.samples].sort((a, b) => a.line - b.line); add(host); } else done.push(t);
-  }
+export function joinTracks(tracks, maxGap) {
+  const hosts = findHosts(tracks, 1 + Math.max(...tracks.map((t) => t.samples.at(-1).line)), maxGap);
+  // Longer pieces come first and take in the shorter ones.
+  const order = tracks.map((t, i) => ({ t, host: tracks[hosts[i]] })).sort((a, b) => b.t.samples.length - a.t.samples.length);
+  for (const { t, host } of order) if (host) host.samples = [...host.samples, ...t.samples];
+  const done = order.filter((x) => !x.host).map((x) => x.t);
+  for (const t of done) t.samples.sort((a, b) => a.line - b.line);
   return done;
 }
 
@@ -438,7 +369,9 @@ const isLayer = (samples, lines, share) => samples.length >= share * lines
  * unit; the caller applies the physical scale. Without opts.minThickness the limit is chosen from the image:
  * defaultMin, or less when thinner layers persist along the stack. hiddenThin counts persistent layers below a given limit.
  */
-export function measure({ prob, mask, data, frame }, opts = {}) {
+export const measure = (region, opts = {}) => withProfiles([region.prob, region.data], region.mask, region.frame.w, region.frame.h, (profileAt) => measureLayers(region, profileAt, opts));
+
+function measureLayers({ prob, data, frame }, profileAt, opts) {
   const { w, h } = frame;
   const o = {
     lines: 200, halfBand: 1, minThickness: null, defaultMin: 3, refine: true, blurCorrection: true, minContinuity: 0.15, ...opts,
@@ -448,7 +381,7 @@ export function measure({ prob, mask, data, frame }, opts = {}) {
     const found = [];
     for (let k = 0; k < count; k++) {
       const u = Math.min(w - 1, Math.floor(((k + 0.5) * w) / count));
-      const line = scanLine(prob, data, mask, w, h, u, { ...o, minThickness, fill });
+      const line = scanLine(profileAt, prob, data, h, u, { ...o, minThickness, fill });
       if (line.runs.some((r) => r.phase)) found.push(line);
     }
     return found;

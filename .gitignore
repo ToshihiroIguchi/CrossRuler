@@ -5,3 +5,4 @@ data/
 Thumbs.db
 .claude/
 .playwright-mcp/
+wasm/target/

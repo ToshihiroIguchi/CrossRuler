@@ -1,27 +1,50 @@
-import { analyze } from './core/analyze.js';
-import { analyzeItem, prepareSetup } from './core/batch.js';
-import { findDirection } from './core/direction.js';
+import { loadKernels } from './core/kernels.js';
+import { runParallel, runSteps } from './core/steps.js';
+import { analyzeSteps } from './core/analyze.js';
+import { analyzeItemSteps, prepareSetup } from './core/batch.js';
+import { findDirectionSteps } from './core/direction.js';
 import { detectScaleBars } from './core/scale.js';
+import { createPool } from './pool.js';
 
-let img = null, setup = null;
+const MAX_WORKERS = 6; // every worker holds a copy of the region
+let img = null, setup = null, last = Promise.resolve();
 
-onmessage = ({ data: { id, type, payload } }) => {
+async function load() {
+  const r = await fetch(new URL('./core/kernels.wasm', import.meta.url));
+  if (!r.ok) throw new Error(`kernels.wasm could not be loaded (${r.status}).`);
+  const module = await loadKernels(await r.arrayBuffer());
+  const size = Math.min(MAX_WORKERS, (navigator.hardwareConcurrency || 1) - 1);
+  if (size < 3 || typeof Worker === 'undefined') return null; // too few to gain from work done ahead
+  return createPool(size, () => {
+    const w = new Worker(new URL('./helper.js', import.meta.url), { type: 'module' });
+    w.postMessage({ module });
+    return w;
+  });
+}
+const loaded = load();
+loaded.catch(() => {}); // reported with the first request
+
+async function handle({ id, type, payload }) {
   try {
+    const pool = await loaded, run = (steps) => (pool ? runParallel(steps, pool) : runSteps(steps));
     let result = null;
     if (type === 'image') img = payload;
-    else if (type === 'angle') result = findDirection(img.gray, img.w, img.h, payload.roi);
+    else if (type === 'angle') result = await run(findDirectionSteps(img.gray, img.w, img.h, payload.roi));
     else if (type === 'bars') result = detectScaleBars(img.gray, img.w, img.h);
     else if (type === 'analyze') {
-      result = analyze({ ...img, ...payload }, (value, text) => postMessage({ id, progress: value, text }));
+      result = await run(analyzeSteps({ ...img, ...payload }, (value, text) => postMessage({ id, progress: value, text })));
       delete result.forest;
     } else if (type === 'prepare') {
       setup = prepareSetup(img, payload); // stays here for all batch items
       result = { trained: !!setup.forest };
     } else if (type === 'item') {
-      result = analyzeItem(payload, setup);
+      result = await run(analyzeItemSteps(payload, setup));
     }
     postMessage({ id, result });
   } catch (e) {
     postMessage({ id, error: e.message });
   }
-};
+}
+
+// Requests build on each other, so they are answered one after the other.
+onmessage = ({ data }) => { last = last.then(() => handle(data)); };
