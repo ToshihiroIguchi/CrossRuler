@@ -417,7 +417,7 @@ const names = () => ({ A: $('nameA').value.trim() || 'Phase A', B: $('nameB').va
 function scaled() {
   const p = pixelSize(), k = acrossScale(S.result.frame, p.sx, p.sy), ku = alongScale(S.result.frame, p.sx, p.sy);
   const layers = S.result.layers.map((l) => ({
-    id: l.id, phase: l.phase, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples, interruptions: l.interruptions, gaps: gapStats([l], ku),
+    id: l.id, phase: l.phase, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples, interruptions: l.interruptions, gaps: gapStats([l], ku), gapResolution: l.interruptions ? l.interruptions.resolution * ku : NaN,
     values: l.samples.map((s) => s.thickness * k), ...summarize(l.samples.map((s) => s.thickness * k)),
   }));
   return { layers, unit: p.unit, k, ku };
@@ -476,9 +476,12 @@ function showResults() {
   if (reasons.includes('stripes')) notes.push(`⚠ Layers were probably missed: a regular pattern of thinner layers shows ${striped.length ? `inside ${striped.slice(0, 8).join(', ')}${striped.length > 8 ? ', …' : ''}` : 'where nothing was measured'}. Choose a region inside the stack without its surroundings, or paint strokes on the thin layers.`);
   if (reasons.includes('gaps')) notes.push(`⚠ On average a layer could be followed through only ${Math.round(coverage * 100)} % of the region. Compare the overlay with the image.`);
   if (r.quality.level === 'check' && reasons.includes('phases')) notes.push('⚠ The two phases are hard to tell apart in this image. Compare the overlay with the image, or paint strokes.');
-  if (r.gapResolution) notes.push(`Interruptions shorter than about ${fmt(r.gapResolution * ku, 2)} ${unit} can be missed.`);
+  if (r.gapResolution) {
+    const worse = used.filter((l) => l.interruptions?.resolution > r.gapResolution), most = Math.max(...worse.map((l) => l.interruptions.resolution));
+    notes.push(`Interruptions shorter than about ${fmt(r.gapResolution * ku, 2)} ${unit} can be missed${worse.length ? `, and up to ${fmt(most * ku, 2)} ${unit} in ${worse.slice(0, 8).map((l) => l.id).join(', ')}${worse.length > 8 ? ', …' : ''}` : ''}.`);
+  }
   if (used.some((l) => !l.gaps.layers || l.interruptions.faint)) notes.push('⚠ Interruptions could not be judged in some layers or parts of them, because their contrast is too low.');
-  if (!r.blurSure && used.some((l) => l.gaps.count)) notes.push('⚠ The blur of the image could not be determined, so the lengths and kinds of short interruptions are uncertain.');
+  if (!r.blurSure) notes.push('⚠ The blur of the image could not be determined. Thicknesses are not corrected for it, and short interruptions are uncertain.');
   if (!r.voids && used.some((l) => l.gaps.count)) notes.push('⚠ Voids cannot be told from the darker phase, so interruptions are listed as unclear. Set a grey level for voids in Settings if you can see a difference.');
   if (r.hiddenThin) notes.push(`⚠ ${r.hiddenThin === 1 ? 'One continuous layer is' : `${r.hiddenThin} continuous layers are`} thinner than the limit in Settings and not measured. Clear “Ignore layers thinner than” to set the limit automatically.`);
   const outer = S.outer.filter((id) => S.excluded.has(id));
@@ -493,8 +496,8 @@ function highlight(id) { if (S.hover !== id) { S.hover = id; view.render(); } }
 
 $('csvLayers').onclick = () => {
   const { layers, unit } = scaled(), nm = names();
-  download(`${base()}_layers.csv`, csv([['layer', 'phase', 'included', 'measurements', `mean_${unit}`, `sd_${unit}`, `min_${unit}`, `median_${unit}`, `max_${unit}`, `interface_roughness_${unit}`, 'continuity', ...gapColumns(unit)],
-    ...layers.map((l) => [l.id, nm[l.phase], S.excluded.has(l.id) ? 'no' : 'yes', l.n, l.mean, l.sd, l.min, l.median, l.max, l.roughness, l.continuity, ...gapCells(l.gaps)])]), 'text/csv');
+  download(`${base()}_layers.csv`, csv([['layer', 'phase', 'included', 'measurements', `mean_${unit}`, `sd_${unit}`, `min_${unit}`, `median_${unit}`, `max_${unit}`, `interface_roughness_${unit}`, 'continuity', ...gapColumns(unit), `reliable_from_${unit}`],
+    ...layers.map((l) => [l.id, nm[l.phase], S.excluded.has(l.id) ? 'no' : 'yes', l.n, l.mean, l.sd, l.min, l.median, l.max, l.roughness, l.continuity, ...gapCells(l.gaps), l.gapResolution])]), 'text/csv');
 };
 $('csvAll').onclick = () => {
   const { layers, unit } = scaled(), nm = names(), f = S.result.frame;

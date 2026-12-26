@@ -138,8 +138,8 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, se
     download('batch_images.csv', csv(rows), 'text/csv');
   };
   $('batchCsvLayers').onclick = () => {
-    const nm = names(), rows = [['image', 'layer', 'phase', 'included', 'measurements', `mean_${unit}`, `sd_${unit}`, `min_${unit}`, `median_${unit}`, `max_${unit}`, `interface_roughness_${unit}`, 'continuity', ...gapColumns(unit)]];
-    for (const it of done()) for (const l of it.result.layers) rows.push([it.name, l.id, nm[l.phase], yes(it, l), l.n, l.mean, l.sd, l.min, l.median, l.max, l.roughness, l.continuity, ...gapCells(l.gaps)]);
+    const nm = names(), rows = [['image', 'layer', 'phase', 'included', 'measurements', `mean_${unit}`, `sd_${unit}`, `min_${unit}`, `median_${unit}`, `max_${unit}`, `interface_roughness_${unit}`, 'continuity', ...gapColumns(unit), `reliable_from_${unit}`]];
+    for (const it of done()) for (const l of it.result.layers) rows.push([it.name, l.id, nm[l.phase], yes(it, l), l.n, l.mean, l.sd, l.min, l.median, l.max, l.roughness, l.continuity, ...gapCells(l.gaps), l.gapResolution]);
     download('batch_layers.csv', csv(rows), 'text/csv');
   };
   $('batchCsvAll').onclick = () => {

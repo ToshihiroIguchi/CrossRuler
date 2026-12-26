@@ -259,7 +259,10 @@ function edgeWidth(lines) {
 }
 
 function refineAll(lines, o) {
-  const blur = estimateBlur(lines, o.reach), sigma = o.blurCorrection ? blur : 0;
+  const blur = estimateBlur(lines, o.reach);
+  for (const l of lines) refineLine(l, l.g, 0, o.reach);
+  // If the interfaces are clearly steeper than the blur allows, or hardly show at all, something else was taken for blur.
+  const edge = edgeWidth(lines), sure = edge === null || (blur <= 2 * edge + 2 && edge <= 10 * blur + 2), sigma = o.blurCorrection && sure ? blur : 0;
   for (const l of lines) {
     if (sigma > 0) {
       refineLine(l, l.g, sigma, o.reach);
@@ -271,7 +274,7 @@ function refineAll(lines, o) {
       r.shiftEnd = sigma > 0 ? r.end1 - r.end : 0;
     }
   }
-  return blur;
+  return { blur, blurSure: sure };
 }
 
 /**
@@ -428,7 +431,8 @@ function measureLayers({ prob, data, frame }, profileAt, opts) {
   if (fill.size) lines = scan(o.minThickness, fill);
   skipBridges(lines, real, maxGap);
 
-  const blur = o.refine ? refineAll(lines, o) : null, blurSigma = o.blurCorrection ? blur : null, blurEdge = blur === null ? null : edgeWidth(lines); // blur is known even if it is not corrected for
+  const { blur, blurSure } = o.refine ? refineAll(lines, o) : { blur: null, blurSure: true }; // known even if it is not corrected for
+  const blurSigma = o.blurCorrection && blurSure ? blur : null;
   for (const l of lines) l.runs = l.runs.filter((r) => r.phase && r.end > r.start);
 
   const tracks = track(lines, maxGap);
@@ -463,5 +467,5 @@ function measureLayers({ prob, data, frame }, profileAt, opts) {
   layers.sort((a, b) => a.center - b.center);
   const no = { A: 0, B: 0 };
   layers.forEach((l) => { l.id = `${l.phase}${++no[l.phase]}`; });
-  return { layers, lines: lines.map((l) => l.u), fragments: Math.max(dropped, spots.length), blurSigma, blur, blurEdge, minThickness: o.minThickness, hiddenThin };
+  return { layers, lines: lines.map((l) => l.u), fragments: Math.max(dropped, spots.length), blurSigma, blur, blurSure, minThickness: o.minThickness, hiddenThin };
 }

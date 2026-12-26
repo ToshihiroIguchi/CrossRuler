@@ -201,6 +201,23 @@ test('patterns inside thick layers are not taken for blur', () => {
   const res = analyze({ gray, w, h, roi: { x: 0, y: 0, w, h } });
   assert.ok(res.blur > 10, `the fit gives ${res.blur} px`);
   assert.equal(res.blurSure, false);
-  assert.ok(res.gapResolution < 15, `resolution ${res.gapResolution} px`);
+  assert.ok(res.gapResolution < 25, `resolution ${res.gapResolution} px`); // three times the blur would be more than 40
+  assert.equal(res.blurSigma, null); // thicknesses are not corrected with it either
   for (const spec of [{ blurSigma: 0.5 }, { blurSigma: 3, thicknessA: 14 }, { blurSigma: 5, thicknessA: 14, thicknessB: 30, layers: 20, noise: 12 }]) assert.equal(run(spec).res.blurSure, true);
+});
+
+test('a short void in a layer with a coarse texture is found', () => {
+  // The texture calls for so much averaging along the layer that 8 px alone would be ignored.
+  const texture = (u) => 14 * Math.sin(u / 3), at = (i, u) => (i === 2 && u >= 300 && u < 308 ? 5 : 160 + texture(u));
+  const found = direct(at, 3, 0.5);
+  assert.ok(found[2].resolution > 8, `resolution ${found[2].resolution} px`);
+  found.forEach((l, i) => assert.equal(l.gaps.length, i === 2 ? 1 : 0, `layer ${i}`));
+  const [g] = found[2].gaps;
+  assert.ok(Math.abs(g.end - g.start - 8) <= 2 && g.parts.some((x) => x.kind === 'void'), `${g.end - g.start} px`);
+});
+
+test('the shortest reliable length is given for each layer', () => {
+  const found = direct((i) => (i === 2 ? 115 : 170), 20, 0);
+  assert.ok(found[2].resolution > found[0].resolution);
+  assert.equal(found[0].resolution, 3);
 });
