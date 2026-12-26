@@ -5,6 +5,7 @@ const NEAR = 15; // measurements on either side that give the local position and
 const SURE = 4; // a grey level counts as different beyond this many standard deviations
 const LOCAL = 2.5; // the same for single places along a layer, where several columns in a row have to agree
 const SMOOTHING = [0, 1, 2, 3, 5, 8, 12]; // half widths tried along the layer, in px
+const TRACE = 0.25; // share of the contrast that a layer keeps at least where it is much thinner than the blur
 const LAYER = 0, FILLED = 1, VOID = 2, UNCLEAR = 3, SKIP = 4, FAINT = 5; // from SKIP on nothing is judged: excluded areas and too little contrast
 const KIND = { [FILLED]: 'filled', [VOID]: 'void', [UNCLEAR]: 'unclear' };
 
@@ -72,7 +73,7 @@ function prepare(layer, sums, w, h, other) {
   // The layer may have become thinner or moved to one side, so it is looked for in boxes above and below the centre too.
   const boxes = Array.from({ length: 2 * reach + 1 }, (_, k) => Float64Array.from(centre, (c, i) => mean(from + i, c + k - reach, box(size[i]))));
   const level = Float64Array.from({ length: cols }, (_, i) => own(from + i)), beyond = Float64Array.from({ length: cols }, (_, i) => next(from + i));
-  return { layer, from, cols, centre, size, boxes, middle: boxes[reach], fine: Float64Array.from(centre, (c, i) => mean(from + i, c, Math.min(3, box(size[i])))), level, beyond, sampled: x.map((u) => u - from), bright: median(level) > median(beyond) };
+  return { layer, from, cols, centre, size, boxes, pixel: (i, k) => mean(from + i, centre[i] + k, 1), middle: boxes[reach], fine: Float64Array.from(centre, (c, i) => mean(from + i, c, Math.min(3, box(size[i])))), level, beyond, sampled: x.map((u) => u - from), bright: median(level) > median(beyond) };
 }
 
 /**
@@ -198,6 +199,55 @@ function addShort(state, p, r, voids, extent, noise, least) {
   return changed;
 }
 
+/**
+ * Give back to the layer the columns in which it is only thinner. What is left of it has to reach halfway from the
+ * neighbours to the usual level. Blur makes a layer thinner than itself fainter than that, but not wider than the blur. So a
+ * fainter line counts too, if it goes on from one side of the interruption to the other. Bright rims of voids look like thin
+ * layers, so interruptions with a void in or beside them stay as they are.
+ */
+function keepThin(state, p, voids, blur) {
+  const { pixel, level, beyond, cols } = p;
+  const jumps = p.sampled.filter((i) => i + 1 < cols).map((i) => Math.abs((pixel(i + 1, 0) - pixel(i, 0)) / (level[i] - beyond[i]))).filter(Number.isFinite);
+  if (!jumps.length) return;
+  const noise = (1.4826 * median(jumps)) / Math.SQRT2, enough = (share) => SMOOTHING.find((q) => SURE * noise < share * Math.sqrt(2 * q + 1)) ?? Infinity;
+  // A faint line is close to the limit, so more averaging than necessary is used where the interruption is long enough.
+  const least = enough(TRACE), wanted = enough(TRACE / 4);
+  /** Mean of a few pixels along the layer, k rows from its centre. */
+  const grey = (i, k, r) => {
+    let sum = 0, n = 0;
+    for (let j = Math.max(0, i - r); j <= Math.min(cols - 1, i + r); j++) { const g = pixel(j, k); if (g === g) { sum += g; n++; } }
+    return n ? sum / n : NaN;
+  };
+  const widest = 3.3 * Math.max(blur, 0.5) + 0.5; // a thin line blurred by s is 2.5 s wide
+  for (const [a, b] of missing(state)) {
+    const r = Math.max(least, SMOOTHING.findLast((q) => q <= wanted && 4 * (2 * q + 1) <= b - a) ?? 0);
+    if (a === 0 || b === cols || b - a < 2 * r + 1 || state[a - 1] !== LAYER || state[b] !== LAYER) continue;
+    let open = false, line = true;
+    const thin = new Uint8Array(b - a);
+    for (let i = a; i < b && !open; i++) {
+      let peak = 0, sum = 0;
+      const dark = voids && (voids.limit ?? Math.min(level[i], beyond[i]) - voids.depth);
+      const reach = Math.floor(p.size[i] / 2 + 1);
+      for (let k = -reach; k <= reach; k++) {
+        const g = grey(i, k, r);
+        if (g !== g) continue;
+        const share = (g - beyond[i]) / (level[i] - beyond[i]);
+        if (voids && g < dark) open = true;
+        peak = Math.max(peak, share);
+        sum += share;
+      }
+      thin[i - a] = peak >= 0.5 ? 1 : 0;
+      // Close to the ends blur mixes in the full height of the layer, so the width is judged further inside.
+      const inside = Math.min(i - a, b - 1 - i) >= Math.min(Math.ceil(2.5 * blur) + r, (b - a - 1) >> 1);
+      if (!thin[i - a] && !(peak >= TRACE && (!inside || sum <= widest * peak))) line = false;
+    }
+    if (open) continue;
+    if (line) { state.fill(LAYER, a, b); continue; }
+    for (let i = a; i < b && thin[i - a]; i++) state[i] = LAYER;
+    for (let i = b - 1; i >= a && thin[i - a]; i--) state[i] = LAYER;
+  }
+}
+
 /** Stretches in which the layer is missing, whatever is there instead: [first, last + 1]. */
 const missing = (state) => stretches(state.map((k) => (k > LAYER && k < SKIP ? 1 : 0))).filter(([k]) => k).map(([, a, b]) => [a, b]);
 
@@ -240,6 +290,7 @@ export function findGaps(layers, data, mask, { w, h }, { blurSigma = 0, limit = 
     const added = addShort(state, p, r, voids, { edge, border }, (q) => Math.max(spread([p], q), spread(phases[p.layer.phase], q)), least);
     // Shorter pieces are noise: first islands inside an interruption, then interruptions.
     for (const [k, a, b] of stretches(state)) if (k === LAYER && a > 0 && b < p.cols && b - a < least(added[a - 1] || added[b] ? 0 : r) && state[a - 1] < SKIP && state[b] < SKIP) state.fill(state[a - 1], a, b);
+    keepThin(state, p, voids, blur);
     const gaps = [];
     let open = null;
     for (const [k, a, b] of stretches(state)) {

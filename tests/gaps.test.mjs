@@ -90,16 +90,26 @@ test('lengths along the layers follow the pixel size in their direction', () => 
   assert.ok(Math.abs(alongScale(makeFrame(roi, 90, 2), 3, 5) - 10) < 1e-9);
 });
 
-/** Five bright layers of 10 px, given to findGaps as if already tracked; paint(i, u) is the grey value inside layer i. */
-function direct(paint, noise, blurSigma) {
+/** Five bright layers of 10 px, given to findGaps as if already tracked; paint(i, u, row) is the grey value inside layer i. */
+function direct(paint, noise, blurSigma, blurred = false) {
   const n = 5, w = 600, h = 30 * n + 20, data = new Float32Array(w * h).fill(90), layers = [];
   let state = 7;
   const rand = () => { state = (state * 16807) % 2147483647; return state / 2147483647; };
   for (let i = 0; i < n; i++) {
     const top = 20 + 30 * i, samples = [];
-    for (let v = top; v < top + 10; v++) for (let u = 0; u < w; u++) data[v * w + u] = paint(i, u);
-    for (let u = 1; u < w; u += 3) if (paint(i, u) > 90) samples.push({ u, start: top - 0.5, end: top + 9.5 });
+    for (let v = top; v < top + 10; v++) for (let u = 0; u < w; u++) data[v * w + u] = paint(i, u, v - top);
+    for (let u = 1; u < w; u += 3) if (paint(i, u, 5) > 90 && (!blurred || paint(i, u, 5) > 130)) samples.push({ u, start: top - 0.5, end: top + 9.5 });
     layers.push({ phase: 'A', samples, stats: { median: 10 } });
+  }
+  if (blurred) for (const [step, count] of [[1, w], [w, h]]) {
+    const old = data.slice(), reach = Math.ceil(4 * blurSigma), weights = Array.from({ length: 2 * reach + 1 }, (_, k) => Math.exp(-((k - reach) ** 2) / (2 * blurSigma ** 2)));
+    const total = weights.reduce((a, b) => a + b);
+    for (let i = 0; i < data.length; i++) {
+      const at = Math.floor(i / step) % count;
+      let sum = 0;
+      for (let k = -reach; k <= reach; k++) sum += weights[k + reach] * old[i + (Math.max(0, Math.min(count - 1, at + k)) - at) * step];
+      data[i] = sum / total;
+    }
   }
   for (let i = 0; i < data.length; i++) data[i] += noise * Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
   return findGaps(layers, data, new Uint8Array(w * h).fill(1), { w, h }, { blurSigma }).layers;
@@ -214,6 +224,26 @@ test('a short void in a layer with a coarse texture is found', () => {
   found.forEach((l, i) => assert.equal(l.gaps.length, i === 2 ? 1 : 0, `layer ${i}`));
   const [g] = found[2].gaps;
   assert.ok(Math.abs(g.end - g.start - 8) <= 2 && g.parts.some((x) => x.kind === 'void'), `${g.end - g.start} px`);
+});
+
+/** Total interruption per layer where, from u = 200 to 260, the grey value of the 10 rows is given by paint(row, u). */
+const changed = (paint, blur = 1.2, noise = 3) => direct((i, u, row) => (u >= 200 && u < 260 ? paint(row, u) : 170), noise, blur, true).map((l) => l.gaps.reduce((t, g) => t + g.end - g.start, 0));
+
+test('a layer that is only thinner in one place is not interrupted there', () => {
+  for (const noise of [1, 3, 8]) for (const thickness of [1, 2, 3, 4]) for (const top of [1, 4]) {
+    if (thickness === 1 && noise > 3) continue; // hardly more contrast left than noise
+    const found = changed((row) => (row >= top && row < top + thickness ? 170 : 90), 1.2, noise);
+    assert.deepEqual(found, [0, 0, 0, 0, 0], `${thickness} px left, noise ${noise}`);
+  }
+});
+
+test('an interruption between thin parts of a layer is measured without them', () => {
+  for (const length of [6, 10, 20]) for (const t of changed((row, u) => (Math.abs(u - 229.5) < length / 2 || row < 3 || row > 5 ? 90 : 170))) assert.ok(Math.abs(t - length) <= 2, `${t} px instead of ${length}`);
+});
+
+test('fillings of medium brightness and rims of voids are not taken for a thin layer', () => {
+  for (const t of changed(() => 120)) assert.ok(Math.abs(t - 60) <= 5, `filling: ${t} px`);
+  for (const t of changed((row) => (row < 2 ? 170 : VOID))) assert.ok(Math.abs(t - 60) <= 3, `void: ${t} px`);
 });
 
 test('the shortest reliable length is given for each layer', () => {
