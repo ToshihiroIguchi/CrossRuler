@@ -20,7 +20,7 @@
 - Tests: `node --test` (Node 20+). Run them before every commit.
 - After changing anything in `wasm/`: `npm run build` (needs Rust with the `wasm32-unknown-unknown` target), and commit `kernels.wasm` and `wasm/built-from.txt` together with the source. A test fails if they do not match.
 - Every function in `wasm/` has a plain JavaScript version in `tests/reference.mjs`; change both together. Changes for speed alone must not change results.
-- Local preview: `python -m http.server 8000`, then open http://localhost:8000.
+- Local preview: `python serve.py` (standard library only; keep it that way), which opens the app in the browser.
 - Changes to the measurement algorithm need a test against synthetic images with known thickness (`js/core/synthetic.js`).
 - Third-party images stay in the untracked `data/` directory. Only images whose licence allows redistribution may go into `samples/`, with source and licence listed in `samples/README.md`.
 - Commit in small steps and push to https://github.com/ToshihiroIguchi/CrossRuler regularly.

@@ -16,13 +16,38 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 
 ## Run it yourself
 
-Serve the folder with any static web server:
+All you need is [Python](https://www.python.org/downloads/) 3.8 or newer and a browser from 2023 or later (WebAssembly SIMD). There are no packages to install and nothing to build: the compiled part, `js/core/kernels.wasm`, is included.
 
-```
-python -m http.server 8000
-```
+1. Download the code: *Code > Download ZIP* on GitHub, then unpack it, or
 
-Then open http://localhost:8000. Opening `index.html` directly from disk does not work, because browsers block module workers there. A browser from 2023 or later is needed (WebAssembly SIMD). The public site is GitHub Pages serving the root of the `main` branch, so every push to `main` updates it.
+   ```
+   git clone https://github.com/ToshihiroIguchi/CrossRuler.git
+   ```
+
+2. Start it from the CrossRuler folder:
+
+   ```
+   python serve.py
+   ```
+
+   The app opens in your default browser. If the command is not found, try `python3 serve.py`, or `py serve.py` on Windows.
+
+3. Keep the terminal window open while you work. Press Ctrl+C in it to stop.
+
+| Option | Effect |
+|---|---|
+| `--port 9000` | Use this port. Without it, the first free port from 8000 to 8019 is taken; the address is printed at the start. |
+| `--no-browser` | Do not open the browser. |
+
+The server accepts connections from this computer only, and images stay in the browser. Once the files are downloaded, no internet connection is needed.
+
+**If it does not work**
+
+- *Nothing happens when `index.html` is opened directly:* browsers block module workers for files on disk. Use `serve.py`.
+- *The port cannot be used:* another program has it. Leave out `--port` or choose another number.
+- *The browser does not open:* enter the printed address by hand.
+
+Any other static web server works as well, as long as it sends `.js` files as JavaScript. The public site is GitHub Pages serving the root of the `main` branch, so every push to `main` updates it.
 
 ## Use it
 
