@@ -22,7 +22,7 @@ Serve the folder with any static web server:
 python -m http.server 8000
 ```
 
-Then open http://localhost:8000. Opening `index.html` directly from disk does not work, because browsers block module workers there. The public site is GitHub Pages serving the root of the `main` branch, so every push to `main` updates it.
+Then open http://localhost:8000. Opening `index.html` directly from disk does not work, because browsers block module workers there. A browser from 2023 or later is needed (WebAssembly SIMD). The public site is GitHub Pages serving the root of the `main` branch, so every push to `main` updates it.
 
 ## Use it
 
@@ -56,10 +56,17 @@ The method and its limits are described in [docs/method.md](docs/method.md). In 
 
 ## Development
 
-No build step and no dependencies. Tests need Node 20 or newer:
+The app has no runtime dependencies and is served as it is in the repository. Tests need Node 20 or newer:
 
 ```
 node --test
+```
+
+The heavy loops are written in Rust (`wasm/`) and compiled to `js/core/kernels.wasm`, which is part of the repository. Only changes to the Rust code need a build, with [Rust](https://rustup.rs) and its `wasm32-unknown-unknown` target:
+
+```
+rustup target add wasm32-unknown-unknown
+npm run build
 ```
 
 Sample image sources and licences are listed in [samples/README.md](samples/README.md).
