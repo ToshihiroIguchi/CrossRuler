@@ -152,11 +152,13 @@ export function* analyzeSteps({ gray, w, h, roi, angle = 0, labels = null, optio
   const { seg, result, inside = false } = yield* solveSteps(al, { ...options, forest }, settings, onProgress);
   // Wider stripes are only reported: with merged rows they are found, but not located well enough to solve them alone.
   const left = (step) => hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers, { step }), stack = left(1) ?? left(3) ?? left(6);
-  const gaps = findGaps(result.layers, al.data, seg.mask, al.frame, { blurSigma: result.blurSigma, limit: options.voidLevel > 0 ? options.voidLevel : null });
+  const gaps = findGaps(result.layers, al.data, seg.mask, al.frame, {
+    blurSigma: result.blur, limit: options.voidLevel > 0 ? options.voidLevel : null, relative: options.voidRelative ?? null,
+  });
   result.layers.forEach((l, i) => { l.interruptions = gaps.layers[i]; });
   const classes = new Uint8Array(seg.prob.length);
   for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
-  return { ...result, inside, voids: gaps.voids, gapResolution: gaps.resolution, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
+  return { ...result, inside, voids: gaps.voids, gapResolution: gaps.resolution, levels: gaps.levels, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
 }
 
 export const analyze = (...args) => runSteps(analyzeSteps(...args));

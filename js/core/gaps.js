@@ -84,14 +84,14 @@ function spread(parts, r) {
  * Darkness of voids: how far they lie below the darker phase, in grey levels, and how far a pixel has to lie below it to
  * be one. `limit` is a fixed grey level instead. Returns null if a void could not be told from the darker phase.
  */
-function voidLevel(parts, limit) {
-  const dark = parts.flatMap((p) => p.sampled.map((i) => Math.min(p.level[i], p.beyond[i]))), contrast = median(parts.flatMap((p) => p.sampled.map((i) => Math.abs(p.level[i] - p.beyond[i]))));
+function voidLevel(parts, limit, dark) {
   if (limit !== null) return { limit };
+  const contrast = median(parts.flatMap((p) => p.sampled.map((i) => Math.abs(p.level[i] - p.beyond[i]))));
   // Differences of neighbouring columns give the noise without the slow changes along the layer.
   const d = [];
   for (const p of parts) for (const i of p.sampled) if (i + 1 < p.cols && Number.isFinite(p.fine[i + 1] - p.fine[i])) d.push(Math.abs(p.fine[i + 1] - p.fine[i]));
   const least = Math.max(d.length ? (SURE * 1.4826 * median(d)) / Math.SQRT2 : 0, 0.25 * contrast, 8);
-  if (median(dark) < least + 2) return null;
+  if (dark < least + 2) return null;
   const deep = [];
   for (const p of parts) for (let i = 0; i < p.cols; i++) { const x = Math.min(p.level[i], p.beyond[i]) - p.fine[i]; if (x > least) deep.push(x); }
   // Taken from few rows, because a void can be thinner than the layer. The upper quartile, because blurred borders of voids are brighter than their middle.
@@ -99,7 +99,30 @@ function voidLevel(parts, limit) {
   return { depth: deep.length ? Math.max(least, deep[Math.floor(0.75 * deep.length)] / 2) : least, least, limit: null };
 }
 
-function classify(p, r, voids, edge) {
+/**
+ * Pieces of one layer that were tracked as separate layers, in order along the stack. Two pieces belong together if they
+ * share no line, face each other across at most a quarter of the region, and lie nearest to each other, by less than half
+ * the repeat distance of their phase.
+ */
+function chains(layers, w) {
+  const depth = (samples) => median(samples.map((s) => (s.start + s.end) / 2));
+  const ends = layers.map((l) => ({ phase: l.phase, first: l.samples[0].u, last: l.samples.at(-1).u, head: depth(l.samples.slice(0, 5)), tail: depth(l.samples.slice(-5)) }));
+  // Repeat distance: from one layer to the nearest one of its phase that runs beside it.
+  const steps = { A: [], B: [] };
+  ends.forEach((a, i) => {
+    const beside = ends.filter((b, j) => j !== i && b.phase === a.phase && b.first < a.last && b.last > a.first).map((b) => Math.min(Math.abs(b.head - a.head), Math.abs(b.tail - a.tail)));
+    if (beside.length) steps[a.phase].push(Math.min(...beside));
+  });
+  const off = (a, b) => (a !== b && a.phase === b.phase && b.first > a.last && b.first - a.last <= 0.25 * w ? Math.abs(b.head - a.tail) : Infinity);
+  const nearest = (cost) => { let k = -1, best = Infinity; ends.forEach((e, j) => { const c = cost(e); if (c < best) { best = c; k = j; } }); return k; };
+  const next = ends.map((a, i) => {
+    const j = nearest((b) => off(a, b));
+    return j >= 0 && steps[a.phase].length && off(a, ends[j]) < 0.5 * median(steps[a.phase]) && nearest((c) => off(c, ends[j])) === i ? j : -1;
+  });
+  return layers.map((_, i) => i).filter((i) => !next.includes(i)).map((i) => { const c = []; for (let k = i; k >= 0; k = next[k]) c.push(k); return c; });
+}
+
+function classify(p, r, voids, edge, border) {
   const { cols, level, beyond, bright } = p, boxes = r ? p.boxes.map((b) => smooth(b, r)) : p.boxes, middle = boxes[boxes.length >> 1];
   const state = new Uint8Array(cols), sign = bright ? 1 : -1;
   const isVoid = (i) => voids && middle[i] < (voids.limit ?? Math.min(level[i], beyond[i]) - voids.depth);
@@ -130,7 +153,8 @@ function classify(p, r, voids, edge) {
         const open = left !== LAYER && right !== LAYER;
         state[i] = !open && bright && middle[i] > (level[i] + deepest) / 2 ? LAYER : VOID;
       }
-    } else if (k === LAYER && ((left === VOID && right > LAYER && right < SKIP) || (right === VOID && left > LAYER && left < SKIP))) state.fill(VOID, a, b);
+      // Between a void and a brighter filling the grey value also passes the level of a dark layer.
+    } else if (k === LAYER && !bright && b - a <= border && ((left === VOID && right > LAYER && right < SKIP) || (right === VOID && left > LAYER && left < SKIP))) state.fill(VOID, a, b);
   });
   return state;
 }
@@ -138,42 +162,58 @@ function classify(p, r, voids, edge) {
 /**
  * Interruptions of every layer between its first and its last measurement; beyond them the layer may simply have ended.
  * @param limit grey level below which something is a void, or null to find it from the image
+ * @param relative the same as a place on the scale from the darker phase (0) to the brighter one (1), or null
  * @returns one entry per layer, or null where the contrast is too low: { length, gaps: [{ start, end, parts: [{ kind, start,
  * end, v0, v1 }] }], ... }. Lengths and positions are working-frame pixels; `length` leaves out excluded areas.
- * `resolution` is the length below which interruptions can be missed, `voids` whether voids could be told apart.
+ * `resolution` is the length below which interruptions can be missed, `voids` whether voids could be told apart,
+ * `levels` the typical grey levels of the two phases. Where one layer was tracked as several pieces, the space between two
+ * pieces is checked too and counts for the first of them.
  */
-export function findGaps(layers, data, mask, { w, h }, { blurSigma = 0, limit = null } = {}) {
+export function findGaps(layers, data, mask, { w, h }, { blurSigma = 0, limit = null, relative = null } = {}) {
   const grey = new Float64Array(w * (h + 1)), bad = new Int32Array(w * (h + 1));
   for (let v = 0, i = 0; v < h; v++) for (let u = 0; u < w; u++, i++) { grey[i + w] = grey[i] + data[i]; bad[i + w] = bad[i] + (mask[i] ? 0 : 1); }
   const typical = (phase) => { const t = layers.filter((l) => l.phase === phase).map((l) => l.stats.median); return t.length ? median(t) : null; };
   const size = { A: typical('A'), B: typical('B') };
-  const parts = layers.map((l) => prepare(l, { grey, bad }, w, h, size[l.phase === 'A' ? 'B' : 'A'] ?? l.stats.median)), good = parts.filter(Boolean);
-  if (!good.length) return { layers: layers.map(() => null), voids: false, resolution: null };
-  const voids = voidLevel(good, limit), edge = Math.max(2, Math.ceil(2.5 * (blurSigma ?? 0)) + 1), width = {};
-  for (const phase of ['A', 'B']) {
-    const own = good.filter((p) => p.layer.phase === phase);
-    width[phase] = own.length ? SMOOTHING.find((r) => SURE * spread(own, r) < 0.5) : undefined;
-  }
-  const least = (r) => Math.max(3, 2 * r + 1);
-  const found = parts.map((p) => {
-    const r = p && width[p.layer.phase];
-    if (r === undefined || r === null) return null;
-    const state = classify(p, r, voids, edge + r);
+  const groups = chains(layers, w), joined = groups.map((g) => ({ ...layers[g[0]], samples: g.flatMap((k) => layers[k].samples) }));
+  const parts = joined.map((l) => prepare(l, { grey, bad }, w, h, size[l.phase === 'A' ? 'B' : 'A'] ?? l.stats.median)), good = parts.filter(Boolean);
+  if (!good.length) return { layers: layers.map(() => null), voids: false, resolution: null, levels: null };
+  const typicalLevel = (pick) => median(good.flatMap((p) => p.sampled.map((i) => pick(p.level[i], p.beyond[i]))));
+  const levels = { dark: typicalLevel(Math.min), bright: typicalLevel(Math.max) };
+  const voids = voidLevel(good, relative === null ? limit : levels.dark + relative * (levels.bright - levels.dark), levels.dark);
+  const blur = blurSigma ?? 0, edge = Math.max(2, Math.ceil(2.5 * blur) + 1), border = Math.ceil(1.5 * blur) + 1;
+  const smoothing = (own) => SMOOTHING.find((r) => SURE * spread(own, r) < 0.5), width = {};
+  for (const phase of ['A', 'B']) width[phase] = smoothing(good.filter((p) => p.layer.phase === phase));
+  const least = (r) => Math.max(3, 2 * r + 1), sure = (r) => Math.max(least(r), Math.ceil(3 * blur));
+  const found = layers.map(() => null);
+  let resolution = null;
+  parts.forEach((p, n) => {
+    // A layer can be fainter than the others of its phase, so it has to pass the test by itself as well.
+    const own = p ? smoothing([p]) : undefined, r = own === undefined || width[p.layer.phase] === undefined ? undefined : Math.max(own, width[p.layer.phase]);
+    if (r === undefined) return;
+    resolution = Math.max(resolution ?? 0, sure(r));
+    const state = classify(p, r, voids, edge + r, border + r);
     // Shorter pieces are noise: first islands inside an interruption, then interruptions.
     for (const [k, a, b] of stretches(state)) if (k === LAYER && a > 0 && b < p.cols && b - a < least(r) && state[a - 1] !== SKIP && state[b] !== SKIP) state.fill(state[a - 1], a, b);
     const gaps = [];
-    let open = null, length = 0;
+    let open = null;
     for (const [k, a, b] of stretches(state)) {
-      if (k !== SKIP) length += b - a;
-      if (k === LAYER || k === SKIP) { open = null; continue; }
+      if (k === LAYER) open = null;
+      if (k === LAYER || k === SKIP) continue; // an interruption goes on behind an excluded area
       if (!open) gaps.push(open = { start: p.from + a - 0.5, end: 0, parts: [] });
       open.end = p.from + b - 0.5;
       open.parts.push({ kind: KIND[k], start: p.from + a - 0.5, end: open.end, v0: p.centre[a], v1: p.centre[b - 1] });
     }
-    return { length, gaps: gaps.filter((g) => g.end - g.start >= least(r)) };
+    const size = (g) => g.parts.reduce((t, x) => t + x.end - x.start, 0), kept = gaps.filter((g) => size(g) >= least(r));
+    // Blur makes a short void look like the other phase.
+    for (const g of kept) if (size(g) < sure(r) && g.parts.every((x) => x.kind !== 'void')) for (const x of g.parts) x.kind = 'unclear';
+    groups[n].forEach((k, i) => {
+      const from = layers[k].samples[0].u, next = groups[n][i + 1], to = next === undefined ? p.from + p.cols : layers[next].samples[0].u;
+      let length = 0;
+      for (let u = from; u < to; u++) if (state[u - p.from] !== SKIP) length++;
+      found[k] = { length, gaps: kept.filter((g) => g.start >= from - 0.5 && g.start < to - 0.5) };
+    });
   });
-  const used = Object.values(width).filter((r) => r !== undefined);
-  return { layers: found, voids: !!voids, resolution: used.length ? Math.max(least(Math.max(...used)), Math.ceil(3 * (blurSigma ?? 0))) : null };
+  return { layers: found, voids: !!voids, resolution, levels };
 }
 
 const SUMS = ['layers', 'length', 'count', 'gap', 'void', 'filled', 'unclear'];

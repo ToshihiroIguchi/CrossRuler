@@ -18,14 +18,21 @@ export function referenceBar(img, { barLength, pixel, unit }) {
 
 /** Train on the reference image once. `payload` holds roi, refAngle, angle, labels, options and scaling. */
 export function prepareSetup(img, payload) {
-  const { labels, roi, refAngle, options } = payload;
-  let forest = null, workScale = 0;
+  const { labels, roi, refAngle } = payload;
+  let { options } = payload, forest = null, workScale = 0, r = null;
+  const reference = () => analyze({ gray: img.gray, w: img.w, h: img.h, roi, angle: refAngle, labels, options });
   if (labels?.some((v) => v === LABEL.A || v === LABEL.B)) {
-    const r = analyze({ gray: img.gray, w: img.w, h: img.h, roi, angle: refAngle, labels, options });
+    r = reference();
     if (!r.trained) throw new Error('The phase strokes lie outside the region. Paint inside it, or clear the strokes to split the phases by brightness.');
     forest = r.forest; workScale = r.frame.scale;
   }
-  return { ...payload, scaling: { ...payload.scaling, refBar: referenceBar(img, payload.scaling) }, forest, workScale, ref: { w: img.w, h: img.h, gray: img.gray } };
+  // Images differ in brightness, and TIFF files are stretched to their own range, so the grey level set for voids is
+  // carried over by its place on the scale from the darker phase (0) to the brighter one (1).
+  if (options.voidLevel > 0) {
+    const { levels } = r ?? reference();
+    if (levels) options = { ...options, voidLevel: 0, voidRelative: (options.voidLevel - levels.dark) / (levels.bright - levels.dark) };
+  }
+  return { ...payload, options, scaling: { ...payload.scaling, refBar: referenceBar(img, payload.scaling) }, forest, workScale, ref: { w: img.w, h: img.h, gray: img.gray } };
 }
 
 const isReference = (img, ref) => !!ref.gray && img.w === ref.w && img.h === ref.h && img.gray.every((v, i) => v === ref.gray[i]);

@@ -114,6 +114,7 @@ function applyProject(p) {
   if (p.roi && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(p.roi[k]))) S.roi = clampRoi(p.roi, S.img.w, S.img.h);
   if (Number.isFinite(p.angle)) S.angle = p.angle;
   for (const id of OPTION_IDS) if (p.options?.[id] !== undefined) $(id).value = p.options[id];
+  $('voidLevel').value = p.options?.voidLevel ?? ''; // missing in older files
   for (const id of CHECK_IDS) if (p.options?.[id] !== undefined) $(id).checked = !!p.options[id];
   if (Array.isArray(p.labels)) { S.labels = decodeLabels(p.labels, S.img.w * S.img.h); paintLabels(0, 0, S.img.w, S.img.h); }
   if (Array.isArray(p.calipers)) S.calipers = p.calipers.filter(okLine);

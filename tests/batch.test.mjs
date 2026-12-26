@@ -128,3 +128,15 @@ test('interruptions are combined by length and reported in physical units', () =
   assert.ok(Math.abs(g.voidShare - 0.5) < 0.05, `${g.voidShare}`);
   assert.ok(Math.abs(all.rate - g.rate / 2) < 0.003 && all.voidShare === g.voidShare);
 });
+
+test('a grey level set for voids follows the brightness and contrast of each image', () => {
+  const spec = { breaks: Array.from({ length: 12 }, (_, i) => ({ layer: 2 * i + 1, from: 0, to: 40, level: 55 })) }, { img } = image(spec);
+  const prepared = prepareSetup(img, payload({ options: { voidLevel: 70 } }));
+  // The same picture, compressed as by a very bright spot in a TIFF file that is stretched to its full range.
+  const other = { ...img, gray: img.gray.map((g) => 0.5 * g) };
+  for (const x of [img, other]) for (const phase of ['A', 'B']) {
+    const g = phaseStats(analyzeItem(x, prepared).layers, phase).gaps;
+    assert.equal(g.count, phase === 'A' ? g.layers : 0);
+    if (phase === 'A') assert.equal(g.voidShare, 1);
+  }
+});

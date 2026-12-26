@@ -239,7 +239,7 @@ function estimateBlur(lines, minReach) {
 }
 
 function refineAll(lines, o) {
-  const sigma = o.blurCorrection ? estimateBlur(lines, o.reach) : 0;
+  const blur = estimateBlur(lines, o.reach), sigma = o.blurCorrection ? blur : 0;
   for (const l of lines) {
     if (sigma > 0) {
       refineLine(l, l.g, sigma, o.reach);
@@ -251,7 +251,7 @@ function refineAll(lines, o) {
       r.shiftEnd = sigma > 0 ? r.end1 - r.end : 0;
     }
   }
-  return o.blurCorrection ? sigma : null;
+  return blur;
 }
 
 /**
@@ -408,7 +408,7 @@ function measureLayers({ prob, data, frame }, profileAt, opts) {
   if (fill.size) lines = scan(o.minThickness, fill);
   skipBridges(lines, real, maxGap);
 
-  const blurSigma = o.refine ? refineAll(lines, o) : null;
+  const blur = o.refine ? refineAll(lines, o) : null, blurSigma = o.blurCorrection ? blur : null; // blur is known even if it is not corrected for
   for (const l of lines) l.runs = l.runs.filter((r) => r.phase && r.end > r.start);
 
   const tracks = track(lines, maxGap);
@@ -443,5 +443,5 @@ function measureLayers({ prob, data, frame }, profileAt, opts) {
   layers.sort((a, b) => a.center - b.center);
   const no = { A: 0, B: 0 };
   layers.forEach((l) => { l.id = `${l.phase}${++no[l.phase]}`; });
-  return { layers, lines: lines.map((l) => l.u), fragments: Math.max(dropped, spots.length), blurSigma, minThickness: o.minThickness, hiddenThin };
+  return { layers, lines: lines.map((l) => l.u), fragments: Math.max(dropped, spots.length), blurSigma, blur, minThickness: o.minThickness, hiddenThin };
 }

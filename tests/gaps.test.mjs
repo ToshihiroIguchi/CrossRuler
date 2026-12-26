@@ -2,7 +2,7 @@ import './kernels.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { run } from './helpers.mjs';
-import { gapStats } from '../js/core/gaps.js';
+import { findGaps, gapStats } from '../js/core/gaps.js';
 import { alongScale } from '../js/core/scale.js';
 import { makeFrame } from '../js/core/image.js';
 
@@ -86,4 +86,63 @@ test('lengths along the layers follow the pixel size in their direction', () => 
   const roi = { x: 0, y: 0, w: 100, h: 100 };
   assert.ok(Math.abs(alongScale(makeFrame(roi, 0, 2), 3, 5) - 6) < 1e-9);
   assert.ok(Math.abs(alongScale(makeFrame(roi, 90, 2), 3, 5) - 10) < 1e-9);
+});
+
+/** Five bright layers of 10 px, given to findGaps as if already tracked; paint(i, u) is the grey value inside layer i. */
+function direct(paint, noise, blurSigma) {
+  const n = 5, w = 600, h = 30 * n + 20, data = new Float32Array(w * h).fill(90), layers = [];
+  let state = 7;
+  const rand = () => { state = (state * 16807) % 2147483647; return state / 2147483647; };
+  for (let i = 0; i < n; i++) {
+    const top = 20 + 30 * i, samples = [];
+    for (let v = top; v < top + 10; v++) for (let u = 0; u < w; u++) data[v * w + u] = paint(i, u);
+    for (let u = 1; u < w; u += 3) if (paint(i, u) > 90) samples.push({ u, start: top - 0.5, end: top + 9.5 });
+    layers.push({ phase: 'A', samples, stats: { median: 10 } });
+  }
+  for (let i = 0; i < data.length; i++) data[i] += noise * Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
+  return findGaps(layers, data, new Uint8Array(w * h).fill(1), { w, h }, { blurSigma }).layers;
+}
+
+test('a piece of a bright layer between a void and a filled gap is kept', () => {
+  for (const island of [4, 8]) {
+    const found = direct((i, u) => (u >= 200 && u < 220 ? VOID : u >= 220 + island && u < 240 + island ? 90 : 170), 3, 3);
+    for (const l of found) assert.deepEqual(l.gaps.map((g) => g.parts.map((x) => [x.kind, x.end - x.start])), [[['void', 20]], [['filled', 20]]]);
+  }
+});
+
+test('a layer that is much fainter than the others is judged by its own contrast', () => {
+  for (const noise of [15, 20, 30]) {
+    const found = direct((i) => (i === 2 ? 100 : 170), noise, 0);
+    found.forEach((l, i) => { if (i === 2) assert.equal(l, null); else assert.equal(l.gaps.length, 0); });
+  }
+});
+
+test('voids are measured the same without blur correction', () => {
+  const spec = { blurSigma: 3, thicknessA: 14, breaks: every({ from: -40, to: 0, level: VOID }) }, { res } = run(spec, { options: { blurCorrection: false } }), g = stats(res, 'A');
+  assert.equal(res.blurSigma, null);
+  assert.equal(g.voidShare, 1);
+  assert.ok(Math.abs(g.meanLength - 40) < 1.5, `${g.meanLength}`);
+  assert.equal(res.gapResolution, run(spec).res.gapResolution);
+});
+
+test('voids too short to be recognised through the blur are unclear, not filled', () => {
+  const g = stats(run({ blurSigma: 3, thicknessA: 14, breaks: every({ from: 0, to: 4, level: VOID }) }).res, 'A');
+  assert.ok(g.count > 0);
+  assert.equal(g.filledShare, 0);
+});
+
+test('interruptions between separately tracked pieces of a layer are counted', () => {
+  for (const [waviness, size] of [[8, 60], [8, 100], [12, 60]]) {
+    const { res } = run({ waviness, breaks: every({ from: -size / 2, to: size / 2, level: VOID }) }), g = stats(res, 'A');
+    assert.equal(g.count, 12, `waviness ${waviness}: ${g.count}`);
+    assert.ok(Math.abs(g.meanLength - size) < 2 && g.voidShare > 0.95, `waviness ${waviness}: ${g.meanLength} px, void ${g.voidShare}`);
+    assert.equal(stats(res, 'B').count, 0);
+  }
+});
+
+test('an excluded area inside an interruption does not split it', () => {
+  const labels = (s) => { const l = new Uint8Array(s.width * s.height); for (let y = 0; y < s.height; y++) l.fill(3, y * s.width + 310, y * s.width + 330); return l; };
+  const g = stats(run({ breaks: every({ from: -40, to: 40, level: VOID }) }, { labels }).res, 'A');
+  assert.equal(g.count, g.layers);
+  assert.ok(Math.abs(g.meanLength - 60) < 1);
 });
