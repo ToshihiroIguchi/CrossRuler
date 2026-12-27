@@ -45,10 +45,18 @@ summary { cursor: pointer; margin-top: 6px; }
 #panels { flex: 1 1 45%; min-height: 0; overflow-y: auto; background: var(--surface); border-top: 1px solid var(--line); }
 #panels:not(:has(> section:not([hidden]))) { display: none; }
 #panels > section { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+#panels > #tabs { position: sticky; top: 0; z-index: 1; display: flex; gap: 6px; padding: 6px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+#work.batch #stage { flex-basis: 25%; } #work.batch #panels { flex-basis: 75%; }
+#editBar { padding: 8px 14px; background: var(--surface); border-bottom: 3px solid var(--accent); } #editName { overflow-wrap: anywhere; }
+#batchDialog { width: min(520px, 94vw); padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); } #batchDialog::backdrop { background: #000a; }
+#batchDialog .row > label { width: 50px; } #batchNotes { padding-left: 18px; } #batchNotes:empty { display: none; } #batchChosen { flex: 1; } .end { justify-content: flex-end; }
+#batch > .bar + p, #batchDistributions { margin-bottom: 10px; } #batch h3 { margin: 10px 0 4px; } #batchTotal th { white-space: normal; vertical-align: bottom; }
 #batchTable img { display: block; height: 44px; max-width: 90px; object-fit: contain; } #batchTable .pic { padding: 1px; border-color: transparent; background: none; }
-#batchTable td { vertical-align: middle; } #batchTable th:nth-child(3) { text-align: left; } #batchTable .note { white-space: normal; padding-right: 20px; min-width: 220px; text-align: left; } #batchTable tr.off td { color: var(--ink2); }
+#batchTable th, #batchTable td { padding-right: 8px; } #batchTable td { vertical-align: middle; } #batchTable tbody { border-bottom: 1px solid var(--line); } #batchTable tbody td { border-bottom: 0; }
+#batchTable .name { white-space: normal; overflow-wrap: anywhere; min-width: 130px; } #batchTable .left { text-align: left; }
+#batchTable .note { white-space: normal; padding-right: 12px; min-width: 200px; text-align: left; } #batchTable summary { margin: 0; } #batchTable tbody.off td { color: var(--ink2); }
 #preview { max-width: 96vw; max-height: 96vh; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
-#preview::backdrop { background: #000a; } #preview form { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 8px; }
+#preview::backdrop { background: #000a; } #preview form { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 #preview img { display: block; max-width: 92vw; max-height: 84vh; }
 .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .bar h2 { margin: 0; }
 .scroll { overflow-x: auto; }

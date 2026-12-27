@@ -1,16 +1,26 @@
 // Panel for measuring several images with one setup.
 import { combine, phaseStats } from './core/batch.js';
 import { frameToImage } from './core/image.js';
-import { el, fmt, distributionCharts } from './charts.js';
+import { thickOuterLayers, unusualLayers } from './core/stats.js';
+import { el, fmt, hint, distributionCharts } from './charts.js';
 import { csv, download, gapCells, gapColumns } from './export.js';
 
-export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, setup }) {
+/**
+ * `busy` is shared with the analysis of the current image, `gate` updates what can be used, `check(item, setup)` opens an
+ * image to correct it, `show` brings the panel up, and `analyzed` tells whether the current image was tried out.
+ */
+export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, gate, check, show: showPanel, analyzed, setup }) {
+  let chosen = [], used = null; // files for the next run, and the setup of the last one
   let items = [], unit = 'px', stop = false, running = false;
   let shownNames = '', totalAt = 0, totalCost = 0;
 
   const pct = (x) => (Number.isFinite(x) ? `${(x * 100).toFixed(1)} %` : '–');
   const skipped = ({ outer, odd }, id) => ($('batchSkipOuter').checked && outer.includes(id)) || ($('batchSkipOdd').checked && odd.includes(id));
-  const kept = (it) => (it.result ? it.result.layers.filter((l) => !skipped(it.result, l.id)) : []);
+  /** Layers that count. In an image checked by hand, the choice made there stands. */
+  const kept = (it) => (it.result ? it.result.layers.filter((l) => !(it.own ? it.own.excluded.has(l.id) : skipped(it.result, l.id))) : []);
+  /** Failed, or with notes nobody has looked at. Thick outermost layers that are left out anyway need no attention. */
+  const toCheck = (it) => it.failed || (!it.own && !!it.result && it.result.warnings.length > ($('batchSkipOuter').checked && it.result.outer.length ? 1 : 0));
+  const count = (n) => `${n} image${n === 1 ? '' : 's'}`;
   /** Statistics of one image and phase, kept because the table is redrawn after every image. */
   const stats = (it, p) => {
     if (!it.result) return phaseStats([], p); // not measured yet, so nothing to keep
@@ -18,7 +28,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, se
     it.stats ??= {};
     return (it.stats[key] ??= phaseStats(kept(it), p));
   };
-  const used = () => items.filter((it) => it.result && it.on);
+  const counted = () => items.filter((it) => it.result && it.on);
 
   async function picture(img, r) {
     const k = Math.min(1, 1600 / Math.max(img.width, img.height));
@@ -41,8 +51,29 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, se
     items = [];
   }
 
-  async function start(fileList) {
-    const files = [...fileList];
+  // ---------- before the start ----------
+  function choose(files) {
+    chosen = [...files];
+    $('batchOpen').textContent = $('moreImages').textContent = chosen.length ? `Measure ${chosen.length} chosen image${chosen.length === 1 ? '' : 's'}…` : 'Choose more images…';
+  }
+
+  /** Show what will be measured and how, before anything is started. */
+  function review() {
+    const s = setup(), { mode, unit: u, barLength } = s.scaling, notes = [];
+    $('batchChosen').textContent = `${count(chosen.length)} chosen`;
+    $('batchReference').textContent = `Setup from ${s.reference}: region ${s.roi.w} × ${s.roi.h} px, ${s.labels?.some((v) => v === 1 || v === 2) ? 'phases learned from its strokes' : 'phases split by brightness'}, ${u === 'px' ? 'no scale' : mode === 'each' ? 'scale of each image' : `1 px = ${fmt(s.scaling.pixel)} ${u}`}.`;
+    if (!analyzed()) notes.push('⚠ The current image has not been analyzed with its present settings. Analyze it first to see whether they work.');
+    if (mode === 'same' && u === 'px') notes.push('⚠ No scale is set, so all lengths will be in pixels.');
+    if (mode === 'each' && !(barLength > 0)) notes.push('⚠ No scale bar length is entered in step 2, so only images whose file states the pixel size can be measured.');
+    if (!chosen.some((f) => f.name === s.reference)) notes.push('The current image is not among the chosen ones and will not count.');
+    const own = items.filter((it) => it.own).length;
+    if (items.length) notes.push(`The present results of ${count(items.length)}${own ? `, ${own} of them checked by hand,` : ''} will be replaced.`);
+    $('batchNotes').replaceChildren(...notes.map((n) => el('li', {}, n)));
+    if (!$('batchDialog').open) { $('batchDialog').returnValue = ''; $('batchDialog').showModal(); $('batchStart').focus(); }
+  }
+
+  async function start() {
+    const files = chosen;
     if (!files.length || busy.get()) return;
     $('batchError').textContent = '';
     const s = setup();
@@ -51,13 +82,12 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, se
       const { trained } = await ask('prepare', s);
       clear();
       unit = s.scaling.unit;
-      items = files.map((f) => ({ name: f.name, on: true, state: 'Waiting' }));
-      $('batch').hidden = false;
+      used = s;
+      items = files.map((f) => ({ file: f, name: f.name, on: true, state: 'Waiting' }));
       $('batchSetup').textContent = [`Setup from ${s.reference}`, trained ? 'phases learned from its strokes' : 'phases split by brightness',
         s.scaling.mode === 'each' ? 'scale read from each image' : unit === 'px' ? 'no scale, lengths in pixels' : `1 px = ${fmt(s.scaling.pixel)} ${unit}`,
         s.angle === null ? 'angle estimated for each image' : `angle ${s.angle}°`].join(' · ');
-      show();
-      $('batch').scrollIntoView();
+      show(); showPanel(); $('panels').scrollTop = 0;
       for (let i = 0; i < files.length && !stop; i++) {
         const it = items[i];
         it.state = 'Measuring'; status(i);
@@ -68,20 +98,44 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, se
             it.state = '';
           } catch (e) { it.state = e.message; it.failed = true; }
           try { it.url = await picture(img, it.result); } catch (e) { it.result?.warnings.push(`No picture could be made (${e.message})`); }
-        } catch (e) { it.state = e.message; it.failed = true; }
+        } catch (e) { it.state = e.message; it.failed = it.unreadable = true; }
         show();
       }
       items.forEach((it) => { if (it.state === 'Waiting') it.state = 'Not measured'; });
-    } catch (e) { $('batchError').textContent = e.message; } finally {
+    } catch (e) { $('batchError').textContent = e.message; $('batchError').scrollIntoView({ block: 'nearest' }); } finally {
       busy.set(false); running = false;
       show();
     }
   }
 
+  /** Take over the result of an image that was corrected by hand. */
+  async function update(it, img, result, own) {
+    Object.assign(it, { result, own, on: true, state: '', failed: false, stats: {} });
+    if (it.url) URL.revokeObjectURL(it.url);
+    it.url = null;
+    try { it.url = await picture(img, { ...result, layers: kept(it) }); } catch (e) { result.warnings.push(`No picture could be made (${e.message})`); }
+    show(); reveal(it);
+  }
+  function reveal(it) { $('batchTable').querySelector(`[data-item="${items.indexOf(it)}"]`)?.scrollIntoView({ block: 'nearest' }); }
+
+  // ---------- pictures ----------
+  let pictured = null;
+  function preview(it) {
+    pictured = it;
+    const all = listed().filter((x) => x.url), i = all.indexOf(it);
+    $('previewName').textContent = `${it.name}${it.result ? '' : `: ${it.state}`}`; $('previewImg').src = it.url;
+    $('previewBack').disabled = i <= 0; $('previewNext').disabled = i < 0 || i >= all.length - 1;
+    $('previewBack').onclick = () => preview(all[i - 1]); $('previewNext').onclick = () => preview(all[i + 1]);
+    if (!$('preview').open) $('preview').showModal();
+  }
+  $('preview').onkeydown = (e) => { const b = { ArrowLeft: 'previewBack', ArrowRight: 'previewNext' }[e.key]; if (b && !$(b).disabled) $(b).click(); };
+  $('previewCheck').onclick = () => { $('preview').close(); check(pictured, used); };
+  const listed = () => ($('batchOnlyOpen').checked ? items.filter(toCheck) : items);
+
   function status(i) { $('batchProgress').textContent = `Measuring ${i + 1} of ${items.length}…`; }
 
   function showTotals(nm, head, phase) {
-    const t0 = performance.now(), total = el('tbody'), sets = used().map(kept);
+    const t0 = performance.now(), total = el('tbody'), sets = counted().map(kept);
     $('batchCharts').replaceChildren();
     for (const p of ['A', 'B']) {
       const c = combine(sets, p);
@@ -93,8 +147,8 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, se
   }
 
   function show() {
-    const nm = names(), ok = items.filter((it) => it.result).length, bad = items.filter((it) => it.failed).length;
-    if (!running) $('batchProgress').textContent = `${ok} of ${items.length} images measured${bad ? `, ${bad} failed` : ''}`;
+    const nm = names(), ok = items.filter((it) => it.result).length, bad = items.filter((it) => it.failed).length, open = items.filter(toCheck).length;
+    if (!running) $('batchProgress').textContent = `${ok} of ${items.length} images measured${bad ? `, ${bad} failed` : ''}${open ? ` · ⚠ ${open} to check` : ''}`;
     $('batchStop').hidden = !running; $('batchClear').hidden = running;
     for (const id of ['batchCsvImages', 'batchCsvLayers', 'batchCsvAll']) $(id).disabled = running || !ok;
 
@@ -105,23 +159,44 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, se
     shownNames = JSON.stringify(nm);
     if (!running || renamed || performance.now() - totalAt > 10 * totalCost) showTotals(nm, head, phase);
 
-    const body = el('tbody');
+    const each = used?.scaling.mode === 'each' && unit !== 'px', bodies = [];
     items.forEach((it, i) => {
-      const box = el('input', { type: 'checkbox', 'aria-label': `Include ${it.name}`, disabled: !it.result });
-      box.checked = it.on && !!it.result;
-      box.onchange = () => { it.on = box.checked; show(); $('batchTable').querySelectorAll('tbody input')[i]?.focus(); };
+      if ($('batchOnlyOpen').checked && !toCheck(it)) return;
+      const r = it.result, box = el('input', { type: 'checkbox', 'aria-label': `Include ${it.name}`, disabled: !r });
+      box.checked = it.on && !!r;
+      box.onchange = () => { it.on = box.checked; show(); $('batchTable').querySelector(`[data-item="${i}"] input`)?.focus(); };
       const pic = it.url ? el('button', { class: 'pic', 'aria-label': `Show ${it.name}` }, el('img', { src: it.url, alt: '' })) : '';
-      if (it.url) pic.onclick = () => { $('previewName').textContent = it.name; $('previewImg').src = it.url; $('preview').showModal(); };
-      const a = stats(it, 'A'), b = stats(it, 'B'), r = it.result;
-      const cells = [];
-      for (const s of [a, b]) cells.push(...(r ? [String(s.layers), fmt(s.mean), fmt(s.sd), pct(s.continuity), pct(s.gaps.rate), pct(s.gaps.voidShare)] : new Array(6).fill('')));
-      cells.push(r ? `${+r.angle.toFixed(2)}°` : '', r && unit !== 'px' ? fmt(r.pixel) : '');
-      const note = r ? r.warnings.map((w) => `⚠ ${w}`).join('. ') : `${it.failed ? '✕ ' : ''}${it.state}`;
-      const tr = el('tr', {}, el('td', {}, el('label', {}, box, ` ${it.name}`)), el('td', {}, pic), el('td', { class: 'note' }, note), ...cells.map((c) => el('td', {}, c)));
-      tr.classList.toggle('off', !it.on || !r);
-      body.append(tr);
+      if (it.url) pic.onclick = () => preview(it);
+      const open = r || (it.failed && !it.unreadable) ? el('button', { class: 'check', 'aria-label': `Check ${it.name}` }, 'Check') : '';
+      if (open) open.onclick = () => check(it, used);
+      const both = (attrs, ...children) => el('td', { rowspan: 2, ...attrs }, ...children);
+      const cells = ['A', 'B'].map((p) => {
+        if (!r) return ['', '', '', '', '', '', ''];
+        const s = stats(it, p);
+        return [phase(p), String(s.layers), fmt(s.mean), fmt(s.sd), pct(s.continuity), pct(s.gaps.rate), pct(s.gaps.voidShare)];
+      }).map((c) => c.map((x, j) => el('td', j ? {} : { class: 'left' }, x)));
+      const body = el('tbody', { 'data-item': i },
+        el('tr', {}, both({ class: 'name' }, el('label', {}, box, ` ${it.name}`)), both({}, pic), both({}, open), both({ class: 'note' }, noteOf(it)), ...cells[0], both({}, r ? `${+r.angle.toFixed(2)}°` : ''), ...(each ? [both({}, r ? fmt(r.pixel) : '')] : [])),
+        el('tr', {}, ...cells[1]));
+      body.classList.toggle('off', !it.on || !r);
+      bodies.push(body);
     });
-    $('batchTable').replaceChildren(head(['Image', '', 'Notes', `${nm.A}: layers`, `Mean (${unit})`, 'SD', 'Continuity', 'Interrupted', 'Void share', `${nm.B}: layers`, `Mean (${unit})`, 'SD', 'Continuity', 'Interrupted', 'Void share', 'Angle', unit === 'px' ? '' : `${unit} per px`]), body);
+    const top = head(['Image', '', '', 'Notes', 'Phase', 'Layers', `Mean (${unit})`, 'SD', 'Continuity', 'Interrupted', 'Void share', 'Angle', ...(each ? [`${unit} per px`] : [])]);
+    for (const j of [3, 4]) top.querySelectorAll('th')[j].className = 'left';
+    $('batchTable').replaceChildren(top, ...bodies);
+    if (!bodies.length && items.length) $('batchTable').append(el('caption', {}, 'No images to check.'));
+    gate();
+  }
+
+  const notesOf = (it) => [...(it.own ? ['Checked by hand'] : []), ...it.result.warnings];
+  /** The first note, with the others folded away so that rows stay low. */
+  function noteOf(it) {
+    if (!it.result) return `${it.failed ? '✕ ' : ''}${it.state}`;
+    const w = it.result.warnings.map((x) => `⚠ ${x}`), parts = it.own ? ['✓ Checked by hand', ...w] : w;
+    if (parts.length < 2) return parts[0] ?? '';
+    const d = el('details', { open: it.unfolded }, el('summary', {}, `${parts[0]} (+${parts.length - 1})`), ...parts.slice(1).map((x) => el('div', {}, x)));
+    d.ontoggle = () => { it.unfolded = d.open; };
+    return d;
   }
 
   const yes = (it, l) => (it.on && kept(it).includes(l) ? 'yes' : 'no');
@@ -132,7 +207,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, se
       if (!it.result) { rows.push([it.name, 'no', ...new Array(20).fill(''), it.state]); continue; }
       for (const p of ['A', 'B']) {
         const s = stats(it, p), r = it.result;
-        rows.push([it.name, it.on ? 'yes' : 'no', nm[p], s.layers, s.n, s.mean, s.sd, s.min, s.median, s.max, s.sdLayerMeans, s.continuity, ...gapCells(s.gaps), r.angle, r.pixel, r.blurSigma ?? '', r.warnings.join('; ')]);
+        rows.push([it.name, it.on ? 'yes' : 'no', nm[p], s.layers, s.n, s.mean, s.sd, s.min, s.median, s.max, s.sdLayerMeans, s.continuity, ...gapCells(s.gaps), r.angle, r.pixel, r.blurSigma ?? '', notesOf(it).join('; ')]);
       }
     }
     download('batch_images.csv', csv(rows), 'text/csv');
@@ -150,10 +225,20 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, se
     }
     download('batch_measurements.csv', csv(rows), 'text/csv');
   };
-  $('batchOpen').onclick = () => $('batchFiles').click();
-  $('batchFiles').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; start(f); };
+  // The picker comes first if nothing is chosen yet; the summary follows in any case.
+  $('batchOpen').onclick = $('moreImages').onclick = () => { if (chosen.length) review(); else $('batchFiles').click(); };
+  $('batchPick').onclick = () => $('batchFiles').click();
+  $('batchFiles').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) { choose(f); review(); } };
+  $('batchFiles').addEventListener('cancel', (e) => e.stopPropagation()); // it would close the dialog
+  $('batchScale').onchange = review;
+  $('batchDialog').onclose = () => { if ($('batchDialog').returnValue === 'start') start(); };
   $('batchStop').onclick = () => { stop = true; };
-  $('batchClear').onclick = () => { clear(); $('batch').hidden = true; };
-  $('batchSkipOuter').onchange = $('batchSkipOdd').onchange = show;
-  return { start, rename: () => { if (items.length && JSON.stringify(names()) !== shownNames) show(); } };
+  $('batchClear').onclick = () => { clear(); showPanel(); };
+  $('batchSkipOuter').onchange = $('batchSkipOdd').onchange = $('batchOnlyOpen').onchange = show;
+  hint($('skipOuterLabel'), 'Outermost layers more than twice as thick as is typical of their phase in the image');
+  hint($('skipOddLabel'), 'Layers more than twice or less than half as thick as the median of their phase in the image');
+  /** Ids of the layers that the boxes above the list leave out. */
+  const leftOut = (layers) => { const outer = thickOuterLayers(layers), odd = unusualLayers(layers, outer); return layers.map((l) => l.id).filter((id) => skipped({ outer, odd }, id)); };
+  choose([]);
+  return { choose, review, update, reveal, leftOut, size: () => items.length, rename: () => { if (items.length && JSON.stringify(names()) !== shownNames) show(); } };
 }

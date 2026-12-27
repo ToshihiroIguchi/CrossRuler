@@ -1,7 +1,7 @@
 import './kernels.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzeItem, combine, phaseStats, prepareSetup, referenceBar } from '../js/core/batch.js';
+import { analyzeItem, combine, itemResult, itemRoi, ownInputs, phaseStats, prepareSetup, referenceBar } from '../js/core/batch.js';
 import { analyze, MAX_PIXELS } from '../js/core/analyze.js';
 import { makeStack } from '../js/core/synthetic.js';
 import { run, errors, strokes } from './helpers.mjs';
@@ -148,4 +148,41 @@ test('voids are unclear where the grey level carried over falls to black', () =>
   assert.ok(g.count > 0);
   assert.equal(g.filledShare, 0); assert.equal(g.unclearShare, 1);
   assert.match(r.warnings.join(), /Voids cannot be told/);
+});
+
+test('measuring an image of a batch again changes nothing unless its inputs change', () => {
+  const { s, img } = image({}), other = image({ seed: 4, levelA: 170, levelB: 120, breaks: [{ layer: 5, from: 0, to: 40, level: 5 }] });
+  const labels = strokes()(s), options = { voidLevel: 40 };
+  const prepared = prepareSetup(img, payload({ labels, options }, { pixel: 0.5, unit: 'nm' }));
+  const first = analyzeItem(other.img, prepared);
+  const again = (over = {}) => {
+    const own = { roi: first.roi, angle: first.angle, labels: null, options, ...over };
+    return itemResult(analyze({ ...other.img, ...ownInputs(prepared, 640, own) }), { ...own, pixel: 0.5, stretchY: 1 });
+  };
+  assert.deepEqual(again().layers, first.layers);
+  assert.deepEqual(again({ labels: new Uint8Array(640 * 480) }).layers, first.layers);
+  const lower = again({ roi: { x: 20, y: 20, w: 600, h: 250 } });
+  assert.ok(lower.layers.length < first.layers.length);
+  assert.ok(Math.abs(phaseStats(lower.layers, 'B').mean - phaseStats(first.layers, 'B').mean) < 0.5);
+});
+
+test('strokes of an image replace the learned phases only if both lie inside its region', () => {
+  const { s, img } = image({}), labels = strokes()(s), prepared = prepareSetup(img, payload({ labels }));
+  const own = (over) => ownInputs(prepared, 640, { roi: { x: 20, y: 20, w: 600, h: 400 }, angle: 0, labels, options: {}, ...over });
+  assert.equal(own({}).forest, null);
+  assert.equal(own({ labels: labels.map((v) => (v === 1 ? 1 : 0)) }).forest, prepared.forest);
+  assert.equal(own({ roi: { x: 20, y: 20, w: 600, h: 80 } }).forest, prepared.forest);
+});
+
+test('a grey level for voids that was changed for one image is used as it is', () => {
+  const { img } = image({}), prepared = prepareSetup(img, payload({ options: { voidLevel: 40 } }));
+  const own = (voidLevel) => ownInputs(prepared, 640, { roi: prepared.roi, angle: 0, labels: null, options: { voidLevel } }).options;
+  assert.deepEqual(own(40), prepared.options);
+  assert.deepEqual(own(60), { voidLevel: 60 });
+});
+
+test('a region that covers the whole reference image covers other images as well', () => {
+  const ref = { w: 640, h: 480 };
+  assert.deepEqual(itemRoi({ ref, roi: { x: 0, y: 0, w: 640, h: 480 } }, 800, 700), { x: 0, y: 0, w: 800, h: 700 });
+  assert.deepEqual(itemRoi({ ref, roi: { x: 20, y: 20, w: 600, h: 440 } }, 400, 300), { x: 20, y: 20, w: 380, h: 280 });
 });

@@ -1,6 +1,7 @@
 import { Viewer } from './viewer.js';
 import { rgbaToGray, frameToImage, normalizeAngle } from './core/image.js';
 import { clampRoi } from './core/analyze.js';
+import { itemResult, itemRoi, legendNotes } from './core/batch.js';
 import { UNITS, acrossScale, alongScale, pixelSizeFromText } from './core/scale.js';
 import { summarize, thickOuterLayers, unusualLayers } from './core/stats.js';
 import { addGaps, gapStats } from './core/gaps.js';
@@ -42,7 +43,31 @@ const ask = (type, payload, onProgress) => new Promise((resolve, reject) => {
 });
 
 // ---------- loading ----------
-function fail(e) { $('error').textContent = e?.message || String(e); }
+function fail(e) { $('error').textContent = e?.message || String(e); $('error').scrollIntoView({ block: 'nearest' }); }
+
+/** Enable what can be used now. While an image of a batch is checked, the image behind it is only set aside. */
+let editing = null;
+function gate() {
+  const checking = !!editing, stale = !S.result || signature() !== S.result.signature;
+  $('run').disabled = S.busy;
+  for (const id of ['open', 'sample']) $(id).disabled = checking;
+  for (const id of ['batchOpen', 'moreImages', 'batchStart']) $(id).disabled = S.busy || checking;
+  document.querySelectorAll('.check').forEach((b) => { b.disabled = S.busy || checking; });
+  $('editSave').disabled = S.busy || stale; $('editCancel').disabled = S.busy;
+}
+function setBusy(v) { S.busy = v; gate(); }
+
+/** Show the results of the current image or those of several images; the other ones stay a click away. */
+let panel = 'results';
+function showPanel(name = panel) {
+  const has = { results: !!S.result, batch: batch.size() > 0 && !editing };
+  panel = has[name] || !has[name === 'batch' ? 'results' : 'batch'] ? name : name === 'batch' ? 'results' : 'batch';
+  for (const id of ['results', 'batch']) $(id).hidden = !has[id] || panel !== id;
+  $('tabs').hidden = !has.results || !has.batch;
+  document.querySelectorAll('[data-panel]').forEach((b) => { b.classList.toggle('on', b.dataset.panel === panel); b.setAttribute('aria-pressed', b.dataset.panel === panel); });
+  $('work').classList.toggle('batch', !$('batch').hidden);
+}
+document.querySelectorAll('[data-panel]').forEach((b) => { b.onclick = () => { showPanel(b.dataset.panel); $('panels').scrollTop = 0; }; });
 
 async function decode(blob) {
   const buf = await blob.arrayBuffer();
@@ -67,7 +92,7 @@ async function setImage({ gray, width: w, height: h, text }, name, project = nul
   });
   $('fileName').textContent = `${name} · ${w} × ${h} px`;
   $('error').textContent = ''; $('drop').hidden = true; $('toolbar').hidden = false; $('steps').disabled = true; $('saveProject').disabled = false;
-  $('results').hidden = true; $('barLength').value = ''; $('pixelSize').value = ''; $('stretchY').value = 1;
+  showPanel('results'); $('barLength').value = ''; $('pixelSize').value = ''; $('stretchY').value = 1;
   view.setImage(w, h);
   await ask('image', { gray, w, h });
   if (project) applyProject(project);
@@ -106,15 +131,20 @@ async function openFile(file) {
 const OPTION_IDS = ['lines', 'lineWidth', 'minThickness', 'smoothAlong', 'flattenSigma', 'voidLevel', 'bright', 'nameA', 'nameB', 'unit', 'barLength', 'stretchY'];
 const CHECK_IDS = ['flatten', 'blurCorrection'];
 
+const fieldValues = () => Object.fromEntries([...OPTION_IDS.map((id) => [id, $(id).value]), ...CHECK_IDS.map((id) => [id, $(id).checked])]);
+function setFields(v) {
+  for (const id of OPTION_IDS) if (v?.[id] !== undefined) $(id).value = v[id];
+  for (const id of CHECK_IDS) if (v?.[id] !== undefined) $(id).checked = !!v[id];
+}
+
 function applyProject(p) {
   const okLine = (l) => l && ['x1', 'y1', 'x2', 'y2'].every((k) => Number.isFinite(l[k]));
   if (okLine(p.scale)) S.scale = p.scale;
   if (p.pixel > 0) S.pixel = p.pixel;
   if (p.roi && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(p.roi[k]))) S.roi = clampRoi(p.roi, S.img.w, S.img.h);
   if (Number.isFinite(p.angle)) S.angle = p.angle;
-  for (const id of OPTION_IDS) if (p.options?.[id] !== undefined) $(id).value = p.options[id];
+  setFields(p.options);
   $('voidLevel').value = p.options?.voidLevel ?? ''; // missing in older files
-  for (const id of CHECK_IDS) if (p.options?.[id] !== undefined) $(id).checked = !!p.options[id];
   if (Array.isArray(p.labels)) { S.labels = decodeLabels(p.labels, S.img.w * S.img.h); paintLabels(0, 0, S.img.w, S.img.h); }
   if (Array.isArray(p.calipers)) S.calipers = p.calipers.filter(okLine);
 }
@@ -122,16 +152,25 @@ function applyProject(p) {
 $('saveProject').onclick = async () => {
   const blob = await S.img.canvas.convertToBlob({ type: 'image/png' });
   const image = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
-  const options = Object.fromEntries([...OPTION_IDS.map((id) => [id, $(id).value]), ...CHECK_IDS.map((id) => [id, $(id).checked])]);
   download(`${base()}.crossruler.json`, JSON.stringify({
-    app: 'CrossRuler', version: 1, name: S.img.name, scale: S.scale, pixel: S.pixel, roi: S.roi, angle: S.angle, options,
+    app: 'CrossRuler', version: 1, name: S.img.name, scale: S.scale, pixel: S.pixel, roi: S.roi, angle: S.angle, options: fieldValues(),
     calipers: S.calipers, labels: encodeLabels(S.labels), image,
   }), 'application/json');
 };
 const base = () => S.img.name.replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'image';
 
 $('open').onclick = () => $('file').click();
-$('file').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; };
+$('file').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; openFiles(f); };
+const isProject = (f) => /\.json$/i.test(f.name);
+/** Open the first file, or a project among them, as the image to set up, and keep all images for the batch. */
+async function openFiles(files) {
+  if (editing) { fail(new Error('Finish checking this image first.')); return; }
+  const first = files.find(isProject) ?? files[0], images = files.filter((f) => !isProject(f));
+  if (files.length < 2) { openFile(first); return; }
+  batch.choose(images);
+  await openFile(first);
+  if (S.img) $('status').textContent = `Set up and analyze this image first. Then measure all ${images.length} chosen images in step 6.`;
+}
 $('sample').onchange = async (e) => {
   const v = e.target.value;
   e.target.value = '';
@@ -153,9 +192,9 @@ addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('stage').classLis
 addEventListener('drop', (e) => {
   e.preventDefault(); $('stage').classList.remove('over');
   const files = [...e.dataTransfer.files];
-  if (files.length > 1 && !$('steps').disabled) batch.start(files); else openFile(files[0]);
+  if (files.length > 1 && S.img && !$('steps').disabled && !editing && !files.some(isProject)) { batch.choose(files); batch.review(); } else if (files.length) openFiles(files);
 });
-addEventListener('paste', (e) => { const f = [...e.clipboardData.files][0]; if (f) openFile(f); });
+addEventListener('paste', (e) => { const f = [...e.clipboardData.files][0]; if (f) openFiles([f]); });
 
 // ---------- scale ----------
 /** Physical size of an image pixel, or pixels when no scale is known. */
@@ -390,25 +429,27 @@ const options = () => ({
 let labelVersion = 0;
 const signature = () => JSON.stringify([S.roi, S.angle, options(), labelVersion]);
 
-$('run').onclick = async () => {
+$('run').onclick = analyzeImage;
+async function analyzeImage() {
   if (S.busy) return;
   const token = loading, bar = $('progress');
-  S.busy = true; $('run').disabled = true; $('batchOpen').disabled = true; $('error').textContent = ''; bar.hidden = false;
+  setBusy(true); $('error').textContent = ''; bar.hidden = false;
   const sig = signature();
   try {
     const labels = S.labels.some((x) => x) ? S.labels : null;
-    const r = await ask('analyze', { roi: S.roi, angle: S.angle, labels, options: options() }, (v, t) => { bar.firstElementChild.value = v; bar.lastElementChild.textContent = t; });
+    const r = await ask('analyze', { roi: S.roi, angle: S.angle, labels, options: options(), inBatch: !!editing }, (v, t) => { bar.firstElementChild.value = v; bar.lastElementChild.textContent = t; });
     if (token !== loading) return;
     if (!r.layers.length) throw new Error('No continuous layers were found. Check the region and the layer angle, or paint a few strokes for each phase. Images of fractured or very blurred stacks may not be measurable.');
     const c = new OffscreenCanvas(r.frame.w, r.frame.h), g = c.getContext('2d'), d = g.createImageData(r.frame.w, r.frame.h);
     r.classes.forEach((v, i) => { if (v) { const q = LABEL_RGBA[v]; d.data.set([q[0], q[1], q[2], 255], i * 4); } });
     g.putImageData(d, 0, 0);
     delete r.classes;
-    S.result = { ...r, classCanvas: c, signature: sig }; S.outer = thickOuterLayers(scaled().layers); S.excluded = new Set(S.outer); S.hover = null;
-    $('results').hidden = false;
+    S.result = { ...r, classCanvas: c, signature: sig }; S.outer = thickOuterLayers(scaled().layers); S.hover = null;
+    S.excluded = new Set(editing ? batch.leftOut(scaled().layers) : S.outer);
+    showPanel('results'); $('status').textContent = HELP[S.tool];
     refresh();
-  } catch (e) { fail(e); } finally { S.busy = false; $('run').disabled = false; $('batchOpen').disabled = false; bar.hidden = true; }
-};
+  } catch (e) { fail(e); } finally { setBusy(false); bar.hidden = true; }
+}
 
 // ---------- results ----------
 const names = () => ({ A: $('nameA').value.trim() || 'Phase A', B: $('nameB').value.trim() || 'Phase B' });
@@ -462,7 +503,7 @@ function showResults() {
   hint(ths[7], 'RMS deviation of the interfaces from a straight line'); hint(ths[8], 'Share of measurement lines on which the layer is present, also counting lines beyond its ends');
   hint(ths[9], 'Interrupted share of the layer between its ends'); hint(ths[10], 'Share of the interrupted length that is void');
 
-  const r = S.result, notes = [r.trained ? 'Phases learned from your strokes.' : 'Phases separated automatically by brightness.'];
+  const r = S.result, notes = [r.trained ? 'Phases learned from your strokes.' : r.reused ? 'Phases learned from the strokes on the reference image.' : 'Phases separated automatically by brightness.'];
   if (unit === 'px') notes.push('No scale is set, so lengths are in pixels.');
   if (r.blurSigma) {
     notes.push(`Image blur: ${fmt(r.blurSigma, 2)} px (Gaussian σ).`);
@@ -519,11 +560,13 @@ $('png').onclick = async () => {
 
 const batch = initBatch({
   $, ask, decode, names, drawLines, drawGaps,
-  busy: { get: () => S.busy, set: (v) => { S.busy = v; $('run').disabled = v; $('batchOpen').disabled = v; } },
+  busy: { get: () => S.busy, set: setBusy }, gate, check, show: () => showPanel('batch'),
+  /** Whether the current image has a result that belongs to its present settings. */
+  analyzed: () => !!S.result && signature() === S.result.signature,
   setup() {
     const p = pixelSize();
     return {
-      reference: S.img.name, labels: S.labels.some((v) => v) ? S.labels : null, refAngle: S.angle, roi: S.roi, options: options(),
+      reference: S.img.name, ref: { w: S.img.w, h: S.img.h }, fields: fieldValues(), labels: S.labels.some((v) => v) ? S.labels.slice() : null, refAngle: S.angle, roi: S.roi, options: options(),
       angle: $('batchAngle').value === 'same' ? S.angle : null,
       scaling: {
         mode: $('batchScale').value, pixel: p.sx, refPixel: p.unit === 'px' ? null : p.sx, stretchY: p.sy / p.sx,
@@ -532,6 +575,57 @@ const batch = initBatch({
     };
   },
 });
+
+// ---------- one image of a batch ----------
+/** Open an image of the batch with the inputs it was measured with, to look at it, correct it and measure it again. */
+async function check(it, s) {
+  if (S.busy || editing) return;
+  const { nameA, nameB } = fieldValues(), back = { state: { ...S }, fields: fieldValues() };
+  setBusy(true); $('batchError').textContent = '';
+  let ready = false;
+  try {
+    const img = await decode(it.file), r = it.result, sc = s.scaling;
+    const inputs = it.own ?? {
+      roi: r?.roi ?? itemRoi(s, img.width, img.height), angle: r?.angle ?? s.angle, scale: r?.bar, options: s.fields,
+      pixel: sc.unit === 'px' ? null : r?.pixel ?? (sc.mode === 'same' ? sc.pixel : null), labels: r?.own && s.labels ? encodeLabels(s.labels) : null,
+    };
+    editing = { it, s, back };
+    $('editName').textContent = it.name; $('editBar').hidden = false;
+    await setImage(img, it.name, { ...inputs, options: { ...inputs.options, nameA, nameB } });
+    S.fromFile = false;
+    if (!Number.isFinite(inputs.angle)) S.angle = await ask('angle', { roi: S.roi });
+    if (sc.mode === 'each' && !S.pixel && !S.scale) S.scale = (await ask('bars'))[0] ?? null;
+    refresh();
+    ready = true;
+  } catch (e) { $('batchError').textContent = e.message; $('batchError').scrollIntoView({ block: 'nearest' }); } finally { setBusy(false); }
+  if (!ready) { if (editing) await leave(); return; }
+  await analyzeImage();
+  if (it.own && S.result) { S.excluded = new Set(it.own.excluded); refresh(); }
+}
+
+/** Return to the image that was set aside. */
+async function leave() {
+  const { back } = editing, { nameA, nameB } = fieldValues();
+  editing = null; loading++; setBusy(true); // nothing can be started before the image is back
+  Object.assign(S, back.state, { busy: true, hover: null, drag: null });
+  setFields({ ...back.fields, nameA, nameB });
+  const { gray, w, h, name } = S.img;
+  $('editBar').hidden = true; $('error').textContent = ''; $('fileName').textContent = `${name} · ${w} × ${h} px`;
+  view.setImage(w, h);
+  await ask('image', { gray, w, h });
+  setTool('pan'); refresh(); setBusy(false); showPanel('batch');
+}
+
+$('editCancel').onclick = async () => { const { it } = editing; await leave(); batch.reveal(it); };
+$('editSave').onclick = async () => {
+  const { it, s } = editing, p = pixelSize(), { unit } = s.scaling, stretchY = p.sy / p.sx;
+  if (unit !== 'px' && p.unit === 'px') { fail(new Error('Set the scale of this image first (step 2).')); return; }
+  const pixel = unit === 'px' ? 1 : (p.sx * UNITS[p.unit]) / UNITS[unit], { img, roi, angle } = S;
+  const result = itemResult(S.result, { roi, angle, pixel, stretchY, bar: unit === 'px' ? null : S.scale, warnings: legendNotes(img, roi) });
+  const own = { roi, angle, scale: S.scale, pixel: S.pixel, labels: encodeLabels(S.labels), options: fieldValues(), excluded: new Set(S.excluded) };
+  await leave();
+  await batch.update(it, { gray: img.gray, width: img.w, height: img.h }, result, own);
+};
 
 // ---------- state to screen ----------
 function refresh() {
@@ -546,12 +640,13 @@ function refresh() {
   const has = [0, 0, 0, 0];
   for (const v of S.labels) has[v]++;
   $('undo').disabled = !S.undo.length; $('clear').disabled = !(has[1] || has[2] || has[3]);
-  $('mode').textContent = has[1] && has[2] ? 'Phases will be learned from your strokes.' : has[1] || has[2] ? `Now paint some of ${names()[has[1] ? 'B' : 'A']} too.` : 'No strokes: phases are split by brightness. Paint both phases if that fails.';
-  $('autoRow').hidden = !!(has[1] || has[2]);
+  const learned = !!editing?.s.labels?.some((v) => v === 1 || v === 2);
+  $('mode').textContent = learned && !(has[1] && has[2]) ? 'Phases are learned from the strokes on the reference image. Paint both phases here to replace them.' : has[1] && has[2] ? 'Phases will be learned from your strokes.' : has[1] || has[2] ? `Now paint some of ${names()[has[1] ? 'B' : 'A']} too.` : 'No strokes: phases are split by brightness. Paint both phases if that fails.';
+  $('autoRow').hidden = learned || !!(has[1] || has[2]);
   let hash = 0;
   if (has[1] || has[2] || has[3]) for (let i = 0; i < S.labels.length; i++) if (S.labels[i]) hash = (Math.imul(hash, 31) + i * 4 + S.labels[i]) | 0;
   labelVersion = hash;
-  batch.rename();
+  batch.rename(); gate();
   if (S.result) { $('stale').hidden = signature() === S.result.signature; showResults(); }
   view.render();
 }

@@ -26,7 +26,7 @@
       <h2>1. Image</h2>
       <div class="row">
         <button id="open" class="primary">Open image or project</button>
-        <input id="file" type="file" accept="image/*,.tif,.tiff,.json" hidden>
+        <input id="file" type="file" accept="image/*,.tif,.tiff,.json" multiple hidden>
       </div>
       <div class="row">
         <select id="sample" aria-label="Sample image">
@@ -35,7 +35,7 @@
           <option value="synthetic">Synthetic stack, tilted and shaded</option>
         </select>
       </div>
-      <p class="hint">Files stay on your computer. PNG, JPEG and TIFF are supported; you can also drop or paste an image.</p>
+      <p class="hint">Files stay on your computer. PNG, JPEG and TIFF are supported; you can also drop or paste an image. Open several at once to set up the first one and measure all of them.</p>
     </section>
 
     <fieldset id="steps" disabled>
@@ -109,21 +109,19 @@
     </section>
     <section>
       <h2>6. More images</h2>
-      <p class="hint">Measures several images with the region, strokes and settings of the current one. The current image counts only if you select it too.</p>
-      <div class="row"><label for="batchScale">Scale</label><select id="batchScale">
-        <option value="same">same as the current image</option>
-        <option value="each">read from each image</option></select></div>
-      <div class="row"><label for="batchAngle">Angle</label><select id="batchAngle">
-        <option value="auto">estimate for each image</option>
-        <option value="same">same as the current image</option></select></div>
-      <button id="batchOpen" class="wide">Choose images to analyze</button>
-      <input id="batchFiles" type="file" accept="image/*,.tif,.tiff" multiple hidden>
+      <p class="hint">Measures several images with the region, strokes and settings of the current one. You can check and correct each of them afterwards.</p>
+      <button id="batchOpen" class="wide">Choose images…</button>
       <p id="batchError" class="error" role="alert"></p>
     </section>
     </fieldset>
   </aside>
 
   <div id="work">
+    <div id="editBar" class="bar" role="status" hidden>
+      <span>Checking <b id="editName"></b>. Changes apply to this image only.</span>
+      <span class="grow"></span>
+      <button id="editSave" class="primary">Use this result</button><button id="editCancel">Back without changes</button>
+    </div>
     <div id="stage">
       <canvas id="view" tabindex="0" aria-label="Image view"></canvas>
       <div id="drop"><p>Drop an image here, or open one on the left.</p></div>
@@ -144,11 +142,12 @@
     </div>
 
     <div id="panels">
+    <div id="tabs" role="group" aria-label="Results to show" hidden><button data-panel="results">Current image</button><button data-panel="batch">Several images</button></div>
     <section id="results" hidden aria-label="Results">
       <div class="bar">
         <h2>Results</h2><span id="stale" class="stale" hidden>⚠ Settings changed since this analysis. Analyze again to update.</span>
         <span class="grow"></span>
-        <button id="csvLayers">Layers CSV</button><button id="csvAll">All measurements CSV</button><button id="csvGaps">Interruptions CSV</button><button id="png">Annotated PNG</button>
+        <button id="moreImages">Choose more images…</button><button id="csvLayers">Layers CSV</button><button id="csvAll">All measurements CSV</button><button id="csvGaps">Interruptions CSV</button><button id="png">Annotated PNG</button>
       </div>
       <div id="notes" class="info"></div>
       <div class="scroll"><table id="summary"></table></div>
@@ -168,19 +167,33 @@
         <button id="batchClear">Close</button>
       </div>
       <p id="batchSetup" class="hint"></p>
-      <div class="row"><label><input id="batchSkipOuter" type="checkbox" checked> Leave out outermost layers more than twice as thick as is typical of their phase in the image</label></div>
-      <div class="row"><label><input id="batchSkipOdd" type="checkbox"> Leave out layers of unusual thickness (more than twice or less than half the median of their phase in the image)</label></div>
-      <h3>All images together</h3>
       <div class="scroll"><table id="batchTotal"></table></div>
-      <div id="batchCharts" class="charts"></div>
-      <h3>Each image</h3>
-      <p class="hint">Clear a box to leave an image out. Click a picture to check the measurement lines.</p>
+      <div class="row"><span>Leave out</span>
+        <label id="skipOuterLabel"><input id="batchSkipOuter" type="checkbox" checked> thick outermost layers</label>
+        <label id="skipOddLabel"><input id="batchSkipOdd" type="checkbox"> all layers of unusual thickness</label></div>
+      <details id="batchDistributions"><summary>Distributions of all images together</summary><div id="batchCharts" class="charts"></div></details>
+      <div class="bar"><h3>Each image</h3><label><input id="batchOnlyOpen" type="checkbox"> Show only images to check</label></div>
+      <p class="hint">Click a picture to see the measurement lines. <i>Check</i> opens the image, so that you can correct its region, strokes, scale or layers and measure it again. Clear a box to leave an image out.</p>
       <div class="scroll"><table id="batchTable"></table></div>
     </section>
     </div>
   </div>
 </main>
-<dialog id="preview" aria-label="Measured image"><form method="dialog"><span id="previewName"></span><button>Close</button></form><img id="previewImg" alt=""></dialog>
+<dialog id="batchDialog" aria-labelledby="batchTitle"><form method="dialog">
+  <h2 id="batchTitle">Measure several images</h2>
+  <div class="row"><span id="batchChosen"></span><button id="batchPick" type="button">Choose other images</button></div>
+  <input id="batchFiles" type="file" accept="image/*,.tif,.tiff" multiple hidden>
+  <p id="batchReference" class="info"></p>
+  <div class="row"><label for="batchScale">Scale</label><select id="batchScale">
+    <option value="same">same as the current image</option>
+    <option value="each">read from each image</option></select></div>
+  <div class="row"><label for="batchAngle">Angle</label><select id="batchAngle">
+    <option value="auto">estimate for each image</option>
+    <option value="same">same as the current image</option></select></div>
+  <ul id="batchNotes" class="info" aria-live="polite"></ul>
+  <div class="row end"><button value="">Cancel</button><button id="batchStart" class="primary" value="start">Start</button></div>
+</form></dialog>
+<dialog id="preview" aria-label="Measured image"><form method="dialog"><span id="previewName"></span><span class="grow"></span><button id="previewBack" type="button">Previous</button><button id="previewNext" type="button">Next</button><button id="previewCheck" type="button">Check</button><button>Close</button></form><img id="previewImg" alt=""></dialog>
 <div id="tip" hidden></div>
 </body>
 </html>

@@ -26,6 +26,7 @@
 
 - A classifier trained on the reference image is reused for the other images. It works on shading-corrected values, so moderate changes in brightness and contrast do not matter.
 - A grey level set for voids is carried over by its place relative to the typical grey levels of the two phases in the reference image, because images differ in brightness and contrast. If it falls to black in an image, interruptions there are listed as unclear.
+- An image that is measured again by hand still uses this classifier, unless both phases are painted inside its own region. The grey level for voids is also carried over as long as it is not changed for this image.
 - **Mean**, **SD** and percentiles of all images together pool every measurement, so images with more measurements weigh more.
 - **Mean of images** and **SD between images** give each image the same weight. Use them to judge sample-to-sample variation.
 

@@ -1,7 +1,7 @@
 import { loadKernels } from './core/kernels.js';
 import { runParallel, runSteps } from './core/steps.js';
 import { analyzeSteps } from './core/analyze.js';
-import { analyzeItemSteps, prepareSetup } from './core/batch.js';
+import { analyzeItemSteps, ownInputs, prepareSetup } from './core/batch.js';
 import { findDirectionSteps } from './core/direction.js';
 import { heightAboveLegend } from './core/legend.js';
 import { detectScaleBars } from './core/scale.js';
@@ -34,7 +34,10 @@ async function handle({ id, type, payload }) {
     else if (type === 'bars') result = detectScaleBars(img.gray, img.w, img.h);
     else if (type === 'height') result = heightAboveLegend(img.gray, img.w, img.h, payload.bars);
     else if (type === 'analyze') {
-      result = await run(analyzeSteps({ ...img, ...payload }, (value, text) => postMessage({ id, progress: value, text })));
+      // An image of a batch keeps what was learned from the reference image.
+      const inputs = payload.inBatch ? ownInputs(setup, img.w, payload) : payload;
+      result = await run(analyzeSteps({ ...img, ...inputs }, (value, text) => postMessage({ id, progress: value, text })));
+      result.reused = !!inputs.forest;
       delete result.forest;
     } else if (type === 'prepare') {
       setup = prepareSetup(img, payload); // stays here for all batch items

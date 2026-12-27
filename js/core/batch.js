@@ -33,7 +33,26 @@ export function prepareSetup(img, payload) {
     const { levels } = r ?? reference();
     if (levels) options = { ...options, voidLevel: 0, voidRelative: (options.voidLevel - levels.dark) / (levels.bright - levels.dark) };
   }
-  return { ...payload, options, scaling: { ...payload.scaling, refBar: referenceBar(img, payload.scaling) }, forest, workScale, ref: { w: img.w, h: img.h, gray: img.gray } };
+  return { ...payload, options, voidLevel: payload.options.voidLevel, scaling: { ...payload.scaling, refBar: referenceBar(img, payload.scaling) }, forest, workScale, ref: { w: img.w, h: img.h, gray: img.gray } };
+}
+
+/** Region of the setup in an image of another size; the whole image stays the whole image. */
+export function itemRoi({ roi, ref }, w, h) {
+  return roi.w === ref.w && roi.h === ref.h ? { x: 0, y: 0, w, h } : clampRoi(roi, w, h);
+}
+
+/**
+ * Inputs to measure one image again with its own region, angle, strokes and options. What was learned from the reference
+ * image is still used, unless both phases are painted inside the region of this image.
+ */
+export function ownInputs(setup, w, { roi, angle, labels, options }) {
+  const seen = new Set();
+  if (labels) for (let y = roi.y; y < roi.y + roi.h; y++) for (let x = roi.x; x < roi.x + roi.w; x++) seen.add(labels[y * w + x]);
+  const painted = seen.has(LABEL.A) && seen.has(LABEL.B), { voidRelative } = setup.options;
+  return {
+    roi, angle, labels, forest: painted ? null : setup.forest, workScale: painted ? 0 : setup.workScale,
+    options: voidRelative !== undefined && options.voidLevel === setup.voidLevel ? { ...options, voidLevel: 0, voidRelative } : options,
+  };
 }
 
 const isReference = (img, ref) => !!ref.gray && img.w === ref.w && img.h === ref.h && img.gray.every((v, i) => v === ref.gray[i]);
@@ -71,6 +90,12 @@ function itemPixel(img, roi, scaling, warnings) {
   return { pixel: barLength / bars[0].length, bar: bars[0] };
 }
 
+/** Note on a printed information bar inside the region. */
+export function legendNotes({ gray, w, h }, roi) {
+  const legend = findLegend(gray, w, h);
+  return legend !== null && roi.y + roi.h > legend ? ['The printed information bar at the bottom lies inside the measured region'] : [];
+}
+
 /**
  * @param img { gray, w, h, text }
  * @param setup { ref: {w, h, gray}, roi, angle (null = estimate), refAngle, labels, forest, workScale, options,
@@ -81,10 +106,9 @@ export function* analyzeItemSteps(img, setup) {
   const warnings = [], { ref, scaling } = setup;
   const whole = setup.roi.w === ref.w && setup.roi.h === ref.h;
   if (img.w !== ref.w || img.h !== ref.h) warnings.push(`Image size differs (${img.w} × ${img.h} px)`);
-  const roi = whole ? { x: 0, y: 0, w: img.w, h: img.h } : clampRoi(setup.roi, img.w, img.h);
+  const roi = itemRoi(setup, img.w, img.h);
   if (!whole && roi.w * roi.h < 0.5 * setup.roi.w * setup.roi.h) throw new Error('The region does not fit this image.');
-  const legend = findLegend(img.gray, img.w, img.h);
-  if (legend !== null && roi.y + roi.h > legend) warnings.push('The printed information bar at the bottom lies inside the measured region');
+  warnings.push(...legendNotes(img, roi));
   const own = isReference(img, ref);
   const { pixel, bar } = own && scaling.refPixel ? { pixel: scaling.refPixel, bar: null } : itemPixel(img, roi, scaling, warnings);
   const angle = own ? setup.refAngle : setup.angle ?? (yield* findDirectionSteps(img.gray, img.w, img.h, roi));
@@ -94,8 +118,12 @@ export function* analyzeItemSteps(img, setup) {
   const r = yield* analyzeSteps({ gray: img.gray, w: img.w, h: img.h, roi, angle, labels: own ? setup.labels : null, forest: setup.forest, workScale: setup.workScale, options: setup.options });
   if (!r.layers.length) throw new Error(['No complete layers were found', ...warnings].join('. ') + '.');
   if (setup.workScale && r.frame.scale > 1.05 * setup.workScale) warnings.push('Large region, measured at a lower resolution than the reference image');
+  return { ...itemResult(r, { roi, angle, pixel, bar, stretchY: scaling.stretchY, warnings }), own };
+}
 
-  const k = acrossScale(r.frame, pixel, pixel * scaling.stretchY), ku = alongScale(r.frame, pixel, pixel * scaling.stretchY);
+/** What is kept of the analysis `r` of one image: layers in physical units, and `warnings` with notes on the result added. */
+export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warnings: before = [] }) {
+  const warnings = [...before], k = acrossScale(r.frame, pixel, pixel * stretchY), ku = alongScale(r.frame, pixel, pixel * stretchY);
   const layers = r.layers.map((l) => {
     const values = l.samples.map((s) => s.thickness * k);
     return { id: l.id, phase: l.phase, center: l.center, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples, interruptions: l.interruptions, gaps: gapStats([l], ku), gapResolution: l.interruptions ? l.interruptions.resolution * ku : NaN, values, ...summarize(values) };
