@@ -11,7 +11,7 @@ import { makeStack } from '../js/core/synthetic.js';
 const W = 640, H = 520, TOP = 476;
 
 /** Print a bar with text-like marks and a scale of ticks below the image. */
-function addLegend(gray, { back = 0, ink = 255, frame = false, solid = false } = {}) {
+function addLegend(gray, { back = 0, ink = 255, frame = false, solid = false, border = 0 } = {}) {
   const fill = (x, y, w, h, v) => { for (let j = y; j < y + h; j++) gray.fill(v, j * W + x, j * W + x + w); };
   fill(0, TOP, W, H - TOP, back);
   for (let k = 0; k < 26; k++) {
@@ -20,6 +20,7 @@ function addLegend(gray, { back = 0, ink = 255, frame = false, solid = false } =
     if (k % 2) fill(x + 6, TOP + 14, 2, 14, ink);
   }
   if (solid) fill(480, TOP + 30, 120, 3, ink); else for (let k = 0; k <= 10; k++) fill(480 + k * 12, TOP + 24, 2, 8, ink);
+  if (border) fill(0, H - border, W, border, ink);
   if (frame) { fill(0, TOP, W, 2, ink); fill(0, H - 2, W, 2, ink); for (const x of [0, 180, 460, W - 2]) fill(x, TOP, 2, H - TOP, ink); }
 }
 
@@ -33,6 +34,30 @@ test('an information bar is found whatever its colours, frame and scale look lik
     assert.equal(findLegend(gray, W, H), TOP, JSON.stringify({ angle, ...style }));
     assert.equal(heightAboveLegend(gray, W, H, detectScaleBars(gray, W, H)), TOP - 2);
   }
+});
+
+test('a border of any height below the information bar does not hide it', () => {
+  for (const style of [{}, { back: 255, ink: 0 }, { solid: true }]) for (const border of [1, 4, 6, 8, 10, 12, 16, 20]) {
+    const gray = stack({ layers: 24 });
+    addLegend(gray, { ...style, border });
+    assert.equal(findLegend(gray, W, H), TOP, JSON.stringify({ ...style, border }));
+  }
+});
+
+test('a layer with the grey level of the information bar is not cut off with it', () => {
+  const layer = (gray, from, level, noise) => { for (let i = from * W; i < TOP * W; i++) gray[i] = Math.max(0, level + noise * Math.sin(i * 12.9898) * 1.4); };
+  for (const height of [15, 30, 52]) {
+    const calm = stack({ layers: 24 }), framed = stack({ layers: 24 });
+    layer(calm, TOP - height, 90, 1); addLegend(calm, { back: 90 });
+    assert.ok(Math.abs(findLegend(calm, W, H) - TOP) <= 1, `calm ${height}: ${findLegend(calm, W, H)}`);
+    layer(framed, TOP - height, 0, 0); addLegend(framed, { frame: true });
+    assert.equal(findLegend(framed, W, H), TOP, `framed ${height}`);
+  }
+  // Saturated layer without any visible edge: the region ends inside the layer or the bar, but above the text.
+  const black = stack({ layers: 24 });
+  layer(black, TOP - 52, 0, 0); addLegend(black);
+  const top = findLegend(black, W, H);
+  assert.ok(top > TOP - 10 && top < TOP + 14, `saturated: ${top}`);
 });
 
 test('layers and surroundings are not taken for an information bar', () => {
