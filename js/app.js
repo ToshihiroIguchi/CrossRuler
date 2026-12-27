@@ -78,11 +78,10 @@ async function setImage({ gray, width: w, height: h, text }, name, project = nul
       $('unit').value = size < 5e-8 ? 'nm' : 'µm';
       S.pixel = size / UNITS[$('unit').value]; S.fromFile = true;
     }
-    if (bars.length) {
-      if (!size) S.scale = bars[0];
-      // Legends sit at the bottom; keep the bar and its text out of the default region.
-      if (bars[0].y1 > 0.8 * h) S.roi.h = Math.round(bars[0].y1 - 0.045 * h);
-    }
+    if (bars.length && !size) S.scale = bars[0];
+    const height = await ask('height', { bars }); // printed information stays out of the default region
+    if (token !== loading) return;
+    S.roi.h = height;
     const angle = await ask('angle', { roi: S.roi });
     if (token !== loading) return;
     S.angle = angle;

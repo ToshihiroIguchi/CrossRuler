@@ -3,6 +3,7 @@ import { runParallel, runSteps } from './core/steps.js';
 import { analyzeSteps } from './core/analyze.js';
 import { analyzeItemSteps, prepareSetup } from './core/batch.js';
 import { findDirectionSteps } from './core/direction.js';
+import { heightAboveLegend } from './core/legend.js';
 import { detectScaleBars } from './core/scale.js';
 import { createPool } from './pool.js';
 
@@ -31,6 +32,7 @@ async function handle({ id, type, payload }) {
     if (type === 'image') img = payload;
     else if (type === 'angle') result = await run(findDirectionSteps(img.gray, img.w, img.h, payload.roi));
     else if (type === 'bars') result = detectScaleBars(img.gray, img.w, img.h);
+    else if (type === 'height') result = heightAboveLegend(img.gray, img.w, img.h, payload.bars);
     else if (type === 'analyze') {
       result = await run(analyzeSteps({ ...img, ...payload }, (value, text) => postMessage({ id, progress: value, text })));
       delete result.forest;

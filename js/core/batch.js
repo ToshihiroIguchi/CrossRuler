@@ -4,6 +4,7 @@ import { runSteps } from './steps.js';
 import { findDirectionSteps } from './direction.js';
 import { analyze, analyzeSteps, clampRoi } from './analyze.js';
 import { LABEL } from './segment.js';
+import { findLegend } from './legend.js';
 import { UNITS, acrossScale, alongScale, detectScaleBars, pixelSizeFromText } from './scale.js';
 import { addGaps, gapStats } from './gaps.js';
 import { summarize, thickOuterLayers, unusualLayers } from './stats.js';
@@ -82,6 +83,8 @@ export function* analyzeItemSteps(img, setup) {
   if (img.w !== ref.w || img.h !== ref.h) warnings.push(`Image size differs (${img.w} × ${img.h} px)`);
   const roi = whole ? { x: 0, y: 0, w: img.w, h: img.h } : clampRoi(setup.roi, img.w, img.h);
   if (!whole && roi.w * roi.h < 0.5 * setup.roi.w * setup.roi.h) throw new Error('The region does not fit this image.');
+  const legend = findLegend(img.gray, img.w, img.h);
+  if (legend !== null && roi.y + roi.h > legend) warnings.push('The printed information bar at the bottom lies inside the measured region');
   const own = isReference(img, ref);
   const { pixel, bar } = own && scaling.refPixel ? { pixel: scaling.refPixel, bar: null } : itemPixel(img, roi, scaling, warnings);
   const angle = own ? setup.refAngle : setup.angle ?? (yield* findDirectionSteps(img.gray, img.w, img.h, roi));

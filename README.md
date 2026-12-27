@@ -54,7 +54,7 @@ Any other static web server works as well, as long as it sends `.js` files as Ja
 
 1. **Image.** Open a file, drop it on the page or paste it.
 2. **Scale.** Check that the green line covers the scale bar, then enter the length printed next to it. If the wrong bar was found, press *Find scale bar* again or draw the line yourself.
-3. **Region and direction.** Select the area to measure, without legends or surroundings. The dashed lines must run along the layers.
+3. **Region and direction.** Select the area to measure, without printed text or surroundings. An information bar at the bottom edge (magnification, voltage and so on) is recognised and left out at the start, whatever its scale bar looks like; its text is not read. Check that the yellow frame ends above it. The dashed lines must run along the layers.
 4. **Phases.** Press *Analyze* first without strokes. If the phases are confused, paint a few short strokes inside layers of both phases and analyze again. *Exclude* removes defects from the measurement.
 5. **Results.** Turn on *Phases* and *Lines* above the image to check the measurement by eye. Clear the box of any layer that should not count. Outermost layers that are much thicker than the others are left out at first; tick their box to include them.
 
@@ -65,7 +65,7 @@ Interruptions are marked with bars along the layer: magenta for voids, yellow wh
 Set up one image as described above, then use *Choose images to analyze* in step 6, or drop several files at once. The region, settings and learned phases are applied to every file.
 
 - **Scale.** *Same as the current image* suits images taken at one magnification. With *read from each image*, the pixel size comes from the file or from its scale bar, which must stand for the length entered in step 2.
-- **Check.** Click the small pictures to see the measurement lines. The notes point out images with a different size or magnification and layers of unusual thickness. Thick outermost layers are left out unless you clear the box above the table.
+- **Check.** Click the small pictures to see the measurement lines. The notes point out images with a different size or magnification, information bars inside the region and layers of unusual thickness. Thick outermost layers are left out unless you clear the box above the table.
 - **Output.** *Images CSV* has one row per image and phase, *Layers CSV* one row per layer, and *All measurements CSV* every single value.
 
 *Exclude* strokes apply only to the image they were painted on.
