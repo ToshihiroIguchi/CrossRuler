@@ -1,7 +1,7 @@
 // Panel for measuring several images with one setup.
 import { combine, phaseStats } from './core/batch.js';
 import { frameToImage } from './core/image.js';
-import { el, fmt, histogramChart } from './charts.js';
+import { el, fmt, distributionCharts } from './charts.js';
 import { csv, download, gapCells, gapColumns } from './export.js';
 
 export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, setup }) {
@@ -86,7 +86,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, se
     for (const p of ['A', 'B']) {
       const c = combine(sets, p);
       total.append(el('tr', {}, ...[phase(p), c.images, c.layers, c.n, fmt(c.mean), fmt(c.sd), `${fmt(c.cv * 100, 3)} %`, fmt(c.p5), fmt(c.median), fmt(c.p95), fmt(c.meanOfImages), fmt(c.sdBetweenImages), pct(c.gaps.rate), pct(c.gaps.voidShare)].map((x) => el('td', {}, x instanceof Node ? x : String(x)))));
-      if (c.n) $('batchCharts').append(histogramChart(sets.flat().filter((l) => l.phase === p).flatMap((l) => l.values), nm[p], `f${p.toLowerCase()}`, unit, c.median));
+      if (c.n) $('batchCharts').append(distributionCharts(sets.flat().filter((l) => l.phase === p).flatMap((l) => l.values), nm[p], `f${p.toLowerCase()}`, unit, c));
     }
     $('batchTotal').replaceChildren(head([`Thickness (${unit})`, 'Images', 'Layers', 'Measurements', 'Mean', 'SD', 'CV', '5 %', 'Median', '95 %', 'Mean of images', 'SD between images', 'Interrupted', 'Void share']), total);
     totalAt = performance.now(); totalCost = totalAt - t0;

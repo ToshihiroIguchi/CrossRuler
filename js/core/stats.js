@@ -65,6 +65,35 @@ export function histogram(values, maxBins = 40) {
   return { start: first * step, step, counts };
 }
 
+/** Quantile of the standard normal distribution for 0 < p < 1 (Acklam's approximation, relative error about 1e-9). */
+export function normalQuantile(p) {
+  if (p > 0.5) return -normalQuantile(1 - p);
+  if (p < 0.02425) {
+    const q = Math.sqrt(-2 * Math.log(p));
+    return (((((-7.784894002430293e-3 * q - 3.223964580411365e-1) * q - 2.400758277161838) * q - 2.549732539343734) * q + 4.374664141464968) * q + 2.938163982698783)
+      / ((((7.784695709041462e-3 * q + 3.224671290700398e-1) * q + 2.445134137142996) * q + 3.754408661907416) * q + 1);
+  }
+  const q = p - 0.5, r = q * q;
+  return ((((((-3.969683028665376e1 * r + 2.209460984245205e2) * r - 2.759285104469687e2) * r + 1.383577518672690e2) * r - 3.066479806614716e1) * r + 2.506628277459239) * q)
+    / (((((-5.447609879822406e1 * r + 1.615858368580409e2) * r - 1.556989798598866e2) * r + 6.680131188771972e1) * r - 1.328068155288572e1) * r + 1);
+}
+
+/**
+ * Points of a normal probability plot: value, share p of the measurements up to it, and normal quantile z of that share.
+ * Every measurement counts. Where points would lie closer than 1 / maxPoints of the z range, only one is returned, so the
+ * crowded middle is thinned out while the tails stay complete.
+ */
+export function normalPlot(values, maxPoints = 120) {
+  const v = Float64Array.from(values).sort(), n = v.length;
+  if (n < 3 || !(v[n - 1] - v[0] > 1e-12)) return [];
+  const gap = (-2 * normalQuantile(0.5 / n)) / maxPoints, points = [];
+  for (let i = 0; i < n; i++) {
+    const p = (i + 0.5) / n, z = normalQuantile(p);
+    if (!i || i === n - 1 || z - points.at(-1).z >= gap) points.push({ value: v[i], p, z });
+  }
+  return points;
+}
+
 /** Standard deviation of the residuals after removing a straight-line fit. */
 export function detrendedRms(x, y) {
   const n = x.length;

@@ -1,5 +1,5 @@
 // Small SVG charts. Text goes through textContent only.
-import { histogram, niceStep } from './core/stats.js';
+import { histogram, niceStep, normalPlot, normalQuantile } from './core/stats.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 export function el(tag, attrs = {}, ...children) {
@@ -56,6 +56,38 @@ export function histogramChart(values, name, cls, unit, median) {
     el('text', { x: x(median) + (right ? -5 : 5), y: T + 2, 'text-anchor': right ? 'end' : 'start' }, `median ${fmt(median)}`),
     el('text', { x: (L + W - R) / 2, y: H - 4, 'text-anchor': 'middle' }, `Thickness (${unit})`));
   return el('figure', {}, el('figcaption', {}, `${name}: thickness distribution`), svg);
+}
+
+/** Normal probability plot of all measurements, on the thickness axis of their histogram. Null if they are too few or all equal. */
+export function normalChart(values, name, cls, unit, { mean, sd }) {
+  const points = normalPlot(values);
+  if (!points.length) return null;
+  const W = 420, H = 210, L = 44, R = 10, T = 14, B = 38;
+  const { start, step, counts } = histogram(values), end = start + step * counts.length, Z = points.at(-1).z * 1.05;
+  const x = (v) => L + ((v - start) / (end - start)) * (W - L - R), y = (z) => T + ((Z - z) / (2 * Z)) * (H - T - B);
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Normal probability plot of ${name} thickness, ${values.length} measurements` });
+  for (const p of [0.01, 0.1, 1, 10, 50, 90, 99, 99.9, 99.99]) {
+    const z = normalQuantile(p / 100);
+    if (Math.abs(z) < Z) svg.append(el('line', { class: 'grid', x1: L, x2: W - R, y1: y(z), y2: y(z) }), el('text', { x: L - 6, y: y(z) + 4, 'text-anchor': 'end' }, `${p} %`));
+  }
+  svg.append(el('line', { class: 'base', x1: L, x2: W - R, y1: H - B, y2: H - B }));
+  for (const t of ticks(start, end, 6)) svg.append(el('text', { x: x(t), y: H - B + 15, 'text-anchor': 'middle' }, fmt(t)));
+  points.forEach(({ value, p, z }, i) => {
+    const top = i < points.length - 1 ? y((z + points[i + 1].z) / 2) : T, bottom = i ? y((z + points[i - 1].z) / 2) : H - B;
+    const g = el('g', {}, el('circle', { class: `mark ${cls}`, cx: x(value), cy: y(z), r: 2.5 }), el('rect', { class: 'hit', x: L, y: top, width: W - L - R, height: bottom - top }));
+    svg.append(hint(g, `${fmt(p * 100)} % of the measurements\nup to ${fmt(value)} ${unit}`));
+  });
+  const z0 = Math.max(-Z, (start - mean) / sd), z1 = Math.min(Z, (end - mean) / sd), left = x(mean) > (L + W - R) / 2;
+  svg.append(el('line', { class: 'normal', x1: x(mean + z0 * sd), x2: x(mean + z1 * sd), y1: y(z0), y2: y(z1) }),
+    el('text', { x: left ? L + 6 : W - R - 4, y: left ? T + 12 : H - B - 8, 'text-anchor': left ? 'start' : 'end' }, 'line: normal, same mean and SD'),
+    el('text', { x: (L + W - R) / 2, y: H - 4, 'text-anchor': 'middle' }, `Thickness (${unit})`));
+  return el('figure', {}, el('figcaption', {}, `${name}: normal probability plot`), svg);
+}
+
+/** Histogram and normal probability plot of one phase, side by side. `stats` is the summary of the values. */
+export function distributionCharts(values, name, cls, unit, stats) {
+  const charts = [histogramChart(values, name, cls, unit, stats.median), normalChart(values, name, cls, unit, stats)];
+  return el('div', { class: 'pair' }, ...charts.filter(Boolean));
 }
 
 /** Mean and standard deviation of every layer in stacking order. */

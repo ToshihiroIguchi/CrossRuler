@@ -6,7 +6,7 @@ import { summarize, thickOuterLayers, unusualLayers } from './core/stats.js';
 import { addGaps, gapStats } from './core/gaps.js';
 import { isTiff, decodeTiff } from './core/tiff.js';
 import { makeStack } from './core/synthetic.js';
-import { el, fmt, hint, histogramChart, layerChart } from './charts.js';
+import { el, fmt, hint, distributionCharts, layerChart } from './charts.js';
 import { initBatch } from './batch-ui.js';
 import { csv, gapCells, gapColumns, encodeLabels, decodeLabels, download } from './export.js';
 
@@ -437,7 +437,7 @@ function showResults() {
     body.append(row([name, `${ls.length}`, `${s.n}`, fmt(s.mean), fmt(s.sd), `${fmt(s.cv * 100, 3)} %`, fmt(m.sd), fmt(s.min), fmt(s.p5), fmt(s.median), fmt(s.p95), fmt(s.max), pct(cont)]));
     const g = addGaps(ls.map((l) => l.gaps));
     gapBody.append(row([name.cloneNode(true), `${g.layers}`, fmt(g.length), `${g.count}`, pct(g.rate), fmt(g.meanLength), pct(g.voidShare), pct(g.filledShare), pct(g.unclearShare)]));
-    if (v.length) charts.append(histogramChart(v, nm[p], `f${p.toLowerCase()}`, unit, s.median));
+    if (v.length) charts.append(distributionCharts(v, nm[p], `f${p.toLowerCase()}`, unit, s));
   }
   $('summary').replaceChildren(head([`Thickness (${unit})`, 'Layers', 'Measurements', 'Mean', 'SD', 'CV', 'SD of layer means', 'Min', '5 %', 'Median', '95 %', 'Max', 'Continuity']), body);
   const kind = (k, text) => el('span', {}, el('i', { class: `dot ${k}` }), text);

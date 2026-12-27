@@ -15,6 +15,7 @@
 ## Reported values
 
 - **SD** covers all local measurements. **SD of layer means** covers only the variation between layers.
+- **Normal probability plot.** All measurements of a phase, sorted, against the share of measurements up to each value on a normal scale. Points on the line follow a normal distribution with the same mean and SD. A bend at one end shows a tail that mean and SD do not describe. Crowded points are thinned out in the drawing only. Neighbouring measurements in a layer are alike, and layers differ, so small waves mean little, especially with few layers; for the same reason no test of normality is given.
 - **Interface roughness** is the RMS deviation of an interface from its straight-line fit, averaged over both sides of the layer. It includes measurement noise and waviness.
 - **Continuity** is the share of measurement lines on which a layer is present.
 - **Interrupted** is the interrupted length divided by the length checked, which runs from the first to the last measurement of every layer without excluded areas. Unlike 1 − continuity it does not count the region beyond the ends of a layer, and it has the resolution of a pixel, not of the measurement lines.

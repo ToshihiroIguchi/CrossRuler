@@ -10,7 +10,7 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 - Converts pixels to real lengths from the printed scale bar, which is found automatically or drawn by hand.
 - Copes with tilted layers, uneven brightness, blur and low contrast.
 - Separates two phases by brightness, or learns them from a few brush strokes when brightness is not enough.
-- Reports the thickness distribution of each phase, statistics per layer, interface roughness and layer continuity.
+- Reports the thickness distribution of each phase as a histogram and a normal probability plot, statistics per layer, interface roughness and layer continuity.
 - Measures how much of each layer is interrupted, and how much of that is void or filled by something else.
 - Measures several images in one go and combines the results.
 - Exports CSV tables, an annotated image and a project file that can be reopened later.

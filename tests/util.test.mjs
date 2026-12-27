@@ -2,7 +2,7 @@ import './kernels.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
-import { summarize, histogram } from '../js/core/stats.js';
+import { summarize, histogram, normalPlot, normalQuantile } from '../js/core/stats.js';
 import { detectScaleBars, acrossScale, pixelSizeFromText } from '../js/core/scale.js';
 import { makeFrame } from '../js/core/image.js';
 import { decodeTiff } from '../js/core/tiff.js';
@@ -21,6 +21,23 @@ test('histogram counts everything once', () => {
   assert.ok(h.counts.length <= 41);
   assert.equal(histogram([5, 5]).counts.reduce((a, b) => a + b), 2);
   assert.equal(histogram([]).counts.length, 0);
+});
+
+test('normal quantiles match known values', () => {
+  for (const [p, z] of [[0.5, 0], [0.975, 1.959963985], [0.99, 2.326347874], [0.001, -3.090232306], [0.02, -2.053748911]]) {
+    assert.ok(Math.abs(normalQuantile(p) - z) < 1e-7, `${p}`);
+  }
+});
+
+test('normal probability plot is straight for normal values and keeps the tails', () => {
+  const n = 5000, v = Array.from({ length: n }, (_, i) => 10 + 2 * normalQuantile((((i * 7) % n) + 0.5) / n));
+  const pts = normalPlot(v), sorted = v.toSorted((a, b) => a - b);
+  assert.ok(pts.length > 60 && pts.length <= 121, `${pts.length} points`);
+  for (const p of pts) assert.ok(Math.abs(p.value - (10 + 2 * p.z)) < 1e-9);
+  assert.deepEqual(pts.slice(0, 5).map((p) => p.value), sorted.slice(0, 5));
+  assert.equal(pts.at(-1).value, sorted.at(-1));
+  assert.equal(normalPlot([3, 1, 2]).length, 3);
+  assert.deepEqual([normalPlot([]), normalPlot([1, 2]), normalPlot([5, 5, 5])], [[], [], []]);
 });
 
 test('scale bar is found in a legend strip and on top of the image', () => {
