@@ -65,10 +65,12 @@ Interruptions are marked with bars along the layer: magenta for voids, yellow wh
 1. **Open.** Open or drop all images at once. The first one is shown for the setup, and the others wait. Images can also be chosen later in step 6, or dropped while an image is open.
 2. **Set up.** Set up and analyze this image as described above. Its region, settings and learned phases are applied to every image.
 3. **Start.** Press *Measure … chosen images* above the results or in step 6. A summary shows the setup and possible problems before anything starts. The image used for the setup counts only if it is among the chosen ones.
-4. **Check.** The heading tells how many images need a look; *Show only images to check* lists just these. Click a picture to see the measurement lines, and use the arrow keys to go through the images. *Check* opens an image, so that you can correct its region, angle, scale, strokes or layers and analyze it again. *Use this result* puts it into the list, and the other images stay as they are.
+4. **Check.** The heading tells how many images may have been measured wrongly; *Show only images to check* lists just these. Click a picture to see the measurement lines, and use the arrow keys to go through the images. *Check* opens an image, so that you can correct its region, angle, scale, strokes or layers and analyze it again. *Use this result* puts it into the list, and the other images stay as they are.
 
 - **Scale.** *Same as the current image* suits images taken at one magnification. With *read from each image*, the pixel size comes from the file or from its scale bar, which must stand for the length entered in step 2.
-- **Notes.** They point out images with a different size or magnification, information bars inside the region and layers of unusual thickness. Thick outermost layers are left out unless you clear the box above the table. In images checked by hand, the layers chosen there count instead.
+- **Notes.** Those marked ⚠ say that the result may be wrong, with the most serious one first; the others only explain it.
+- **Left out at first.** Images of low reliability, and images whose file or scale bar contradicts the scale used, do not count until you tick their box or correct them with *Check*.
+- **Layers.** Thick outermost layers are left out unless you clear the box above the table. In images checked by hand, the layers chosen there count instead.
 - **Output.** *Images CSV* has one row per image and phase, *Layers CSV* one row per layer, and *All measurements CSV* every single value.
 
 *Exclude* strokes apply only to the image they were painted on. Results are not stored: save the CSV files before you close the page or measure other images.

@@ -174,6 +174,23 @@ test('strokes of an image replace the learned phases only if both lie inside its
   assert.equal(own({ roi: { x: 20, y: 20, w: 600, h: 80 } }).forest, prepared.forest);
 });
 
+test('serious warnings come before mere notes, and a contradicted scale makes a result doubtful', () => {
+  const good = analyzeItem(image({ width: 800, height: 480 }).img, setup());
+  assert.match(good.warnings.slice(good.serious).join(), /size differs/);
+  assert.equal(good.serious, 0); assert.equal(good.doubtful, false);
+  const { img } = image({ width: 800, height: 480 }, 'PixelWidth=2e-9\n'), other = analyzeItem(img, setup());
+  assert.equal(other.serious, 1); assert.match(other.warnings[0], /differs from the scale/); assert.equal(other.doubtful, true);
+  assert.equal(analyzeItem(img, setup({}, { mode: 'each' })).doubtful, false);
+});
+
+test('low reliability is named first and makes a result doubtful until it is measured well', () => {
+  const { img } = image({ layers: 12 }), roi = { x: 20, y: 20, w: 600, h: 440 }, r = analyze({ ...img, roi, angle: 0 });
+  const inputs = { roi, angle: 0, pixel: 1, stretchY: 1, warnings: ['Another warning'] };
+  const poor = itemResult({ ...r, quality: { ...r.quality, level: 'poor', coverage: 0.4 } }, inputs), fine = itemResult(r, inputs);
+  assert.match(poor.warnings[0], /Low reliability.*40 %/); assert.equal(poor.warnings[1], 'Another warning'); assert.equal(poor.doubtful, true);
+  assert.equal(fine.warnings[0], 'Another warning'); assert.equal(fine.doubtful, false);
+});
+
 test('a grey level for voids that was changed for one image is used as it is', () => {
   const { img } = image({}), prepared = prepareSetup(img, payload({ options: { voidLevel: 40 } }));
   const own = (voidLevel) => ownInputs(prepared, 640, { roi: prepared.roi, angle: 0, labels: null, options: { voidLevel } }).options;

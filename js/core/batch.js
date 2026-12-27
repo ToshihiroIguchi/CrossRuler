@@ -68,19 +68,22 @@ function checkBar(bars, roi, { barLength, refPixel, unit }, warnings) {
 
 /** Pixel size of one image in the unit of the setup, following the chosen scaling mode. */
 function itemPixel(img, roi, scaling, warnings) {
+  let scaleDoubt = false;
   const { mode, pixel, unit, barLength } = scaling;
   const meta = pixelSizeFromText(img.text), fromFile = meta && UNITS[unit] ? meta / UNITS[unit] : null;
   if (mode === 'same') {
     if (fromFile && Math.abs(fromFile / pixel - 1) > 0.01) {
       warnings.push(`The file states ${+fromFile.toPrecision(4)} ${unit} per px, which differs from the scale used`);
+      scaleDoubt = true;
     }
     if (scaling.refBar && !fromFile) {
       const bars = detectScaleBars(img.gray, img.w, img.h);
       if (bars.length && !matchingBar(bars, scaling.refBar)) {
         warnings.push(`Check the magnification: the scale bar seems to be ${bars[0].length.toFixed(0)} px long, not ${scaling.refBar.toFixed(0)} px as in the reference image`);
+        scaleDoubt = true;
       }
     }
-    return { pixel, bar: null };
+    return { pixel, bar: null, scaleDoubt };
   }
   if (fromFile) return { pixel: fromFile, bar: null };
   if (!(barLength > 0)) throw new Error('No pixel size in the file, and no scale bar length was entered.');
@@ -103,47 +106,58 @@ export function legendNotes({ gray, w, h }, roi) {
  * The reference image itself keeps its own strokes, angle and scale.
  */
 export function* analyzeItemSteps(img, setup) {
-  const warnings = [], { ref, scaling } = setup;
+  const warnings = [], minor = [], { ref, scaling } = setup;
   const whole = setup.roi.w === ref.w && setup.roi.h === ref.h;
-  if (img.w !== ref.w || img.h !== ref.h) warnings.push(`Image size differs (${img.w} × ${img.h} px)`);
+  if (img.w !== ref.w || img.h !== ref.h) minor.push(`Image size differs (${img.w} × ${img.h} px)`);
   const roi = itemRoi(setup, img.w, img.h);
   if (!whole && roi.w * roi.h < 0.5 * setup.roi.w * setup.roi.h) throw new Error('The region does not fit this image.');
   warnings.push(...legendNotes(img, roi));
   const own = isReference(img, ref);
-  const { pixel, bar } = own && scaling.refPixel ? { pixel: scaling.refPixel, bar: null } : itemPixel(img, roi, scaling, warnings);
+  const { pixel, bar, scaleDoubt = false } = own && scaling.refPixel ? { pixel: scaling.refPixel, bar: null } : itemPixel(img, roi, scaling, warnings);
   const angle = own ? setup.refAngle : setup.angle ?? (yield* findDirectionSteps(img.gray, img.w, img.h, roi));
   if (Number.isFinite(setup.refAngle) && Math.abs(normalizeAngle(angle - setup.refAngle)) > 10) {
     warnings.push(`The estimated angle ${+angle.toFixed(2)}° is far from ${+setup.refAngle.toFixed(2)}° in the reference image. If it is wrong, set Angle to "same as the current image"`);
   }
   const r = yield* analyzeSteps({ gray: img.gray, w: img.w, h: img.h, roi, angle, labels: own ? setup.labels : null, forest: setup.forest, workScale: setup.workScale, options: setup.options });
-  if (!r.layers.length) throw new Error(['No complete layers were found', ...warnings].join('. ') + '.');
-  if (setup.workScale && r.frame.scale > 1.05 * setup.workScale) warnings.push('Large region, measured at a lower resolution than the reference image');
-  return { ...itemResult(r, { roi, angle, pixel, bar, stretchY: scaling.stretchY, warnings }), own };
+  if (!r.layers.length) throw new Error(['No complete layers were found', ...warnings, ...minor].join('. ') + '.');
+  if (setup.workScale && r.frame.scale > 1.05 * setup.workScale) minor.push('Large region, measured at a lower resolution than the reference image');
+  return { ...itemResult(r, { roi, angle, pixel, bar, stretchY: scaling.stretchY, warnings, minor, scaleDoubt }), own };
 }
 
-/** What is kept of the analysis `r` of one image: layers in physical units, and `warnings` with notes on the result added. */
-export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warnings: before = [] }) {
-  const warnings = [...before], k = acrossScale(r.frame, pixel, pixel * stretchY), ku = alongScale(r.frame, pixel, pixel * stretchY);
+/**
+ * What is kept of the analysis `r` of one image: layers in physical units, and `warnings`. The first `serious` of them say
+ * that the result may be wrong, with the worst in front; the others only explain it. `doubtful` results should not count
+ * before somebody has looked at them: most layers could not be followed, or the image contradicts the scale.
+ */
+export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warnings: before = [], minor = [], scaleDoubt = false }) {
+  const k = acrossScale(r.frame, pixel, pixel * stretchY), ku = alongScale(r.frame, pixel, pixel * stretchY);
   const layers = r.layers.map((l) => {
     const values = l.samples.map((s) => s.thickness * k);
     return { id: l.id, phase: l.phase, center: l.center, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples, interruptions: l.interruptions, gaps: gapStats([l], ku), gapResolution: l.interruptions ? l.interruptions.resolution * ku : NaN, values, ...summarize(values) };
   });
   const outer = thickOuterLayers(layers), odd = unusualLayers(layers, outer), other = odd.filter((id) => !outer.includes(id));
-  if (outer.length) warnings.push(`Thick outermost layers: ${outer.join(', ')}`);
-  if (other.length) warnings.push(`Unusual thickness: ${other.slice(0, 6).join(', ')}${other.length > 6 ? ', …' : ''}`);
-  if (r.blurSigma && Math.min(...layers.map((l) => l.median)) / k < 2.5 * r.blurSigma) warnings.push('Some layers are thin compared with the blur');
-  if (r.quality.level === 'poor') warnings.push(`Low reliability: a layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region on average`);
-  if (r.inside) warnings.push('Only the stack of fine layers was measured, without its thicker surroundings');
-  const { reasons, striped } = r.quality;
-  if (reasons.includes('stripes')) warnings.push(`Layers were probably missed: thinner layers show ${striped.length ? `inside ${striped.slice(0, 6).join(', ')}${striped.length > 6 ? ', …' : ''}` : 'where nothing was measured'}`);
-  if (reasons.includes('gaps')) warnings.push(`A layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region on average`);
-  if (r.quality.level === 'check' && reasons.includes('phases')) warnings.push('The two phases are hard to tell apart');
-  if (layers.some((l) => !l.gaps.layers || l.interruptions.faint)) warnings.push('Interruptions could not be judged in some layers or parts of them, because their contrast is too low');
-  if (!r.blurSure) warnings.push('The blur of the image could not be determined. Thicknesses are not corrected for it, and short interruptions are uncertain');
-  if (!r.voids && layers.some((l) => l.gaps.count)) warnings.push('Voids cannot be told from the darker phase');
-  if (r.hiddenThin) warnings.push(`Continuous layers thinner than the limit in Settings were not measured: ${r.hiddenThin}`);
-  if (r.fragments > layers.length) warnings.push(`${r.fragments} layer fragments left out`);
-  return { roi, angle, pixel, bar, layers, outer, odd, frame: r.frame, blurSigma: r.blurSigma, fragments: r.fragments, warnings };
+  const poor = r.quality.level === 'poor', { reasons, striped } = r.quality, seen = Math.round(r.quality.coverage * 100);
+  const list = (ids) => `${ids.slice(0, 6).join(', ')}${ids.length > 6 ? ', …' : ''}`;
+  const serious = [
+    poor && `Low reliability: a layer could be followed through only ${seen} % of the region on average`,
+    ...before,
+    reasons.includes('stripes') && `Layers were probably missed: thinner layers show ${striped.length ? `inside ${list(striped)}` : 'where nothing was measured'}`,
+    reasons.includes('gaps') && `A layer could be followed through only ${seen} % of the region on average`,
+    r.quality.level === 'check' && reasons.includes('phases') && 'The two phases are hard to tell apart',
+    other.length && `Unusual thickness: ${list(other)}`,
+    r.hiddenThin && `Continuous layers thinner than the limit in Settings were not measured: ${r.hiddenThin}`,
+    !r.blurSure && 'The blur of the image could not be determined. Thicknesses are not corrected for it, and short interruptions are uncertain',
+    r.blurSigma && Math.min(...layers.map((l) => l.median)) / k < 2.5 * r.blurSigma && 'Some layers are thin compared with the blur',
+  ].filter(Boolean);
+  const notes = [
+    ...minor,
+    outer.length && `Thick outermost layers: ${outer.join(', ')}`,
+    r.inside && 'Only the stack of fine layers was measured, without its thicker surroundings',
+    layers.some((l) => !l.gaps.layers || l.interruptions.faint) && 'Interruptions could not be judged in some layers or parts of them, because their contrast is too low',
+    !r.voids && layers.some((l) => l.gaps.count) && 'Voids cannot be told from the darker phase',
+    r.fragments > layers.length && `${r.fragments} layer fragments left out`,
+  ].filter(Boolean);
+  return { roi, angle, pixel, bar, layers, outer, odd, frame: r.frame, blurSigma: r.blurSigma, fragments: r.fragments, warnings: [...serious, ...notes], serious: serious.length, doubtful: poor || scaleDoubt };
 }
 
 export const analyzeItem = (img, setup) => runSteps(analyzeItemSteps(img, setup));

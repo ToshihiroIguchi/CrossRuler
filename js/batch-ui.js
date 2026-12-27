@@ -18,8 +18,8 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
   const skipped = ({ outer, odd }, id) => ($('batchSkipOuter').checked && outer.includes(id)) || ($('batchSkipOdd').checked && odd.includes(id));
   /** Layers that count. In an image checked by hand, the choice made there stands. */
   const kept = (it) => (it.result ? it.result.layers.filter((l) => !(it.own ? it.own.excluded.has(l.id) : skipped(it.result, l.id))) : []);
-  /** Failed, or with notes nobody has looked at. Thick outermost layers that are left out anyway need no attention. */
-  const toCheck = (it) => it.failed || (!it.own && !!it.result && it.result.warnings.length > ($('batchSkipOuter').checked && it.result.outer.length ? 1 : 0));
+  /** Failed, or possibly wrong and not yet looked at. Thick outermost layers matter only if they count. */
+  const toCheck = (it) => it.failed || (!it.own && !!it.result && (it.result.serious > 0 || (!$('batchSkipOuter').checked && it.result.outer.length > 0)));
   const count = (n) => `${n} image${n === 1 ? '' : 's'}`;
   /** Statistics of one image and phase, kept because the table is redrawn after every image. */
   const stats = (it, p) => {
@@ -96,6 +96,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
           try {
             it.result = await ask('item', { gray: img.gray, w: img.width, h: img.height, text: img.text });
             it.state = '';
+            it.on = !it.result.doubtful; // counts once somebody has looked at it and ticked the box
           } catch (e) { it.state = e.message; it.failed = true; }
           try { it.url = await picture(img, it.result); } catch (e) { it.result?.warnings.push(`No picture could be made (${e.message})`); }
         } catch (e) { it.state = e.message; it.failed = it.unreadable = true; }
@@ -147,8 +148,8 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
   }
 
   function show() {
-    const nm = names(), ok = items.filter((it) => it.result).length, bad = items.filter((it) => it.failed).length, open = items.filter(toCheck).length;
-    if (!running) $('batchProgress').textContent = `${ok} of ${items.length} images measured${bad ? `, ${bad} failed` : ''}${open ? ` · ⚠ ${open} to check` : ''}`;
+    const nm = names(), ok = items.filter((it) => it.result).length, bad = items.filter((it) => it.failed).length, open = items.filter(toCheck).length, out = items.filter((it) => it.result && !it.on).length;
+    if (!running) $('batchProgress').textContent = `${ok} of ${items.length} images measured${bad ? `, ${bad} failed` : ''}${open ? ` · ⚠ ${open} to check` : ''}${out ? ` · ${out} not counted` : ''}`;
     $('batchStop').hidden = !running; $('batchClear').hidden = running;
     for (const id of ['batchCsvImages', 'batchCsvLayers', 'batchCsvAll']) $(id).disabled = running || !ok;
 
@@ -176,7 +177,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
         return [phase(p), String(s.layers), fmt(s.mean), fmt(s.sd), pct(s.continuity), pct(s.gaps.rate), pct(s.gaps.voidShare)];
       }).map((c) => c.map((x, j) => el('td', j ? {} : { class: 'left' }, x)));
       const body = el('tbody', { 'data-item': i },
-        el('tr', {}, both({ class: 'name' }, el('label', {}, box, ` ${it.name}`)), both({}, pic), both({}, open), both({ class: 'note' }, noteOf(it)), ...cells[0], both({}, r ? `${+r.angle.toFixed(2)}°` : ''), ...(each ? [both({}, r ? fmt(r.pixel) : '')] : [])),
+        el('tr', {}, both({ class: 'name' }, el('label', {}, box, ` ${it.name}`), ...(r && !it.on ? [el('div', { class: 'hint' }, 'Not counted')] : [])), both({}, pic), both({}, open), both({ class: 'note' }, noteOf(it)), ...cells[0], both({}, r ? `${+r.angle.toFixed(2)}°` : ''), ...(each ? [both({}, r ? fmt(r.pixel) : '')] : [])),
         el('tr', {}, ...cells[1]));
       body.classList.toggle('off', !it.on || !r);
       bodies.push(body);
@@ -192,7 +193,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
   /** The first note, with the others folded away so that rows stay low. */
   function noteOf(it) {
     if (!it.result) return `${it.failed ? '✕ ' : ''}${it.state}`;
-    const w = it.result.warnings.map((x) => `⚠ ${x}`), parts = it.own ? ['✓ Checked by hand', ...w] : w;
+    const w = it.result.warnings.map((x, i) => (i < it.result.serious ? `⚠ ${x}` : x)), parts = it.own ? ['✓ Checked by hand', ...w] : w;
     if (parts.length < 2) return parts[0] ?? '';
     const d = el('details', { open: it.unfolded }, el('summary', {}, `${parts[0]} (+${parts.length - 1})`), ...parts.slice(1).map((x) => el('div', {}, x)));
     d.ontoggle = () => { it.unfolded = d.open; };
