@@ -54,7 +54,7 @@ summary { cursor: pointer; margin-top: 6px; }
 #batchTable img { display: block; height: 44px; max-width: 90px; object-fit: contain; } #batchTable .pic { padding: 1px; border-color: transparent; background: none; }
 #batchTable th, #batchTable td { padding-right: 8px; } #batchTable td { vertical-align: middle; } #batchTable tbody { border-bottom: 1px solid var(--line); } #batchTable tbody td { border-bottom: 0; }
 #batchTable .name { white-space: normal; overflow-wrap: anywhere; min-width: 130px; } #batchTable .left { text-align: left; }
-#batchTable .note { white-space: normal; padding-right: 12px; min-width: 200px; text-align: left; } #batchTable summary { margin: 0; } #batchTable tbody.off td { color: var(--ink2); }
+#batchTable .note { white-space: normal; padding-right: 12px; min-width: 180px; text-align: left; } #batchTable summary { margin: 0; } #batchTable tbody.off td { color: var(--ink2); }
 #preview { max-width: 96vw; max-height: 96vh; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
 #preview::backdrop { background: #000a; } #preview form { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 #preview img { display: block; max-width: 92vw; max-height: 84vh; }
