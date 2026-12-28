@@ -99,9 +99,10 @@ function uprightMarks(gray, w, h, x0, y0, x1, y1) {
   let open = [];
   for (let y = y0; y <= y1; y++) {
     const next = [], row = y * w;
+    let near = 0; // marks of the row above are nearly in order, so those far to the left are done with
     for (let x = from; y < y1 && x < to; x++) {
       const v = gray[row + x];
-      if (v < gray[row + x - 1] || v <= gray[row + x + 1] || v - gray[row + x - away] <= TICK_INK) continue; // the last pixel of a peak
+      if (v <= TICK_INK || v < gray[row + x - 1] || v <= gray[row + x + 1]) continue; // the last pixel of a peak
       // Extent of the mark at half its height above the image around it.
       let s = x, e = x;
       while (x - s <= wide && s > 0 && gray[row + s - 1] >= v - TICK_INK / 2) s--;
@@ -114,7 +115,12 @@ function uprightMarks(gray, w, h, x0, y0, x1, y1) {
       let sum = 0, at = 0;
       for (let i = s - 1; i <= e + 1; i++) { const d = Math.max(0, gray[row + i] - Math.max(left, right)); sum += d; at += d * i; }
       const m = { x: at / sum, width: e - s + 1, level: v, ink: v - Math.max(left, right) };
-      const g = open.find((o) => !o.used && Math.abs(o.x - m.x) <= 1.25 && Math.abs(o.width - m.width) <= 2);
+      while (near < open.length && open[near].x < m.x - 4) near++;
+      let g = null;
+      for (let i = near; !g && i < open.length && open[i].x <= m.x + 4; i++) {
+        const o = open[i];
+        if (!o.used && Math.abs(o.x - m.x) <= 1.25 && Math.abs(o.width - m.width) <= 2) g = o;
+      }
       if (g) { g.used = true; next.push({ ...g, used: false, y1: y, n: g.n + 1, sx: g.sx + m.x, sw: g.sw + m.width, ink: Math.min(g.ink, m.ink), level: Math.max(g.level, v) }); }
       else next.push({ ...m, y0: y, y1: y, n: 1, sx: m.x, sw: m.width });
       x = e;
@@ -132,15 +138,25 @@ function uprightMarks(gray, w, h, x0, y0, x1, y1) {
  * length depends on them.
  */
 function detectOverlayTicks(gray, w, h, x0, y0, x1, y1) {
-  const marks = uprightMarks(gray, w, h, x0, Math.max(y0, Math.floor((1 - TICK_AREA) * h)), x1, y1).sort((a, b) => a.x - b.x), out = [];
+  const marks = uprightMarks(gray, w, h, x0, Math.max(y0, Math.floor((1 - TICK_AREA) * h)), x1, y1).sort((a, b) => a.x - b.x), out = [], rows = new Map();
+  for (const m of marks) if (rows.has(m.y0)) rows.get(m.y0).push(m); else rows.set(m.y0, [m]);
   for (const a of marks) {
     const sameRows = (m) => Math.min(m.y1, a.y1) - Math.max(m.y0, a.y0) + 1 >= SHARED * (Math.max(m.y1, a.y1) - Math.min(m.y0, a.y0) + 1);
-    const alike = marks.filter((m) => sameRows(m) && Math.abs(m.width - a.width) <= 1 && Math.abs(m.level - a.level) <= TICK_FLAT);
-    for (const b of alike) {
+    const alike = [], reach = Math.ceil((1 / SHARED - 1) * a.n); // marks that start further away cannot share enough rows
+    for (let y = a.y0 - reach; y <= a.y0 + reach; y++) for (const m of rows.get(y) ?? []) if (sameRows(m) && Math.abs(m.width - a.width) <= 1 && Math.abs(m.level - a.level) <= TICK_FLAT) alike.push(m);
+    alike.sort((p, q) => p.x - q.x);
+    const own = alike.indexOf(a);
+    // At most one mark may stand between the ticks, so the last tick is among the next ones.
+    for (const b of alike.slice(own + 1, own + TICKS + 1)) {
       const step = (b.x - a.x) / (TICKS - 1);
       if (step < 6 || b.x - a.x < 0.1 * w || a.width > step / 3) continue;
       // Ticks sit on whole pixels of the screen, of which an image of high resolution has fewer.
-      const slack = Math.max(1.25, 0.04 * step, Math.min(0.0015 * w, step / 8)), at = (x) => alike.find((m) => Math.abs(m.x - x) <= slack), set = [];
+      const slack = Math.max(1.25, 0.04 * step, Math.min(0.0015 * w, step / 8)), set = [];
+      const at = (x) => { // the first mark at this place
+        let lo = 0, hi = alike.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (alike[mid].x < x - slack) lo = mid + 1; else hi = mid; }
+        return lo < alike.length && alike[lo].x <= x + slack ? alike[lo] : undefined;
+      };
       for (let k = 0; k < TICKS; k++) { const m = at(a.x + k * step); if (m) set.push({ k, m }); }
       if (set.length < SEEN || at(a.x - step) || at(b.x + step) || at(a.x + step / 2)) continue; // a longer or denser pattern
       // A tick that does not stand out must be hidden by something as bright, not missing.
@@ -164,6 +180,9 @@ function detectOverlayTicks(gray, w, h, x0, y0, x1, y1) {
   }
   return out;
 }
+
+/** Whether a bar is low enough for its length. */
+const isFlat = (height, length, h) => height <= Math.max(4, length / 4) && height <= 0.05 * h;
 
 const HALVES = 0.8, TEXT_GAP = 1.5; // least ratio of the two lengths; greatest gap relative to them
 const MARGIN = 0.2, PLAIN = 0.4; // between line and text, relative to the gap; least share of plain background
@@ -196,17 +215,25 @@ function joinHalves(gray, w, h, bars) {
   return out;
 }
 
-/** Whether a line is one edge of a closed frame, or the margin of a filled label, instead of a bar. */
+/**
+ * Whether a line is one edge of a closed frame, or the margin of a filled label, instead of a bar. A bar may itself be
+ * drawn as an outline: a rectangle as flat as a solid bar, with nothing inside and nothing attached to it.
+ */
 function isFrameEdge(on, { a, b, y0, y1 }, h) {
   for (const dir of [-1, 1]) {
-    let left = true, open = false;
+    let left = true, open = false, empty = true;
+    const th = y1 - y0 + 1, sides = (y) => [0, 1, 2].some((d) => on(a + d, y)) && [0, 1, 2].some((d) => on(b - d, y));
     for (let y = dir < 0 ? y0 - 1 : y1 + 1, n = 1; left && y >= 0 && y < h && n <= b - a; y += dir, n++) {
-      left = [0, 1, 2].some((d) => on(a + d, y)) && [0, 1, 2].some((d) => on(b - d, y));
-      let ink = 0;
-      for (let x = a + 2; x <= b - 2; x++) if (on(x, y)) ink++;
+      left = sides(y);
+      let ink = 0, inside = 0;
+      for (let x = a + 2; x <= b - 2; x++) if (on(x, y)) { ink++; if (x > a + th + 1 && x < b - th - 1) inside++; }
       const full = ink >= 0.98 * (b - a - 3);
-      if (!full) open = true;
-      if (left && full && open && n > 3) return true;
+      if (!full) { open = true; if (inside > 0.02 * (b - a)) empty = false; }
+      if (left && full && open && n > 3) {
+        const height = n + 2 * th, beyond = y + dir * (th + 2);
+        if (empty && isFlat(height, b - a + 1, h) && beyond >= 0 && beyond < h && !sides(beyond)) break; // an outlined bar
+        return true;
+      }
     }
   }
   return false;
@@ -244,7 +271,7 @@ export function detectScaleBars(gray, w, h, rect = null) {
   for (const t of detectOverlayTicks(gray, w, h, x0, y0, x1, y1)) if (!ticks.some((o) => Math.abs(o.y1 - t.y1) < 0.02 * h)) ticks.push(t);
   for (const c of found) {
     const len = c.b - c.a + 1, th = c.y1 - c.y0 + 1;
-    if (len > 0.9 * w || c.a <= 1 || c.b >= w - 2 || th > Math.max(4, len / 4) || th > 0.05 * h) continue;
+    if (len > 0.9 * w || c.a <= 1 || c.b >= w - 2 || !isFlat(th, len, h)) continue;
     const mean = (xa, xb, ya, yb) => {
       let s = 0, n = 0;
       for (let y = Math.max(0, ya); y <= Math.min(h - 1, yb); y++) for (let x = Math.max(0, xa); x <= Math.min(w - 1, xb); x++) { s += gray[y * w + x]; n++; }

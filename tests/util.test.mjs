@@ -112,12 +112,20 @@ test('the frame or margin of a label is not taken for the bar inside it', () => 
   assert.ok(Math.abs(found(frame).length - 100) < 0.5, `length ${found(frame).length}`);
 });
 
+test('a bar drawn as an outline is measured over its full length', () => {
+  for (const [height, inside] of [[8, 0], [12, 120], [20, 120]]) {
+    const gray = new Float32Array(800 * 600).fill(120);
+    box(gray, 800, 500, 540, 700, 540 + height, 255); box(gray, 800, 502, 542, 698, 538 + height, inside);
+    assert.ok(Math.abs(found(gray)?.length - 200) < 0.5, `height ${height}: ${found(gray)?.length}`);
+  }
+});
+
 /** Ticks drawn over the image, some of them hidden by bright spots. */
-function overlay({ count = 11, hidden = [], step = 29.3, x = 440 } = {}) {
+function overlay({ count = 11, hidden = [], step = 29.3, x = 440, width = 3 } = {}) {
   const gray = scene();
   for (let k = 0; k < count; k++) {
     const at = Math.round(x + k * step);
-    box(gray, 800, at, 560, at + 3, 569, 255);
+    box(gray, 800, at, 560, at + width, 569, 255);
     if (hidden.includes(k)) box(gray, 800, at - 8, 552, at + 10, 578, 250);
   }
   return found(gray);
@@ -128,8 +136,18 @@ test('a tick scale drawn over the image is measured', () => {
     const b = overlay({ hidden });
     assert.ok(b && Math.abs(b.length - 293) < 1 && Math.abs(b.x1 - 441) < 1, `${hidden}: ${b?.x1} ${b?.length}`);
   }
+  for (const width of [2, 4, 5]) assert.ok(Math.abs(overlay({ width })?.length - 293) < 1, `width ${width}: ${overlay({ width })?.length}`);
   // The length is unknown without the first or the last tick, and other numbers of marks are not a scale.
   for (const spec of [{ hidden: [0] }, { hidden: [10] }, { hidden: [2, 4, 6, 8] }, { count: 10 }, { count: 12 }]) assert.equal(overlay(spec), undefined, JSON.stringify(spec));
+});
+
+test('a regular pattern of many bright marks does not slow down the search for ticks', () => {
+  const w = 3000, h = 2400, gray = new Float32Array(w * h).fill(120);
+  for (let y = 1830; y + 10 < h; y += 24) for (let x = 30; x + 3 < w; x += 12) box(gray, w, x, y, x + 3, y + 10, 255);
+  const start = performance.now();
+  assert.deepEqual(detectScaleBars(gray, w, h), []);
+  const time = performance.now() - start;
+  assert.ok(time < 1500, `${Math.round(time)} ms`); // well above the usual time, far below that of comparing all marks
 });
 
 test('non-square pixels change the perpendicular distance', () => {
