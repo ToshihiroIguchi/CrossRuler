@@ -28,7 +28,7 @@ test('blurring equals the plain version', () => {
 });
 
 test('the labelling grid equals the plain version', () => {
-  for (const [w, h] of [[40, 30], [7, 50], [1, 20], [33, 1]]) {
+  for (const [w, h] of [[40, 30], [7, 50], [1, 20], [33, 1], [8, 4], [8, 5], [9, 9], [41, 31], [30, 40]]) {
     const evidence = noise(w * h, 5, 6), a = solveField(evidence, w, h, 2, 1.5, 15), b = reference.solveField(evidence, w, h, 2, 1.5, 15).belief;
     assert.ok(a.every((x, i) => Math.abs(x - b[i]) < 1e-3 && (Math.abs(b[i]) < 1e-3 || x > 0 === b[i] > 0)), `${w} x ${h}`);
   }

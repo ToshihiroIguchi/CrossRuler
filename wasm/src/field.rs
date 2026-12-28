@@ -1,5 +1,6 @@
 //! Two phases and their labels, estimated in turn. js/core/field.js chooses the starting points.
 use crate::blur::{columns, normalise, rows, Shape};
+use core::arch::wasm32::*;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const BINS: usize = 64;
@@ -19,60 +20,117 @@ fn clip(x: f32, c: f32) -> f32 {
     if y.abs() < 1e-9 { 0.0 } else { y }
 }
 
+/// The same for four values at once.
+#[inline(always)]
+fn clip4(x: v128, c: v128) -> v128 {
+    let y = f32x4_pmax(f32x4_pmin(x, c), f32x4_neg(c));
+    v128_andnot(y, f32x4_lt(f32x4_abs(y), f32x4_splat(1e-9)))
+}
+
+/// One value from each of four rows; `at` holds the position in each row, to which `u` is added.
+#[inline(always)]
+unsafe fn gather(p: *const f32, at: [usize; 4], u: usize) -> v128 {
+    let x = v128_load32_zero(p.add(at[0] + u) as *const u32);
+    let x = v128_load32_lane::<1>(x, p.add(at[1] + u) as *const u32);
+    let x = v128_load32_lane::<2>(x, p.add(at[2] + u) as *const u32);
+    v128_load32_lane::<3>(x, p.add(at[3] + u) as *const u32)
+}
+
+#[inline(always)]
+unsafe fn scatter(p: *mut f32, at: [usize; 4], u: usize, x: v128) {
+    v128_store32_lane::<0>(x, p.add(at[0] + u) as *mut u32);
+    v128_store32_lane::<1>(x, p.add(at[1] + u) as *mut u32);
+    v128_store32_lane::<2>(x, p.add(at[2] + u) as *mut u32);
+    v128_store32_lane::<3>(x, p.add(at[3] + u) as *mut u32);
+}
+
 /// Most probable labels on a grid whose rows run along the layers: evidence per node plus a price for every change of
 /// label, `across` between rows and `along` between columns. Sequential tree-reweighted message passing; for two
 /// labels its bound is tight, so the result does not depend on a starting guess. msg holds the messages from the left,
 /// right, top and bottom, one plane each. belief is positive for label 1.
+/// Rows are handled in groups of four, each one column behind the row before it, so that all messages it needs are ready.
+/// The order of the sums is that of one row after the other, and so is the result.
 #[no_mangle]
 pub unsafe extern "C" fn solve_field(evidence: *const f32, msg: *mut f32, belief: *mut f32, w: usize, h: usize, across: f64, along: f64, sweeps: usize) {
     let (n, across, along) = (w * h, across as f32, along as f32);
-    let evidence = from_raw_parts(evidence, n);
-    let belief = from_raw_parts_mut(belief, n);
-    let (left, rest) = from_raw_parts_mut(msg, 4 * n).split_at_mut(n);
-    let (right, rest) = rest.split_at_mut(n);
-    let (top, bottom) = rest.split_at_mut(n);
-    let (mut sum, mut half) = (vec![0f32; w], vec![0f32; w]);
-    // Only the messages along a row depend on each other; everything else is vectorised.
-    for _ in 0..sweeps {
-        for v in 0..h {
-            let o = v * w..v * w + w;
-            let (e, l, r, b) = (&evidence[o.clone()], &mut left[o.clone()], &right[o.clone()], &bottom[o.clone()]);
-            let t = &top[o.clone()];
-            for u in 0..w {
-                sum[u] = e[u] + r[u] + t[u] + b[u];
-            }
-            for u in 0..w {
-                half[u] = 0.5 * (sum[u] + l[u]);
-                if u + 1 < w {
-                    l[u + 1] = clip(half[u] - r[u], along);
-                }
+    let (left, right, top, bottom) = (msg, msg.add(n), msg.add(2 * n), msg.add(3 * n));
+    // Single rows: forward over the columns from..to, backward over the same columns in reverse.
+    let forward = |v: usize, from: usize, to: usize| {
+        for i in v * w + from..v * w + to {
+            let half = 0.5 * (*evidence.add(i) + *right.add(i) + *top.add(i) + *bottom.add(i) + *left.add(i));
+            if i + 1 < (v + 1) * w {
+                *left.add(i + 1) = clip(half - *right.add(i), along);
             }
             if v + 1 < h {
-                let below = &mut top[o.end..o.end + w];
-                for u in 0..w {
-                    below[u] = clip(half[u] - b[u], across);
-                }
+                *top.add(i + w) = clip(half - *bottom.add(i), across);
             }
         }
-        for v in (0..h).rev() {
-            let o = v * w..v * w + w;
-            let (e, l, r, t) = (&evidence[o.clone()], &left[o.clone()], &mut right[o.clone()], &top[o.clone()]);
-            let (b, q) = (&bottom[o.clone()], &mut belief[o.clone()]);
-            for u in 0..w {
-                sum[u] = e[u] + l[u] + t[u] + b[u];
-            }
-            for u in (0..w).rev() {
-                q[u] = sum[u] + r[u];
-                if u > 0 {
-                    r[u - 1] = clip(0.5 * q[u] - l[u], along);
-                }
+    };
+    let backward = |v: usize, from: usize, to: usize| {
+        for i in (v * w + from..v * w + to).rev() {
+            let sum = *evidence.add(i) + *left.add(i) + *top.add(i) + *bottom.add(i) + *right.add(i);
+            *belief.add(i) = sum;
+            if i > v * w {
+                *right.add(i - 1) = clip(0.5 * sum - *left.add(i), along);
             }
             if v > 0 {
-                let above = &mut bottom[o.start - w..o.start];
-                for u in 0..w {
-                    above[u] = clip(0.5 * q[u] - t[u], across);
-                }
+                *bottom.add(i - w) = clip(0.5 * sum - *top.add(i), across);
             }
+        }
+    };
+    let (along4, across4, half4) = (f32x4_splat(along), f32x4_splat(across), f32x4_splat(0.5));
+    let groups = if w >= 8 { h.saturating_sub(1) / 4 } else { 0 }; // the last row of a group needs a row behind it
+    for _ in 0..sweeps {
+        for v in (0..4 * groups).step_by(4) {
+            // The columns that a full group cannot reach, at the start and at the end of the rows, are done one by one.
+            for j in 0..3 {
+                forward(v + j, 0, 3 - j);
+            }
+            let at = [v * w + 3, (v + 1) * w + 2, (v + 2) * w + 1, (v + 3) * w];
+            let mut l = gather(left, at, 0);
+            // What a row sends down is what the next row receives one step later.
+            let mut below = f32x4(*top.add(at[1]), *top.add(at[2]), *top.add(at[3]), 0.0);
+            for u in 0..w - 4 {
+                let (e, r, b) = (gather(evidence, at, u), gather(right, at, u), gather(bottom, at, u));
+                let t = i32x4_shuffle::<0, 4, 5, 6>(v128_load32_zero(top.add(at[0] + u) as *const u32), below);
+                let half = f32x4_mul(half4, f32x4_add(f32x4_add(f32x4_add(f32x4_add(e, r), t), b), l));
+                l = clip4(f32x4_sub(half, r), along4);
+                scatter(left, at, u + 1, l);
+                below = clip4(f32x4_sub(half, b), across4);
+                scatter(top.add(w), at, u, below);
+            }
+            for j in 0..4 {
+                forward(v + j, w - 1 - j, w);
+            }
+        }
+        for v in 4 * groups..h {
+            forward(v, 0, w);
+        }
+        for g in 0..groups {
+            let v = h - 1 - 4 * g; // first of four rows, going up
+            for j in 0..3 {
+                backward(v - j, w - 3 + j, w);
+            }
+            let at = [v * w, (v - 1) * w + 1, (v - 2) * w + 2, (v - 3) * w + 3];
+            let mut r = gather(right, at, w - 4);
+            let mut above = f32x4(*bottom.add(at[1] + w - 4), *bottom.add(at[2] + w - 4), *bottom.add(at[3] + w - 4), 0.0);
+            for u in (1..=w - 4).rev() {
+                let (e, l, t) = (gather(evidence, at, u), gather(left, at, u), gather(top, at, u));
+                let b = i32x4_shuffle::<0, 4, 5, 6>(v128_load32_zero(bottom.add(at[0] + u) as *const u32), above);
+                let sum = f32x4_add(f32x4_add(f32x4_add(f32x4_add(e, l), t), b), r);
+                scatter(belief, at, u, sum);
+                let half = f32x4_mul(half4, sum);
+                r = clip4(f32x4_sub(half, l), along4);
+                scatter(right, at, u - 1, r);
+                above = clip4(f32x4_sub(half, t), across4);
+                scatter(bottom.sub(w), at, u, above);
+            }
+            for j in 0..4 {
+                backward(v - j, 0, j + 1);
+            }
+        }
+        for v in (0..h - 4 * groups).rev() {
+            backward(v, 0, w);
         }
     }
 }
