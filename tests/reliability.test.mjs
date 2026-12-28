@@ -126,12 +126,84 @@ for (const [name, cover] of [['darker than both phases', 30], ['like the dark ph
     const image = threeLayers(cover), res = analyze(image), kept = res.layers.filter((l) => !res.open.includes(l.id));
     assert.deepEqual(kept.map((l) => l.phase), ['A', 'B', 'A']);
     kept.forEach((l, i) => assert.ok(Math.abs(l.stats.mean - [40, 60, 40][i]) < 0.5, `${l.id}: ${l.stats.mean}`));
-    if (cover < 100) assert.ok(res.open.length > 0, 'the surroundings were found');
+    if (cover === 80) assert.ok(res.open.length > 0, 'the surroundings were found');
     const item = itemResult(res, { roi: image.roi, angle: 0, pixel: 1, stretchY: 1 });
     assert.ok(res.open.every((id) => item.outer.includes(id)));
     assert.equal(item.warnings.slice(0, item.serious).some((x) => x.startsWith('Probably surroundings')), res.open.length > 0);
   });
 }
+
+/** Bands of [thickness, grey level] from the top; `shift` moves the interfaces of a column down. */
+function bands(list, { noise = 6, shift = () => 0, shade = 0 } = {}) {
+  const w = 640, h = 480, rand = rng(8), gray = new Float32Array(w * h);
+  for (let u = 0; u < w; u++) for (let v = 0; v < h; v++) {
+    let k = 0, rest = v - shift(u);
+    while (k < list.length - 1 && rest >= list[k][0]) rest -= list[k++][0];
+    const mix = k < list.length - 1 ? Math.max(0, rest + 1 - list[k][0]) : 0; // part of the pixel behind the interface
+    gray[v * w + u] = list[k][1] * (1 - mix) + (mix ? list[k + 1][1] * mix : 0) + shade * (u / w - 0.5) + noise * (rand() + rand() + rand() - 1.5) * 2;
+  }
+  return { gray, w, h, roi: { x: 20, y: 0, w: 600, h } };
+}
+const core = (level) => [[40, level], [60, 70], [40, level]];
+
+for (const [name, image] of [
+  ['a cover brighter than both phases', bands([[150, 230], ...core(170), [190, 230]])],
+  ['a cover and the background', bands([[60, 10], [90, 130], ...core(200), [90, 130], [100, 10]])],
+  ['a cover on one side only', bands([[150, 230], ...core(170), [190, 70]])],
+  ['a bright cover, with wavy layers', bands([[150, 230], ...core(170), [190, 230]], { shift: (u) => 8 * Math.sin(u / 60) })],
+  ['a bright cover, with uneven brightness', bands([[150, 230], ...core(170), [190, 230]], { shade: 50 })],
+  ['a bright cover, with much noise', bands([[150, 230], ...core(170), [190, 230]], { noise: 14 })],
+]) {
+  test(`layers are not merged with ${name}`, () => {
+    const res = analyze(image);
+    assert.equal(res.surrounded, true);
+    assert.deepEqual(res.layers.map((l) => l.phase), ['A', 'B', 'A']);
+    res.layers.forEach((l, i) => assert.ok(Math.abs(l.stats.mean - [40, 60, 40][i]) < 0.5, `${l.id}: ${l.stats.mean}`));
+    assert.ok(res.layers.every((l) => l.interruptions.gaps.length === 0), 'no interruptions');
+    assert.deepEqual(res.open, []);
+  });
+}
+
+test('thin layers in a dark cover are not merged with each other', () => {
+  const res = analyze(bands([[190, 30], [12, 200], [20, 90], [12, 200], [246, 30]]));
+  assert.deepEqual(res.layers.map((l) => [l.phase, Math.round(l.stats.mean)]), [['A', 12], ['B', 20], ['A', 12]]);
+});
+
+test('the phases can be swapped for a stack in a cover', () => {
+  const image = bands([[150, 230], ...core(170), [190, 230]]);
+  assert.deepEqual(analyze({ ...image, options: { brightIsA: false } }).layers.map((l) => l.phase), ['B', 'A', 'B']);
+});
+
+test('a stack of many layers is measured up to a bright cover', () => {
+  const list = Array.from({ length: 17 }, (_, i) => (i % 2 ? [16, 80] : [10, 170]));
+  const res = analyze(bands([[130, 235], ...list, [132, 235]]));
+  assert.equal(res.surrounded, true);
+  assert.equal(res.layers.length, 17);
+  res.layers.forEach((l, i) => assert.ok(Math.abs(l.stats.mean - list[i][0]) < 0.5, `${l.id}: ${l.stats.mean}`));
+});
+
+test('interruptions are found in a layer beside a cover', () => {
+  const image = bands([[150, 230], ...core(170), [190, 230]]);
+  for (let v = 150; v < 190; v++) for (let u = 300; u < 330; u++) image.gray[v * image.w + u] = 70;
+  const res = analyze(image), { gaps } = res.layers[0].interruptions;
+  assert.equal(res.surrounded, true);
+  assert.equal(gaps.length, 1);
+  assert.ok(Math.abs(gaps[0].end - gaps[0].start - 30) < 3);
+});
+
+test('a faint outermost layer is not taken for surroundings', () => {
+  const res = analyze(bands([[80, 80], [12, 145], [60, 80], [12, 180], [60, 80], [12, 180], [60, 80], [12, 180], [172, 80]]));
+  assert.equal(res.surrounded, false);
+  assert.equal(res.layers.filter((l) => l.phase === 'A').length, 4);
+});
+
+test('strokes take precedence over surroundings that were recognised', () => {
+  const image = bands([[150, 230], ...core(170), [190, 230]]), labels = new Uint8Array(image.w * image.h);
+  labels.fill(1, 170 * image.w + 200, 170 * image.w + 300); labels.fill(2, 220 * image.w + 200, 220 * image.w + 300);
+  const res = analyze({ ...image, labels });
+  assert.equal(res.trained, true);
+  assert.equal(res.surrounded, false);
+});
 
 for (const [name, spec] of [['plain', {}], ['shaded', { shadeX: 120, shadeY: 60 }], ['blurred', { blurSigma: 5, thicknessA: 14, thicknessB: 30, layers: 20 }], ['interrupted', { gaps: 0.6, seed: 5 }], ['faint', { levelA: 135, levelB: 120 }], ['wavy', { waviness: 8 }]]) {
   test(`no layer of a ${name} stack is taken for surroundings`, () => {

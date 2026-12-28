@@ -154,6 +154,7 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
     ...minor,
     thick.length && `Thick outermost layers: ${thick.join(', ')}`,
     r.inside && 'Only the stack of fine layers was measured, without its thicker surroundings',
+    r.surrounded && 'Surroundings with a grey level of their own were left out',
     layers.some((l) => !l.gaps.layers || l.interruptions.faint) && 'Interruptions could not be judged in some layers or parts of them, because their contrast is too low',
     !r.voids && layers.some((l) => l.gaps.count) && 'Voids cannot be told from the darker phase',
     r.fragments > layers.length && `${r.fragments} layer fragments left out`,

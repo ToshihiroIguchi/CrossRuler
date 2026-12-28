@@ -512,6 +512,7 @@ function showResults() {
   }
   if (r.quality.level === 'poor') notes.push(`⚠ Low reliability: on average a layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region. Compare the overlay with the image, choose a region with continuous layers, or paint strokes.`);
   if (r.inside) notes.push('Only the stack of fine layers was measured. Its thicker surroundings were left out.');
+  if (r.surrounded) notes.push('Surroundings with a grey level of their own were left out.');
   const { reasons, striped, coverage } = r.quality;
   if (reasons.includes('stripes')) notes.push(`⚠ Layers were probably missed: a regular pattern of thinner layers shows ${striped.length ? `inside ${striped.slice(0, 8).join(', ')}${striped.length > 8 ? ', …' : ''}` : 'where nothing was measured'}. Choose a region inside the stack without its surroundings, or paint strokes on the thin layers.`);
   if (reasons.includes('gaps')) notes.push(`⚠ On average a layer could be followed through only ${Math.round(coverage * 100)} % of the region. Compare the overlay with the image.`);

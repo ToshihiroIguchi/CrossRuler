@@ -4,6 +4,7 @@ import { measure } from './measure.js';
 import { findGaps } from './gaps.js';
 import { job, runSteps } from './steps.js';
 import { acrossStack, haloLayers, hiddenStack, openLayers } from './hidden.js';
+import { surroundedStack } from './surround.js';
 
 export const MAX_PIXELS = 2.5e6;
 
@@ -28,6 +29,7 @@ export function judge(layers, { field, simple }, stack = null, striped = []) {
 
 const DOUBTFUL_BLUR = 3; // px, the most that is assumed for interruptions if the blur of the image could not be determined
 const COVERS = 5, MANY = 8; // more regular layers than COVERS are given up only for MANY times as many fine ones
+const SURE = 0.8; // share of the lines on which each layer between surroundings has to be found
 const GOOD = 0.6, ENOUGH = 0.5; // shares of the region above which no other candidate, or no costly one, is tried
 
 /** Share of the measurable part of the region that lies inside layers followed along the stack. */
@@ -136,6 +138,22 @@ export function* solveSteps(al, options, settings, onProgress = null, costs = [1
 
 export const solve = (...args) => runSteps(solveSteps(...args));
 
+/**
+ * Result for a stack between surroundings of other grey levels, or null if there is none, if the user has painted the
+ * phases, or if not every layer can be followed or finer layers are hidden in the result.
+ */
+function solveSurrounded(al, options, settings) {
+  const { labels, data, frame: { w, h } } = al;
+  if (options.forest || labels?.some((l) => l === LABEL.A || l === LABEL.B)) return null;
+  const mask = labels ? al.mask.map((m, i) => (labels[i] === LABEL.IGNORE ? 0 : m)) : al.mask;
+  const found = surroundedStack({ ...al, mask }, { brightIsA: options.brightIsA !== false });
+  if (!found) return null;
+  const { prob, around } = found, result = measure({ prob, mask: found.mask, data, frame: al.frame }, settings);
+  if (result.layers.length !== found.layers || result.layers.some((l) => l.seen < SURE)) return null;
+  if (hiddenStack(data, mask, w, h, result.layers)) return null;
+  return { result, around, seg: { prob, mask: found.mask, field: null, simple: false, trained: false, forest: null, period: null, flattenSigma: null } };
+}
+
 /** Full pipeline. Option lengths are image pixels; result lengths are working-frame pixels (see frame.scale). */
 export function* analyzeSteps({ gray, w, h, roi, angle = 0, labels = null, options = {}, forest = null, workScale = 0 }, onProgress = null) {
   const r = clampRoi(roi, w, h);
@@ -150,17 +168,18 @@ export function* analyzeSteps({ gray, w, h, roi, angle = 0, labels = null, optio
     refine: options.refine !== false,
     blurCorrection: options.blurCorrection !== false,
   };
-  const { seg, result, inside = false } = yield* solveSteps(al, { ...options, forest }, settings, onProgress);
+  const { seg, result, inside = false, around = null } = solveSurrounded(al, { ...options, forest }, settings) ?? (yield* solveSteps(al, { ...options, forest }, settings, onProgress));
   // Wider stripes are only reported: with merged rows they are found, but not located well enough to solve them alone.
   const left = (step) => hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers, { step }), stack = left(1) ?? left(3) ?? left(6);
-  const gaps = findGaps(result.layers, al.data, seg.mask, al.frame, {
+  // Surroundings of another grey level say nothing about what a layer looks like where it is missing.
+  const gaps = findGaps(result.layers, al.data, around ? seg.mask.map((m, i) => (around[i] ? 0 : m)) : seg.mask, al.frame, {
     blurSigma: result.blurSure ? result.blur : Math.min(result.blur, DOUBTFUL_BLUR), limit: options.voidLevel > 0 ? options.voidLevel : null, relative: options.voidRelative ?? null,
   });
   result.layers.forEach((l, i) => { l.interruptions = gaps.layers[i]; });
   const open = openLayers(result.layers, al.data, seg.mask, al.frame.w, al.frame.h);
   const classes = new Uint8Array(seg.prob.length);
-  for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
-  return { ...result, open, inside, voids: gaps.voids, gapResolution: gaps.resolution, levels: gaps.levels, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
+  for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] && !around?.[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
+  return { ...result, open, inside, surrounded: !!around, voids: gaps.voids, gapResolution: gaps.resolution, levels: gaps.levels, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
 }
 
 export const analyze = (...args) => runSteps(analyzeSteps(...args));
