@@ -111,10 +111,10 @@ export const acrossStack = (layers, stack, w) => (stack ? layers.filter(({ sampl
 }).map((l) => l.id) : []);
 
 /**
- * Layers without a step of brightness at both interfaces. Flattening leaves such halos beside strong edges. The step is
- * read a few columns beside each sample, because noise at the sample itself helped to place the interface there.
+ * Step of brightness at one interface of a layer, as its mean and spread along the layer; null if too little of it can be
+ * read. It is read a few columns beside each sample, because noise at the sample itself helped to place the interface there.
  */
-export const haloLayers = (layers, data, mask, w, h) => layers.filter(({ samples }) => ['start', 'end'].some((side) => {
+function stepAt({ samples }, side, data, mask, w, h) {
   const steps = [];
   for (const s of samples) for (const u of [s.u - 8, s.u + 8]) {
     const [near, far] = s.thickness < 8 ? [0, 1] : [1, 3]; // rows on each side that are compared; they stay inside thin layers
@@ -128,7 +128,30 @@ export const haloLayers = (layers, data, mask, w, h) => layers.filter(({ samples
     }
     if (whole) steps.push(d);
   }
-  if (steps.length < 10) return false;
+  if (steps.length < 10) return null;
   const mean = steps.reduce((t, d) => t + d, 0) / steps.length;
-  return Math.abs(mean) < 0.25 * Math.sqrt(steps.reduce((t, d) => t + (d - mean) ** 2, 0) / steps.length);
-}));
+  return { mean: Math.abs(mean), sd: Math.sqrt(steps.reduce((t, d) => t + (d - mean) ** 2, 0) / steps.length) };
+}
+const noStep = (step) => !!step && step.mean < 0.25 * step.sd;
+
+/** Layers without a step of brightness at both interfaces. Flattening leaves such halos beside strong edges. */
+export const haloLayers = (layers, data, mask, w, h) => layers.filter((l) => ['start', 'end'].some((side) => noStep(stepAt(l, side, data, mask, w, h))));
+
+/**
+ * Ids of the layers at both ends that nothing encloses on their outer side: uniform surroundings of a stack, inside which
+ * flattening produced an interface that the image does not show. Faint interfaces of thin or rough layers can look alike,
+ * so the step also has to be small compared with the one on the inner side, and the layer thicker than the others are.
+ */
+export function openLayers(layers, data, mask, w, h) {
+  const steps = layers.map((l) => ['start', 'end'].map((side) => stepAt(l, side, data, mask, w, h)));
+  const sound = layers.filter((l, i) => !steps[i].some(noStep)).map((l) => l.stats.median).sort((a, b) => a - b);
+  const typical = sound.length ? sound[sound.length >> 1] : 0;
+  const open = (i, outer) => {
+    const out = steps[i][outer], inner = steps[i][1 - outer];
+    return noStep(out) && !!inner && out.mean < 0.25 * inner.mean && layers[i].stats.median > 1.5 * typical;
+  };
+  let a = 0, b = layers.length;
+  while (a < b && open(a, 0)) a++;
+  while (b > a && open(b - 1, 1)) b--;
+  return [...layers.slice(0, a), ...layers.slice(b)].map((l) => l.id);
+}

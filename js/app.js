@@ -3,7 +3,7 @@ import { rgbaToGray, frameToImage, normalizeAngle } from './core/image.js';
 import { clampRoi } from './core/analyze.js';
 import { itemResult, itemRoi, legendNotes } from './core/batch.js';
 import { UNITS, acrossScale, alongScale, pixelSizeFromText } from './core/scale.js';
-import { summarize, thickOuterLayers, unusualLayers } from './core/stats.js';
+import { outerLayers, summarize, unusualLayers } from './core/stats.js';
 import { addGaps, gapStats } from './core/gaps.js';
 import { isTiff, decodeTiff } from './core/tiff.js';
 import { makeStack } from './core/synthetic.js';
@@ -444,8 +444,8 @@ async function analyzeImage() {
     r.classes.forEach((v, i) => { if (v) { const q = LABEL_RGBA[v]; d.data.set([q[0], q[1], q[2], 255], i * 4); } });
     g.putImageData(d, 0, 0);
     delete r.classes;
-    S.result = { ...r, classCanvas: c, signature: sig }; S.outer = thickOuterLayers(scaled().layers); S.hover = null;
-    S.excluded = new Set(editing ? batch.leftOut(scaled().layers) : S.outer);
+    S.result = { ...r, classCanvas: c, signature: sig }; S.outer = outerLayers(scaled().layers, r.open); S.hover = null;
+    S.excluded = new Set(editing ? batch.leftOut(scaled().layers, r.open) : S.outer);
     showPanel('results'); $('status').textContent = HELP[S.tool];
     refresh();
   } catch (e) { fail(e); } finally { setBusy(false); bar.hidden = true; }
@@ -524,7 +524,8 @@ function showResults() {
   if (!r.blurSure) notes.push('⚠ The blur of the image could not be determined. Thicknesses are not corrected for it, and short interruptions are uncertain.');
   if (!r.voids && used.some((l) => l.gaps.count)) notes.push('⚠ Voids cannot be told from the darker phase, so interruptions are listed as unclear. Set a grey level for voids in Settings if you can see a difference.');
   if (r.hiddenThin) notes.push(`⚠ ${r.hiddenThin === 1 ? 'One continuous layer is' : `${r.hiddenThin} continuous layers are`} thinner than the limit in Settings and not measured. Clear “Ignore layers thinner than” to set the limit automatically.`);
-  const outer = S.outer.filter((id) => S.excluded.has(id));
+  const outer = S.outer.filter((id) => S.excluded.has(id) && !r.open.includes(id));
+  if (r.open.length) notes.push(`⚠ Probably surroundings of the stack, because no interface is visible on the outer side: ${r.open.join(', ')}${r.open.every((id) => S.excluded.has(id)) ? ' (left out)' : ''}. Check that the layers beside it do not include a part of the surroundings; if they do, choose a region closer to the stack.`);
   if (outer.length) notes.push(`Thick outermost layers left out: ${outer.join(', ')}. Tick the box in the layer table to include them.`);
   // Outermost layers left out by default still count as layers of their phase, so that small stacks are checked too.
   const odd = unusualLayers(layers.filter((l) => !S.excluded.has(l.id) || S.outer.includes(l.id)), S.outer).filter((id) => !S.excluded.has(id));

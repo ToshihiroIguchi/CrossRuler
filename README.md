@@ -56,7 +56,7 @@ Any other static web server works as well, as long as it sends `.js` files as Ja
 2. **Scale.** Check that the green line covers the scale bar (for a row of ticks, from the first tick to the last), then enter the length printed next to it. If the wrong bar was found, press *Find scale bar* again or draw the line yourself.
 3. **Region and direction.** Select the area to measure, without printed text or surroundings. An information bar at the bottom edge (magnification, voltage and so on) is recognised and left out at the start, whatever its scale bar looks like; its text is not read. Check that the yellow frame ends above it. The dashed lines must run along the layers.
 4. **Phases.** Press *Analyze* first without strokes. If the phases are confused, paint a few short strokes inside layers of both phases and analyze again. *Exclude* removes defects from the measurement.
-5. **Results.** Turn on *Phases* and *Lines* above the image to check the measurement by eye. Clear the box of any layer that should not count. Outermost layers that are much thicker than the others are left out at first; tick their box to include them.
+5. **Results.** Turn on *Phases* and *Lines* above the image to check the measurement by eye. Clear the box of any layer that should not count. Outermost layers that are much thicker than the others are left out at first; tick their box to include them. The same holds for surroundings of the stack that end without a visible interface; a warning then asks you to check the layers beside them.
 
 Interruptions are marked with bars along the layer: magenta for voids, yellow where something else fills the gap, white if unclear. If voids are not recognised, open *Settings* and enter the grey level (0 to 255) below which something is a void. *Interruptions CSV* lists every one with its length and position.
 
@@ -70,7 +70,7 @@ Interruptions are marked with bars along the layer: magenta for voids, yellow wh
 - **Scale.** *Same as the current image* suits images taken at one magnification. With *read from each image*, the pixel size comes from the file or from its scale bar, which must stand for the length entered in step 2.
 - **Notes.** Those marked ⚠ say that the result may be wrong, with the most serious one first; the others only explain it.
 - **Left out at first.** Images of low reliability, and images whose file or scale bar contradicts the scale used, do not count until you tick their box or correct them with *Check*.
-- **Layers.** Thick outermost layers are left out unless you clear the box above the table. In images checked by hand, the layers chosen there count instead.
+- **Layers.** Thick outermost layers and surroundings of the stack are left out unless you clear the box above the table. In images checked by hand, the layers chosen there count instead.
 - **Output.** *Images CSV* has one row per image and phase, *Layers CSV* one row per layer, and *All measurements CSV* every single value.
 
 *Exclude* strokes apply only to the image they were painted on. Results are not stored: save the CSV files before you close the page or measure other images.

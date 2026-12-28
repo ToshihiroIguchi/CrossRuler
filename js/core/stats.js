@@ -20,8 +20,8 @@ export function summarize(values) {
 }
 
 /**
- * Ids of layers whose median is more than twice, or less than half, the typical median of their phase. The thick outermost
- * layers, given by their ids in `outer`, are always unusual and do not count as typical.
+ * Ids of layers whose median is more than twice, or less than half, the typical median of their phase. The outermost
+ * layers to leave out, given by their ids in `outer`, are always unusual and do not count as typical.
  */
 export function unusualLayers(layers, outer = []) {
   return ['A', 'B'].flatMap((phase) => {
@@ -41,6 +41,12 @@ export function thickOuterLayers(layers) {
     return same.length >= 2 && l.median > 2 * summarize(same.map((x) => x.median)).median;
   }).map((l) => l.id);
 }
+
+/**
+ * Ids of all outermost layers to leave out at first: those in `open`, which nothing encloses on their outer side, and the
+ * thick ones among the layers that remain.
+ */
+export const outerLayers = (layers, open = []) => [...open, ...thickOuterLayers(layers.filter((l) => !open.includes(l.id)))];
 
 export function niceStep(raw) {
   const p = 10 ** Math.floor(Math.log10(raw)), m = raw / p;

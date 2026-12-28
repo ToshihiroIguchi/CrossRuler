@@ -3,7 +3,7 @@ import { LABEL, segmentSteps } from './segment.js';
 import { measure } from './measure.js';
 import { findGaps } from './gaps.js';
 import { job, runSteps } from './steps.js';
-import { acrossStack, haloLayers, hiddenStack } from './hidden.js';
+import { acrossStack, haloLayers, hiddenStack, openLayers } from './hidden.js';
 
 export const MAX_PIXELS = 2.5e6;
 
@@ -157,9 +157,10 @@ export function* analyzeSteps({ gray, w, h, roi, angle = 0, labels = null, optio
     blurSigma: result.blurSure ? result.blur : Math.min(result.blur, DOUBTFUL_BLUR), limit: options.voidLevel > 0 ? options.voidLevel : null, relative: options.voidRelative ?? null,
   });
   result.layers.forEach((l, i) => { l.interruptions = gaps.layers[i]; });
+  const open = openLayers(result.layers, al.data, seg.mask, al.frame.w, al.frame.h);
   const classes = new Uint8Array(seg.prob.length);
   for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
-  return { ...result, inside, voids: gaps.voids, gapResolution: gaps.resolution, levels: gaps.levels, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
+  return { ...result, open, inside, voids: gaps.voids, gapResolution: gaps.resolution, levels: gaps.levels, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
 }
 
 export const analyze = (...args) => runSteps(analyzeSteps(...args));

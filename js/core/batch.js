@@ -7,7 +7,7 @@ import { LABEL } from './segment.js';
 import { findLegend } from './legend.js';
 import { UNITS, acrossScale, alongScale, detectScaleBars, pixelSizeFromText } from './scale.js';
 import { addGaps, gapStats } from './gaps.js';
-import { summarize, thickOuterLayers, unusualLayers } from './stats.js';
+import { outerLayers, summarize, unusualLayers } from './stats.js';
 
 const matchingBar = (bars, length) => bars.find((b) => Math.abs(b.length / length - 1) < 0.02);
 
@@ -135,7 +135,7 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
     const values = l.samples.map((s) => s.thickness * k);
     return { id: l.id, phase: l.phase, center: l.center, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples, interruptions: l.interruptions, gaps: gapStats([l], ku), gapResolution: l.interruptions ? l.interruptions.resolution * ku : NaN, values, ...summarize(values) };
   });
-  const outer = thickOuterLayers(layers), odd = unusualLayers(layers, outer), other = odd.filter((id) => !outer.includes(id));
+  const { open } = r, outer = outerLayers(layers, open), thick = outer.filter((id) => !open.includes(id)), odd = unusualLayers(layers, outer), other = odd.filter((id) => !outer.includes(id));
   const poor = r.quality.level === 'poor', { reasons, striped } = r.quality, seen = Math.round(r.quality.coverage * 100);
   const list = (ids) => `${ids.slice(0, 6).join(', ')}${ids.length > 6 ? ', …' : ''}`;
   const serious = [
@@ -144,6 +144,7 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
     reasons.includes('stripes') && `Layers were probably missed: thinner layers show ${striped.length ? `inside ${list(striped)}` : 'where nothing was measured'}`,
     reasons.includes('gaps') && `A layer could be followed through only ${seen} % of the region on average`,
     r.quality.level === 'check' && reasons.includes('phases') && 'The two phases are hard to tell apart',
+    open.length && `Probably surroundings of the stack: ${list(open)}. The layers beside them may include a part of them`,
     other.length && `Unusual thickness: ${list(other)}`,
     r.hiddenThin && `Continuous layers thinner than the limit in Settings were not measured: ${r.hiddenThin}`,
     !r.blurSure && 'The blur of the image could not be determined. Thicknesses are not corrected for it, and short interruptions are uncertain',
@@ -151,13 +152,13 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
   ].filter(Boolean);
   const notes = [
     ...minor,
-    outer.length && `Thick outermost layers: ${outer.join(', ')}`,
+    thick.length && `Thick outermost layers: ${thick.join(', ')}`,
     r.inside && 'Only the stack of fine layers was measured, without its thicker surroundings',
     layers.some((l) => !l.gaps.layers || l.interruptions.faint) && 'Interruptions could not be judged in some layers or parts of them, because their contrast is too low',
     !r.voids && layers.some((l) => l.gaps.count) && 'Voids cannot be told from the darker phase',
     r.fragments > layers.length && `${r.fragments} layer fragments left out`,
   ].filter(Boolean);
-  return { roi, angle, pixel, bar, layers, outer, odd, frame: r.frame, blurSigma: r.blurSigma, fragments: r.fragments, warnings: [...serious, ...notes], serious: serious.length, doubtful: poor || scaleDoubt };
+  return { roi, angle, pixel, bar, layers, open, outer, odd, frame: r.frame, blurSigma: r.blurSigma, fragments: r.fragments, warnings: [...serious, ...notes], serious: serious.length, doubtful: poor || scaleDoubt };
 }
 
 export const analyzeItem = (img, setup) => runSteps(analyzeItemSteps(img, setup));

@@ -2,8 +2,8 @@ import './kernels.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze, judge, regularCount, replaces, solve } from '../js/core/analyze.js';
-import { analyzeItem } from '../js/core/batch.js';
-import { thickOuterLayers, unusualLayers } from '../js/core/stats.js';
+import { analyzeItem, itemResult } from '../js/core/batch.js';
+import { outerLayers, thickOuterLayers, unusualLayers } from '../js/core/stats.js';
 import { findDirection } from '../js/core/direction.js';
 import { alignRegion, estimateAngle } from '../js/core/image.js';
 import { hiddenStack } from '../js/core/hidden.js';
@@ -103,6 +103,42 @@ test('thick outermost layers do not hide an unusual inner layer in a small stack
   assert.deepEqual(outer, ['L0', 'L8']);
   assert.deepEqual(unusualLayers(layers, outer), ['L0', 'L4', 'L8']);
 });
+
+test('thick layers are looked for behind surroundings that are left out', () => {
+  const layers = [150, 90, 20, 10, 20, 10, 20].map((median, i) => ({ id: `L${i}`, phase: i % 2 ? 'A' : 'B', median }));
+  assert.deepEqual(outerLayers(layers), ['L0']);
+  assert.deepEqual(outerLayers(layers, ['L0']), ['L0', 'L1']);
+  assert.deepEqual(outerLayers([], []), []);
+});
+
+/** Two bright layers of 40 px with a dark one of 60 px between them, in uniform surroundings of the grey level `cover`. */
+function threeLayers(cover, noise = 6) {
+  const w = 640, h = 480, rand = rng(5), gray = new Float32Array(w * h), edges = [150, 190, 250, 290], levels = [cover, 200, 80, 200, cover];
+  for (let y = 0; y < h; y++) {
+    const level = levels[edges.filter((e) => y >= e).length];
+    for (let x = 0; x < w; x++) gray[y * w + x] = level + noise * (rand() + rand() + rand() - 1.5) * 2;
+  }
+  return { gray, w, h, roi: { x: 20, y: 0, w: 600, h } };
+}
+
+for (const [name, cover] of [['darker than both phases', 30], ['like the dark phase', 80], ['between the phases', 130]]) {
+  test(`three layers in surroundings ${name} are measured without the surroundings`, () => {
+    const image = threeLayers(cover), res = analyze(image), kept = res.layers.filter((l) => !res.open.includes(l.id));
+    assert.deepEqual(kept.map((l) => l.phase), ['A', 'B', 'A']);
+    kept.forEach((l, i) => assert.ok(Math.abs(l.stats.mean - [40, 60, 40][i]) < 0.5, `${l.id}: ${l.stats.mean}`));
+    if (cover < 100) assert.ok(res.open.length > 0, 'the surroundings were found');
+    const item = itemResult(res, { roi: image.roi, angle: 0, pixel: 1, stretchY: 1 });
+    assert.ok(res.open.every((id) => item.outer.includes(id)));
+    assert.equal(item.warnings.slice(0, item.serious).some((x) => x.startsWith('Probably surroundings')), res.open.length > 0);
+  });
+}
+
+for (const [name, spec] of [['plain', {}], ['shaded', { shadeX: 120, shadeY: 60 }], ['blurred', { blurSigma: 5, thicknessA: 14, thicknessB: 30, layers: 20 }], ['interrupted', { gaps: 0.6, seed: 5 }], ['faint', { levelA: 135, levelB: 120 }], ['wavy', { waviness: 8 }]]) {
+  test(`no layer of a ${name} stack is taken for surroundings`, () => {
+    const s = makeStack(spec);
+    assert.deepEqual(analyze({ gray: s.gray, w: s.width, h: s.height, roi: { x: 20, y: 20, w: 600, h: 440 } }).open, []);
+  });
+}
 
 /** Fine layers between two thick bright covers, which outweigh the contrast inside the stack. */
 function coveredStack(contrast, { slope = 0, noise = 6, w = 400, half = 5, to = w } = {}) {

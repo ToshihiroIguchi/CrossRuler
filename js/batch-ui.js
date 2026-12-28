@@ -1,7 +1,7 @@
 // Panel for measuring several images with one setup.
 import { combine, phaseStats } from './core/batch.js';
 import { frameToImage } from './core/image.js';
-import { thickOuterLayers, unusualLayers } from './core/stats.js';
+import { outerLayers, unusualLayers } from './core/stats.js';
 import { el, fmt, hint, distributionCharts } from './charts.js';
 import { csv, download, gapCells, gapColumns } from './export.js';
 
@@ -18,7 +18,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
   const skipped = ({ outer, odd }, id) => ($('batchSkipOuter').checked && outer.includes(id)) || ($('batchSkipOdd').checked && odd.includes(id));
   /** Layers that count. In an image checked by hand, the choice made there stands. */
   const kept = (it) => (it.result ? it.result.layers.filter((l) => !(it.own ? it.own.excluded.has(l.id) : skipped(it.result, l.id))) : []);
-  /** Failed, or possibly wrong and not yet looked at. Thick outermost layers matter only if they count. */
+  /** Failed, or possibly wrong and not yet looked at. Outermost layers matter only if they count. */
   const toCheck = (it) => it.failed || (!it.own && !!it.result && (it.result.serious > 0 || (!$('batchSkipOuter').checked && it.result.outer.length > 0)));
   const count = (n) => `${n} image${n === 1 ? '' : 's'}`;
   /** Statistics of one image and phase, kept because the table is redrawn after every image. */
@@ -236,10 +236,10 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
   $('batchStop').onclick = () => { stop = true; };
   $('batchClear').onclick = () => { clear(); showPanel(); };
   $('batchSkipOuter').onchange = $('batchSkipOdd').onchange = $('batchOnlyOpen').onchange = show;
-  hint($('skipOuterLabel'), 'Outermost layers more than twice as thick as is typical of their phase in the image');
+  hint($('skipOuterLabel'), 'Outermost layers more than twice as thick as is typical of their phase in the image, and surroundings of the stack that end without a visible interface');
   hint($('skipOddLabel'), 'Layers more than twice or less than half as thick as the median of their phase in the image');
   /** Ids of the layers that the boxes above the list leave out. */
-  const leftOut = (layers) => { const outer = thickOuterLayers(layers), odd = unusualLayers(layers, outer); return layers.map((l) => l.id).filter((id) => skipped({ outer, odd }, id)); };
+  const leftOut = (layers, open) => { const outer = outerLayers(layers, open), odd = unusualLayers(layers, outer); return layers.map((l) => l.id).filter((id) => skipped({ outer, odd }, id)); };
   choose([]);
   return { choose, review, update, reveal, leftOut, size: () => items.length, rename: () => { if (items.length && JSON.stringify(names()) !== shownNames) show(); } };
 }
