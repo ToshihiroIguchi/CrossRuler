@@ -1,6 +1,6 @@
 // Panel for measuring several images with one setup.
 import { combine, phaseStats } from './core/batch.js';
-import { frameToImage } from './core/image.js';
+import { frameToImage, toRgba } from './core/image.js';
 import { outerLayers, unusualLayers } from './core/stats.js';
 import { el, fmt, hint, distributionCharts } from './charts.js';
 import { csv, download, gapCells, gapColumns } from './export.js';
@@ -32,9 +32,8 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
 
   async function picture(img, r) {
     const k = Math.min(1, 1600 / Math.max(img.width, img.height));
-    const full = new OffscreenCanvas(img.width, img.height), px = new ImageData(img.width, img.height);
-    for (let i = 0, j = 0; i < img.gray.length; i++, j += 4) { px.data[j] = px.data[j + 1] = px.data[j + 2] = img.gray[i]; px.data[j + 3] = 255; }
-    full.getContext('2d').putImageData(px, 0, 0);
+    const full = new OffscreenCanvas(img.width, img.height);
+    full.getContext('2d').putImageData(new ImageData(toRgba(img), img.width, img.height), 0, 0);
     const c = new OffscreenCanvas(Math.max(1, Math.round(img.width * k)), Math.max(1, Math.round(img.height * k))), g = c.getContext('2d');
     g.scale(k, k); g.drawImage(full, 0, 0); g.translate(0.5, 0.5);
     if (r) {
@@ -94,7 +93,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
         try {
           const img = await decode(files[i]);
           try {
-            it.result = await ask('item', { gray: img.gray, w: img.width, h: img.height, text: img.text });
+            it.result = await ask('item', { gray: img.gray, chroma: img.chroma, w: img.width, h: img.height, text: img.text });
             it.state = '';
             it.on = !it.result.doubtful; // counts once somebody has looked at it and ticked the box
           } catch (e) { it.state = e.message; it.failed = true; }

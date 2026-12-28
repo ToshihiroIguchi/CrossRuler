@@ -426,7 +426,7 @@ function measureLayers({ prob, data, frame }, profileAt, opts) {
   };
   let lines = scan(1);
   if (!lines.length) return { layers: [], lines: [] };
-  for (const l of lines) refineLine(l, l.g, 0, 3); // labels alone are too coarse to judge thin layers
+  if (o.refine) for (const l of lines) refineLine(l, l.g, 0, 3); // labels alone are too coarse to judge thin layers
   // Half the thinnest layer leaves room for its variation along the stack.
   const thin = persistentThin(lines, o.minThickness ?? 2 * o.defaultMin, maxGap);
   const hiddenThin = o.minThickness ? thin.length : 0;

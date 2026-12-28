@@ -21,9 +21,9 @@ export function referenceBar(img, { barLength, pixel, unit }) {
 export function prepareSetup(img, payload) {
   const { labels, roi, refAngle } = payload;
   let { options } = payload, forest = null, workScale = 0, r = null;
-  const reference = () => analyze({ gray: img.gray, w: img.w, h: img.h, roi, angle: refAngle, labels, options });
+  const reference = (more) => analyze({ gray: img.gray, chroma: img.chroma, w: img.w, h: img.h, roi, angle: refAngle, labels, options: { ...options, ...more } });
   if (labels?.some((v) => v === LABEL.A || v === LABEL.B)) {
-    r = reference();
+    r = reference({ useDrawn: false }); // other images may have no drawn lines, so the strokes are learned from in any case
     if (!r.trained) throw new Error('The phase strokes lie outside the region. Paint inside it, or clear the strokes to split the phases by brightness.');
     forest = r.forest; workScale = r.frame.scale;
   }
@@ -118,7 +118,7 @@ export function* analyzeItemSteps(img, setup) {
   if (Number.isFinite(setup.refAngle) && Math.abs(normalizeAngle(angle - setup.refAngle)) > 10) {
     warnings.push(`The estimated angle ${+angle.toFixed(2)}° is far from ${+setup.refAngle.toFixed(2)}° in the reference image. If it is wrong, set Angle to "same as the current image"`);
   }
-  const r = yield* analyzeSteps({ gray: img.gray, w: img.w, h: img.h, roi, angle, labels: own ? setup.labels : null, forest: setup.forest, workScale: setup.workScale, options: setup.options });
+  const r = yield* analyzeSteps({ gray: img.gray, chroma: img.chroma, w: img.w, h: img.h, roi, angle, labels: own ? setup.labels : null, forest: setup.forest, workScale: setup.workScale, options: setup.options });
   if (!r.layers.length) throw new Error(['No complete layers were found', ...warnings, ...minor].join('. ') + '.');
   if (setup.workScale && r.frame.scale > 1.05 * setup.workScale) minor.push('Large region, measured at a lower resolution than the reference image');
   return { ...itemResult(r, { roi, angle, pixel, bar, stretchY: scaling.stretchY, warnings, minor, scaleDoubt }), own };
@@ -152,6 +152,8 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
   ].filter(Boolean);
   const notes = [
     ...minor,
+    r.drawn === 'used' && 'Measured between the coloured lines in the image',
+    r.drawn === 'removed' && 'Coloured marks in the region were ignored, because they do not outline the layers',
     thick.length && `Thick outermost layers: ${thick.join(', ')}`,
     r.inside && 'Only the stack of fine layers was measured, without its thicker surroundings',
     r.surrounded && `Surroundings with a grey level of their own were left out${others.length ? `: ${list(others)}` : ''}`,
