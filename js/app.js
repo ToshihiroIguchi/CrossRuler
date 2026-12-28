@@ -1,11 +1,12 @@
 import { Viewer } from './viewer.js';
-import { rgbaToGray, frameToImage, normalizeAngle } from './core/image.js';
+import { rgbaToGray, toRgba, frameToImage, normalizeAngle } from './core/image.js';
 import { clampRoi } from './core/analyze.js';
 import { itemResult, itemRoi, legendNotes } from './core/batch.js';
 import { UNITS, acrossScale, alongScale, pixelSizeFromText } from './core/scale.js';
 import { outerLayers, summarize, unusualLayers } from './core/stats.js';
 import { addGaps, gapStats } from './core/gaps.js';
 import { isTiff, decodeTiff } from './core/tiff.js';
+import { chromaOf } from './core/drawn.js';
 import { makeStack } from './core/synthetic.js';
 import { el, fmt, hint, distributionCharts, layerChart } from './charts.js';
 import { initBatch } from './batch-ui.js';
@@ -69,32 +70,37 @@ function showPanel(name = panel) {
 }
 document.querySelectorAll('[data-panel]').forEach((b) => { b.onclick = () => { showPanel(b.dataset.panel); $('panels').scrollTop = 0; }; });
 
+/** Read a file. `rgba` and `chroma`, the colours and how strong they are, are null for grey images. */
 async function decode(blob) {
+  const img = await readPixels(blob), chroma = img.rgba && chromaOf(img.rgba);
+  return { ...img, chroma, rgba: chroma ? img.rgba : null };
+}
+async function readPixels(blob) {
   const buf = await blob.arrayBuffer();
   if (isTiff(buf)) return decodeTiff(buf);
   let bmp;
   try { bmp = await createImageBitmap(blob); } catch { throw new Error('This file could not be read as an image.'); }
   const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d', { willReadFrequently: true });
   g.fillStyle = '#fff'; g.fillRect(0, 0, bmp.width, bmp.height); g.drawImage(bmp, 0, 0);
-  return { gray: rgbaToGray(g.getImageData(0, 0, bmp.width, bmp.height).data, bmp.width, bmp.height), width: bmp.width, height: bmp.height, text: '' };
+  const rgba = g.getImageData(0, 0, bmp.width, bmp.height).data;
+  return { gray: rgbaToGray(rgba, bmp.width, bmp.height), rgba, width: bmp.width, height: bmp.height, text: '' };
 }
 
 let loading = 0;
-async function setImage({ gray, width: w, height: h, text }, name, project = null) {
+async function setImage({ gray, rgba = null, chroma = null, width: w, height: h, text }, name, project = null) {
   const token = ++loading;
-  const canvas = new OffscreenCanvas(w, h), g = canvas.getContext('2d'), px = g.createImageData(w, h);
-  for (let i = 0, j = 0; i < gray.length; i++, j += 4) { px.data[j] = px.data[j + 1] = px.data[j + 2] = gray[i]; px.data[j + 3] = 255; }
-  g.putImageData(px, 0, 0);
+  const canvas = new OffscreenCanvas(w, h);
+  canvas.getContext('2d').putImageData(new ImageData(toRgba({ gray, rgba }), w, h), 0, 0);
   const layer = new OffscreenCanvas(w, h);
   Object.assign(S, {
-    img: { gray, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], calipers: [], scale: null, pixel: null, fromFile: false,
+    img: { gray, rgba, chroma, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], calipers: [], scale: null, pixel: null, fromFile: false,
     roi: { x: 0, y: 0, w, h }, angle: 0, result: null, excluded: new Set(), hover: null, drag: null,
   });
   $('fileName').textContent = `${name} · ${w} × ${h} px`;
   $('error').textContent = ''; $('drop').hidden = true; $('toolbar').hidden = false; $('steps').disabled = true; $('saveProject').disabled = false;
   showPanel('results'); $('barLength').value = ''; $('pixelSize').value = ''; $('stretchY').value = 1;
   view.setImage(w, h);
-  await ask('image', { gray, w, h });
+  await ask('image', { gray, chroma, w, h });
   if (project) applyProject(project);
   else {
     const size = pixelSizeFromText(text), bars = await ask('bars');
@@ -504,8 +510,9 @@ function showResults() {
   hint(ths[7], 'RMS deviation of the interfaces from a straight line'); hint(ths[8], 'Share of measurement lines on which the layer is present, also counting lines beyond its ends');
   hint(ths[9], 'Interrupted share of the layer between its ends'); hint(ths[10], 'Share of the interrupted length that is void');
 
-  const r = S.result, notes = [r.trained ? 'Phases learned from your strokes.' : r.reused ? 'Phases learned from the strokes on the reference image.' : 'Phases separated automatically by brightness.'];
+  const r = S.result, notes = [r.drawn === 'used' ? 'Measured between the coloured lines in the image. Their centres are taken as the interfaces.' : r.trained ? 'Phases learned from your strokes.' : r.reused ? 'Phases learned from the strokes on the reference image.' : 'Phases separated automatically by brightness.'];
   if (unit === 'px') notes.push('No scale is set, so lengths are in pixels.');
+  if (r.drawn === 'removed') notes.push('Coloured marks in the region were ignored, because they do not outline the layers. The layers were measured by brightness.');
   if (r.blurSigma) {
     notes.push(`Image blur: ${fmt(r.blurSigma, 2)} px (Gaussian σ).`);
     const thin = Math.min(...layers.map((l) => l.median)) / scaled().k;
@@ -615,10 +622,10 @@ async function leave() {
   editing = null; loading++; setBusy(true); // nothing can be started before the image is back
   Object.assign(S, back.state, { busy: true, hover: null, drag: null });
   setFields({ ...back.fields, nameA, nameB });
-  const { gray, w, h, name } = S.img;
+  const { gray, chroma, w, h, name } = S.img;
   $('editBar').hidden = true; $('error').textContent = ''; $('fileName').textContent = `${name} · ${w} × ${h} px`;
   view.setImage(w, h);
-  await ask('image', { gray, w, h });
+  await ask('image', { gray, chroma, w, h });
   setTool('pan'); refresh(); setBusy(false); showPanel('batch');
 }
 
@@ -630,7 +637,7 @@ $('editSave').onclick = async () => {
   const result = itemResult(S.result, { roi, angle, pixel, stretchY, bar: unit === 'px' ? null : S.scale, warnings: legendNotes(img, roi) });
   const own = { roi, angle, scale: S.scale, pixel: S.pixel, labels: encodeLabels(S.labels), options: fieldValues(), excluded: new Set(S.excluded) };
   await leave();
-  await batch.update(it, { gray: img.gray, width: img.w, height: img.h }, result, own);
+  await batch.update(it, { gray: img.gray, rgba: img.rgba, width: img.w, height: img.h }, result, own);
 };
 
 /** What a known pixel size means for the scale line, and how that agrees with the printed length if it was entered. */

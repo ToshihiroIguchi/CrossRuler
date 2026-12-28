@@ -10,6 +10,7 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 - Converts pixels to real lengths from the printed scale bar, which is found automatically (a solid bar, also one interrupted by its printed length, or a row of 11 ticks) or drawn by hand.
 - Copes with tilted layers, uneven brightness, blur and low contrast.
 - Separates two phases by brightness, or learns them from a few brush strokes when brightness is not enough.
+- Measures between coloured lines, if somebody drew them along the interfaces of a grey image.
 - Reports the thickness distribution of each phase as a histogram and a normal probability plot, statistics per layer, interface roughness and layer continuity.
 - Measures how much of each layer is interrupted, and how much of that is void or filled by something else.
 - Measures several images in one go and combines the results.
@@ -59,6 +60,10 @@ Any other static web server works as well, as long as it sends `.js` files as Ja
 5. **Results.** Turn on *Phases* and *Lines* above the image to check the measurement by eye. Clear the box of any layer that should not count. Outermost layers that are much thicker than the others are left out at first; tick their box to include them. The same holds for surroundings of the stack that end without a visible interface; a warning then asks you to check the layers beside them. Layers of other materials beside the stack, such as a cover, are left out as well; those that lie completely inside the region are listed under the phase that alternates with their neighbour.
 
 Interruptions are marked with bars along the layer: magenta for voids, yellow where something else fills the gap, white if unclear. If voids are not recognised, open *Settings* and enter the grey level (0 to 255) below which something is a void. *Interruptions CSV* lists every one with its length and position.
+
+### Images with drawn lines
+
+If a grey image has coloured lines drawn along the interfaces, the layers are measured between the centres of these lines. There is nothing to set; the text above the results says so when it happens. The colours may differ from line to line, and short gaps in a line do not matter. Both sides of a layer need a line. Where a layer is interrupted, leave out both of its lines. Black, white and grey lines are not recognised. Other coloured marks, such as text and arrows, are ignored.
 
 ### Several images
 

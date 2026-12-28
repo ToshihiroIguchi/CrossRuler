@@ -9,6 +9,14 @@ export function rgbaToGray(rgba, w, h) {
   return out;
 }
 
+/** Pixels to show: the coloured original if there is one, otherwise the grey values. */
+export function toRgba({ gray, rgba = null }) {
+  if (rgba) return rgba;
+  const out = new Uint8ClampedArray(gray.length * 4);
+  for (let i = 0, j = 0; i < gray.length; i++, j += 4) { out[j] = out[j + 1] = out[j + 2] = gray[i]; out[j + 3] = 255; }
+  return out;
+}
+
 function kernel(sigma) {
   const r = Math.max(1, Math.ceil(sigma * 3));
   const k = new Float32Array(2 * r + 1);

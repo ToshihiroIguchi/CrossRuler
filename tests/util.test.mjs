@@ -168,8 +168,8 @@ test('pixel size is read from instrument metadata', () => {
   assert.equal(pixelSizeFromText('FIB Pixel Size = 145.4 nm\r\n'), null);
 });
 
-function tiff(w, h, bps, comp, data, extra = []) {
-  const tags = [[256, 4, w], [257, 4, h], [258, 3, bps], [259, 3, comp], [262, 3, 1], [273, 4, 8], [277, 3, 1], [278, 4, h], [279, 4, data.length], ...extra];
+function tiff(w, h, bps, comp, data, extra = [], photo = 1) {
+  const tags = [[256, 4, w], [257, 4, h], [258, 3, bps], [259, 3, comp], [262, 3, photo], [273, 4, 8], [277, 3, photo === 2 ? 3 : 1], [278, 4, h], [279, 4, data.length], ...extra];
   const at = 8 + data.length + (data.length % 2), buf = new ArrayBuffer(at + 2 + tags.length * 12 + 4), dv = new DataView(buf);
   dv.setUint16(0, 0x4949, true); dv.setUint16(2, 42, true); dv.setUint32(4, at, true);
   new Uint8Array(buf).set(data, 8);
@@ -211,4 +211,15 @@ test('TIFF decoding: raw, LZW, Deflate with predictor, 16 bit', async () => {
   await same(tiff(w, h, 8, 8, deflateSync(diff), [[317, 3, 2]]));
   const d16 = new Uint8Array(Uint16Array.from([0, 1000, 2000, 4000]).buffer);
   assert.deepEqual([...(await decodeTiff(tiff(2, 2, 16, 1, d16))).gray], [0, 63.75, 127.5, 255]);
+});
+
+test('TIFF decoding keeps the colours of a colour image', async () => {
+  const near = (a, b) => [...a].forEach((x, i) => assert.ok(Math.abs(x - b[i]) < 0.01, `${x} instead of ${b[i]}`));
+  const t = await decodeTiff(tiff(2, 1, 8, 1, Uint8Array.from([255, 0, 0, 90, 90, 90]), [], 2));
+  assert.deepEqual([...t.rgba], [255, 0, 0, 255, 90, 90, 90, 255]);
+  near(t.gray, [76.245, 90]);
+  assert.equal((await decodeTiff(tiff(2, 1, 8, 1, Uint8Array.from([1, 2])))).rgba, null);
+  const deep = await decodeTiff(tiff(3, 1, 16, 1, new Uint8Array(Uint16Array.from([0, 0, 0, 1000, 1000, 1000, 4000, 4000, 4000]).buffer), [], 2));
+  near(deep.gray, [0, 63.75, 255]);
+  assert.deepEqual([...deep.rgba], [0, 0, 0, 255, 64, 64, 64, 255, 255, 255, 255, 255]);
 });

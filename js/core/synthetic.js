@@ -91,5 +91,29 @@ export function makeStack({
       }
     }
   }
-  return { gray, width, height, truth, total, angle };
+  return { gray, width, height, truth, total, angle, edges, wave: (u) => waviness * Math.sin(u / 60 + phi), breaks };
+}
+
+/**
+ * Draw coloured lines along the interfaces of a synthetic stack, as if by hand. `colours` take turns; `jitter` is the size of
+ * slow random deviations in px, `alpha` the opacity. The lines of a layer are left out where `breaks` of the stack interrupt it.
+ * `skips` are gaps in single lines, { line, from, to }, measured like the breaks; `without` lists lines that are not drawn.
+ */
+export function drawOnStack(s, { size = 3, colours = [[255, 0, 0]], alpha = 1, jitter = 0, skips = [], without = [], seed = 1 } = {}) {
+  const { width: w, height: h } = s, rand = rng(seed), rgba = new Uint8ClampedArray(w * h * 4), a = (s.angle * Math.PI) / 180;
+  const hand = s.edges.map(() => [15, 37, 90].map((period) => ({ period, phase: 6.28 * rand(), size: jitter * (rand() + 0.3) })));
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    const dx = x - (w - 1) / 2, dy = y - (h - 1) / 2, u = dx * Math.cos(a) + dy * Math.sin(a), v = -dx * Math.sin(a) + dy * Math.cos(a) + s.total / 2 + s.wave(u);
+    let best = 0, line = -1;
+    s.edges.forEach((e, k) => {
+      if (Math.abs(v - e) > size + 4 * jitter + 1 || without.includes(k)) return;
+      if (s.breaks.some((b) => (b.layer === k || b.layer === k - 1) && u > b.from && u < b.to) || skips.some((b) => b.line === k && u > b.from && u < b.to)) return;
+      const off = v - e - hand[k].reduce((t, q) => t + q.size * Math.sin(u / q.period + q.phase), 0), cover = Math.min(1, Math.max(0, size / 2 + 0.5 - Math.abs(off)));
+      if (cover > best) { best = cover; line = k; }
+    });
+    const c = colours[Math.max(0, line) % colours.length];
+    for (let q = 0; q < 3; q++) rgba[4 * i + q] = Math.round(s.gray[i] * (1 - alpha * best) + c[q] * alpha * best);
+    rgba[4 * i + 3] = 255;
+  }
+  return rgba;
 }

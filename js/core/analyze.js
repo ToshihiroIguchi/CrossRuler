@@ -5,6 +5,7 @@ import { findGaps } from './gaps.js';
 import { job, runSteps } from './steps.js';
 import { acrossStack, haloLayers, hiddenStack, openLayers } from './hidden.js';
 import { surroundedStack } from './surround.js';
+import { readDrawn } from './drawn.js';
 
 export const MAX_PIXELS = 2.5e6;
 
@@ -157,12 +158,26 @@ function solveSurrounded(al, options, settings) {
   return { result, others, around, seg: { prob, mask: found.mask, field: null, simple: false, trained: false, forest: null, period: null, flattenSigma: null } };
 }
 
-/** Full pipeline. Option lengths are image pixels; result lengths are working-frame pixels (see frame.scale). */
-export function* analyzeSteps({ gray, w, h, roi, angle = 0, labels = null, options = {}, forest = null, workScale = 0 }, onProgress = null) {
+const classMap = ({ prob, mask }, around = null) => Uint8Array.from(prob, (p, i) => (mask[i] && !around?.[i] ? (p >= 0.5 ? 1 : 2) : 0));
+
+/** Result measured between drawn lines. Checks for layers missed by brightness, surroundings and blur do not apply to it. */
+function drawnResult(al, { result, gaps, seg }) {
+  result.layers.forEach((l, i) => { l.interruptions = gaps.layers[i]; });
+  return {
+    ...result, drawn: 'used', open: [], others: [], inside: false, surrounded: false, voids: gaps.voids, gapResolution: gaps.resolution, levels: gaps.levels,
+    quality: judge(result.layers, seg), frame: al.frame, classes: classMap(seg), trained: false, forest: null, period: null, flattenSigma: null,
+  };
+}
+
+/**
+ * Full pipeline. Option lengths are image pixels; result lengths are working-frame pixels (see frame.scale). With `chroma`,
+ * the colourfulness of an image that is not grey, layers are measured between coloured lines drawn along the interfaces.
+ */
+export function* analyzeSteps({ gray, chroma = null, w, h, roi, angle = 0, labels = null, options = {}, forest = null, workScale = 0 }, onProgress = null) {
   const r = clampRoi(roi, w, h);
   const scale = Math.max(1, workScale, Math.sqrt((r.w * r.h) / MAX_PIXELS));
   if (onProgress) onProgress(0.05, 'Aligning region');
-  const al = alignRegion(gray, w, h, r, angle, scale, labels);
+  let al = alignRegion(gray, w, h, r, angle, scale, labels);
   const settings = {
     lines: options.lines ?? 200,
     halfBand: Math.max(0, Math.round(((options.lineWidth ?? 5) / scale - 1) / 2)),
@@ -171,6 +186,9 @@ export function* analyzeSteps({ gray, w, h, roi, angle = 0, labels = null, optio
     refine: options.refine !== false,
     blurCorrection: options.blurCorrection !== false,
   };
+  const drawn = chroma && readDrawn(al, alignRegion(chroma, w, h, r, angle, scale).data, settings, options);
+  if (drawn?.solve) return drawnResult(al, drawn.solve);
+  if (drawn) al = { ...al, data: drawn.data };
   const { seg, result, inside = false, around = null, others = [] } = solveSurrounded(al, { ...options, forest }, settings) ?? (yield* solveSteps(al, { ...options, forest }, settings, onProgress));
   const layers = numberLayers([...result.layers, ...others]); // names first, because the checks below report them
   // Wider stripes are only reported: with merged rows they are found, but not located well enough to solve them alone.
@@ -182,9 +200,8 @@ export function* analyzeSteps({ gray, w, h, roi, angle = 0, labels = null, optio
   result.layers.forEach((l, i) => { l.interruptions = gaps.layers[i]; });
   others.forEach((l) => { l.interruptions = null; });
   const open = openLayers(result.layers, al.data, seg.mask, al.frame.w, al.frame.h);
-  const classes = new Uint8Array(seg.prob.length);
-  for (let i = 0; i < classes.length; i++) classes[i] = seg.mask[i] && !around?.[i] ? (seg.prob[i] >= 0.5 ? 1 : 2) : 0;
-  return { ...result, layers, open, others: others.map((l) => l.id), inside, surrounded: !!around, voids: gaps.voids, gapResolution: gaps.resolution, levels: gaps.levels, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
+  const classes = classMap(seg, around);
+  return { ...result, layers, drawn: drawn?.found ? 'removed' : null, open, others: others.map((l) => l.id), inside, surrounded: !!around, voids: gaps.voids, gapResolution: gaps.resolution, levels: gaps.levels, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w)), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
 }
 
 export const analyze = (...args) => runSteps(analyzeSteps(...args));

@@ -111,7 +111,7 @@ function voidLevel(parts, limit, dark) {
  * share no line, face each other across at most a quarter of the region at depths that differ by less than half the repeat
  * distance of their phase, have no other such piece between them, and are nearest in depth among those that remain.
  */
-function chains(layers, w) {
+export function chains(layers, w) {
   const depth = (samples) => median(samples.map((s) => (s.start + s.end) / 2));
   const ends = layers.map((l) => ({ phase: l.phase, first: l.samples[0].u, last: l.samples.at(-1).u, head: depth(l.samples.slice(0, 5)), tail: depth(l.samples.slice(-5)) }));
   // Repeat distance: from one layer to the nearest one of its phase that runs beside it.

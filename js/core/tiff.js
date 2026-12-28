@@ -61,7 +61,7 @@ async function inflate(src, size) {
   return out;
 }
 
-/** Decode the first page. Returns grey values scaled to 0..255 plus any text metadata. */
+/** Decode the first page. Returns grey values scaled to 0..255, the coloured pixels of a colour image (else null) and any text metadata. */
 export async function decodeTiff(buf) {
   if (!isTiff(buf)) throw new Error('Not a TIFF file');
   const dv = new DataView(buf), le = dv.getUint8(0) === 0x49;
@@ -87,7 +87,7 @@ export async function decodeTiff(buf) {
   const offs = nums(tiled ? 324 : 273), lens = nums(tiled ? 325 : 279, [w * h * spp * (bps / 8)]);
   if (!offs) throw new Error('TIFF contains no image data');
   const cols = Math.ceil(w / bw), bytes = bps / 8, gray = new Float32Array(w * h), map = photo === 3 ? nums(320) : null;
-  const colour = photo === 2 && spp >= 3;
+  const colour = photo === 2 && spp >= 3, rgb = colour || map ? new (bps === 8 ? Uint8Array : Float32Array)(3 * w * h) : null, c3 = new Float64Array(3);
 
   for (let b = 0; b < offs.length; b++) {
     const bx = (b % cols) * bw, by = Math.floor(b / cols) * bh;
@@ -105,10 +105,11 @@ export async function decodeTiff(buf) {
         const i = (y * bw + x) * spp;
         for (let c = 0; c < spp; c++) px[c] = pred === 2 ? (px[c] + get(i + c)) % lim : get(i + c);
         if (bx + x >= w) continue;
-        let g = px[0];
-        if (colour) g = 0.299 * px[0] + 0.587 * px[1] + 0.114 * px[2];
-        else if (map) { const n = map.length / 3; g = (0.299 * map[g] + 0.587 * map[n + g] + 0.114 * map[2 * n + g]) / 257; }
-        gray[(by + y) * w + bx + x] = g;
+        const at = (by + y) * w + bx + x;
+        if (rgb) {
+          for (let c = 0; c < 3; c++) rgb[3 * at + c] = c3[c] = map ? map[(c * map.length) / 3 + px[0]] / 257 : px[c];
+          gray[at] = 0.299 * c3[0] + 0.587 * c3[1] + 0.114 * c3[2];
+        } else gray[at] = px[0];
       }
     }
   }
@@ -117,12 +118,15 @@ export async function decodeTiff(buf) {
     for (const g of gray) { if (g < lo) lo = g; if (g > hi) hi = g; }
     const k = hi > lo ? 255 / (hi - lo) : 1;
     for (let i = 0; i < gray.length; i++) gray[i] = (gray[i] - lo) * k;
+    if (rgb) for (let i = 0; i < rgb.length; i++) rgb[i] = (rgb[i] - lo) * k;
   }
   if (photo === 0) for (let i = 0; i < gray.length; i++) gray[i] = 255 - gray[i];
+  const rgba = rgb && new Uint8ClampedArray(4 * w * h).fill(255);
+  if (rgb) for (let i = 0, j = 0; j < rgba.length; j++) if (j % 4 < 3) rgba[j] = rgb[i++];
   let text = '';
   for (const [tag, t] of tags) {
     if (t.type !== 2 && !(tag >= 32768 && (t.type === 1 || t.type === 7))) continue;
     text += `${new TextDecoder('latin1').decode(new Uint8Array(buf, t.at, Math.min(t.count, 200000)))}\n`;
   }
-  return { gray, width: w, height: h, text };
+  return { gray, rgba, width: w, height: h, text };
 }
