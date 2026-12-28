@@ -103,7 +103,7 @@ async function setImage({ gray, width: w, height: h, text }, name, project = nul
       $('unit').value = size < 5e-8 ? 'nm' : 'µm';
       S.pixel = size / UNITS[$('unit').value]; S.fromFile = true;
     }
-    if (bars.length && !size) S.scale = bars[0];
+    if (bars.length) S.scale = bars[0]; // with a pixel size from the file it only serves for comparison
     const height = await ask('height', { bars }); // printed information stays out of the default region
     if (token !== loading) return;
     S.roi.h = height;
@@ -212,7 +212,7 @@ $('detectBar').onclick = async () => {
   const bars = await ask('bars');
   if (!bars.length) { $('scaleInfo').textContent = 'No scale bar found. Draw the scale line by hand.'; return; }
   // Repeated clicks step through the candidates.
-  const i = bars.findIndex((b) => S.scale && Math.abs(b.x1 - S.scale.x1) < 0.5 && Math.abs(b.y1 - S.scale.y1) < 0.5);
+  const i = S.pixel ? -1 : bars.findIndex((b) => S.scale && Math.abs(b.x1 - S.scale.x1) < 0.5 && Math.abs(b.y1 - S.scale.y1) < 0.5);
   S.scale = bars[(i + 1) % bars.length]; S.pixel = null; refresh(); $('barLength').focus();
 };
 for (const id of ['barLength', 'unit', 'stretchY']) {
@@ -641,7 +641,7 @@ function refresh() {
   $('angle').value = S.angle;
   $('pixelSize').value = p.unit === 'px' ? '' : +p.sx.toPrecision(6);
   document.querySelectorAll('.unit').forEach((u) => { u.textContent = `${S.unit} per px`; });
-  $('scaleInfo').textContent = p.unit !== 'px' ? `1 px = ${fmt(p.sx)} ${p.unit}${S.pixel && S.fromFile ? ' (read from the file)' : ''}`
+  $('scaleInfo').textContent = p.unit !== 'px' ? `1 px = ${fmt(p.sx)} ${p.unit}${S.pixel && S.fromFile ? ' (read from the file)' : ''}${S.pixel && S.scale ? `. The green line would then be about ${+distance(S.scale, p).toPrecision(3)} ${p.unit} long. Compare this with the length printed at the scale bar.` : ''}`
     : S.scale ? `Scale line: ${fmt(Math.hypot(S.scale.x2 - S.scale.x1, S.scale.y2 - S.scale.y1))} px. Enter the length it stands for.` : 'No scale yet: results will be in pixels.';
   const has = [0, 0, 0, 0];
   for (const v of S.labels) has[v]++;
