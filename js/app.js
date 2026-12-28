@@ -87,7 +87,7 @@ async function setImage({ gray, width: w, height: h, text }, name, project = nul
   g.putImageData(px, 0, 0);
   const layer = new OffscreenCanvas(w, h);
   Object.assign(S, {
-    img: { gray, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], calipers: [], scale: null, pixel: null,
+    img: { gray, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], calipers: [], scale: null, pixel: null, fromFile: false,
     roi: { x: 0, y: 0, w, h }, angle: 0, result: null, excluded: new Set(), hover: null, drag: null,
   });
   $('fileName').textContent = `${name} · ${w} × ${h} px`;
@@ -211,13 +211,13 @@ const distance = (l, p = pixelSize()) => Math.hypot((l.x2 - l.x1) * p.sx, (l.y2 
 $('detectBar').onclick = async () => {
   const bars = await ask('bars');
   if (!bars.length) { $('scaleInfo').textContent = 'No scale bar found. Draw the scale line by hand.'; return; }
-  // Repeated clicks step through the candidates.
-  const i = S.pixel ? -1 : bars.findIndex((b) => S.scale && Math.abs(b.x1 - S.scale.x1) < 0.5 && Math.abs(b.y1 - S.scale.y1) < 0.5);
-  S.scale = bars[(i + 1) % bars.length]; S.pixel = null; refresh(); $('barLength').focus();
+  // Repeated clicks step through the candidates. A pixel size from the file stays, to be compared with each of them.
+  const i = bars.findIndex((b) => S.scale && Math.abs(b.x1 - S.scale.x1) < 0.5 && Math.abs(b.y1 - S.scale.y1) < 0.5);
+  S.scale = bars[(i + 1) % bars.length]; if (!S.fromFile) S.pixel = null; refresh(); $('barLength').focus();
 };
 for (const id of ['barLength', 'unit', 'stretchY']) {
   $(id).oninput = () => {
-    if (id === 'barLength') S.pixel = null;
+    if (id === 'barLength' && !S.fromFile) S.pixel = null; // a pixel size from the file is only compared with this length
     if (id === 'unit' && S.pixel && S.unit) S.pixel *= UNITS[S.unit] / UNITS[$('unit').value];
     refresh();
   };
@@ -297,7 +297,7 @@ const view = new Viewer($('view'), {
     if (p === null) { view.render(); return; }
     if (S.tool === 'caliper') { if (len < 1) S.calipers = []; else S.calipers.push(l); }
     if (len >= 3) {
-      if (S.tool === 'scale') { S.scale = l; S.pixel = null; $('barLength').focus(); }
+      if (S.tool === 'scale') { S.scale = l; S.pixel = null; S.fromFile = false; $('barLength').focus(); }
       if (S.tool === 'angle') S.angle = Math.round(normalizeAngle((Math.atan2(l.y2 - l.y1, l.x2 - l.x1) * 180) / Math.PI) * 100) / 100;
       if (S.tool === 'roi') S.roi = clampRoi({ x: Math.min(l.x1, l.x2), y: Math.min(l.y1, l.y2), w: Math.abs(l.x2 - l.x1) + 1, h: Math.abs(l.y2 - l.y1) + 1 }, S.img.w, S.img.h);
       if (S.tool !== 'caliper') setTool('pan');
@@ -633,6 +633,16 @@ $('editSave').onclick = async () => {
   await batch.update(it, { gray: img.gray, width: img.w, height: img.h }, result, own);
 };
 
+/** What a known pixel size means for the scale line, and how that agrees with the printed length if it was entered. */
+function compareScale(p) {
+  const length = distance(S.scale, p), printed = +$('barLength').value;
+  const text = `The green line would then be about ${+length.toPrecision(3)} ${p.unit} long.`;
+  if (!(S.fromFile && printed > 0)) return `${text} Compare this with the length printed at the scale bar.`;
+  const off = 100 * (length / printed - 1);
+  return Math.abs(off) <= 5 ? `${text} This agrees with the length you entered.`
+    : `⚠ ${text} This differs by ${Math.abs(off).toFixed(0)} % from the length you entered. If the line marks the scale bar, the file is wrong: clear the pixel size below to use the bar instead.`;
+}
+
 // ---------- state to screen ----------
 function refresh() {
   if (!S.img) return;
@@ -641,7 +651,7 @@ function refresh() {
   $('angle').value = S.angle;
   $('pixelSize').value = p.unit === 'px' ? '' : +p.sx.toPrecision(6);
   document.querySelectorAll('.unit').forEach((u) => { u.textContent = `${S.unit} per px`; });
-  $('scaleInfo').textContent = p.unit !== 'px' ? `1 px = ${fmt(p.sx)} ${p.unit}${S.pixel && S.fromFile ? ' (read from the file)' : ''}${S.pixel && S.scale ? `. The green line would then be about ${+distance(S.scale, p).toPrecision(3)} ${p.unit} long. Compare this with the length printed at the scale bar.` : ''}`
+  $('scaleInfo').textContent = p.unit !== 'px' ? `1 px = ${fmt(p.sx)} ${p.unit}${S.pixel && S.fromFile ? ' (read from the file)' : ''}${S.pixel && S.scale ? `. ${compareScale(p)}` : ''}`
     : S.scale ? `Scale line: ${fmt(Math.hypot(S.scale.x2 - S.scale.x1, S.scale.y2 - S.scale.y1))} px. Enter the length it stands for.` : 'No scale yet: results will be in pixels.';
   const has = [0, 0, 0, 0];
   for (const v of S.labels) has[v]++;
