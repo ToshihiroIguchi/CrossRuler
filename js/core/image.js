@@ -114,7 +114,21 @@ export function normalizeAngle(a) {
   return a;
 }
 
-const middle = (a) => Float32Array.from(a).sort()[a.length >> 1];
+/** Median, found by partitioning around it, which is faster than sorting everything. */
+export function middle(a) {
+  const s = Float32Array.from(a), k = s.length >> 1;
+  for (let lo = 0, hi = s.length - 1; lo < hi;) {
+    const p = s[(lo + hi) >> 1];
+    let i = lo, j = hi;
+    while (i <= j) {
+      while (s[i] < p) i++;
+      while (s[j] > p) j--;
+      if (i <= j) { const x = s[i]; s[i++] = s[j]; s[j--] = x; }
+    }
+    if (k <= j) hi = j; else if (k >= i) lo = i; else break;
+  }
+  return s[k];
+}
 
 /** Region at reduced size without slow shading. Clipping keeps a few very dark pores or bright particles from dominating. */
 function angleView(gray, w, h, roi, area) {

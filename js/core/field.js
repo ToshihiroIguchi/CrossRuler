@@ -17,10 +17,12 @@ export function* layerFieldSteps(raw, flat, mask, w, h, { sigma = Math.max(w, h)
     const b = makeBlur(mask, w, h, s, 0.8)(src === 'flat' ? flat : raw), order = [];
     for (let i = 0; i < n; i += Math.max(1, n >> 14)) if (mask[i]) order.push(b[i]);
     // Two-means split of the smoothed image.
-    order.sort((a, c) => a - c);
-    let t = order[order.length >> 1];
-    for (let r = 0; r < 20; r++) { let a = 0, na = 0, c = 0, nc = 0; for (const x of order) if (x < t) { a += x; na++; } else { c += x; nc++; } if (!na || !nc) break; t = (a / na + c / nc) / 2; }
-    return { label: Uint8Array.from(b, (x) => (x >= t ? 1 : 0)), msg: null };
+    const sorted = Float32Array.from(order).sort(); // much faster than sorting a plain array
+    let t = sorted[sorted.length >> 1];
+    for (let r = 0; r < 20; r++) { let a = 0, na = 0, c = 0, nc = 0; for (const x of sorted) if (x < t) { a += x; na++; } else { c += x; nc++; } if (!na || !nc) break; t = (a / na + c / nc) / 2; }
+    const label = new Uint8Array(n);
+    for (let i = 0; i < n; i++) label[i] = b[i] >= t ? 1 : 0;
+    return { label, msg: null };
   });
   // Starting points that agree lead to the same solution.
   const alike = (a, b) => { let d = 0, c = 0; for (let i = 0; i < n; i += 7) { c++; if (a.label[i] !== b.label[i]) d++; } return d < 0.03 * c; };

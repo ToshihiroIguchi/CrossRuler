@@ -2,7 +2,8 @@ import './kernels.mjs';
 import { findDirection } from '../js/core/direction.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alignRegion, bilinear, blur, estimateAngle, frameToImage, makeFrame } from '../js/core/image.js';
+import { alignRegion, bilinear, blur, estimateAngle, frameToImage, makeFrame, middle } from '../js/core/image.js';
+import { rng } from '../js/core/forest.js';
 import { makeStack } from '../js/core/synthetic.js';
 
 for (const angle of [0, 3.3, -12, 45, 90, -70]) {
@@ -57,5 +58,14 @@ test('a region is resampled at reduced size as if the whole image had been blurr
     for (let v = 0, i = 0; v < f.h; v++) for (let u = 0; u < f.w; u++, i++) {
       if (mask[i]) assert.ok(Math.abs(data[i] - bilinear(whole, w, h, ...frameToImage(f, u, v))) < 0.01);
     }
+  }
+});
+
+test('the median equals that of the sorted values', () => {
+  const rand = rng(2);
+  for (const n of [1, 2, 3, 10, 101, 2000]) for (const levels of [1, 3, 1e6]) {
+    const a = Float32Array.from({ length: n }, () => Math.floor(rand() * levels) - 1), before = a.slice();
+    assert.equal(middle(a), a.slice().sort()[n >> 1], `${n} values, ${levels} levels`);
+    assert.deepEqual(a, before);
   }
 });

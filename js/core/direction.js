@@ -40,19 +40,23 @@ export function stripesJob({ gray, w, h }, { roi, deg, scale }) {
 
 export const tileJob = ({ gray, w, h }, tile) => estimateAngle(gray, w, h, tile);
 
+/** Jobs that estimate the direction in each tile of the region. */
+function tileJobs(image, roi) {
+  const nx = Math.min(3, Math.floor(roi.w / 100)), ny = Math.min(3, Math.floor(roi.h / 100));
+  const tw = Math.floor(roi.w / nx), th = Math.floor(roi.h / ny);
+  return Array.from({ length: nx * ny }, (_, k) => job('tile', tileJob, image, { x: roi.x + (k % nx) * tw, y: roi.y + Math.floor(k / nx) * th, w: tw, h: th }));
+}
+
 /**
  * Direction of a stack that covers only part of the region. Its thick surroundings can outweigh it, so tiles of the region
  * are asked for their direction as well, and the one along which most stripes continue is taken. Null keeps `angle`.
  * A stack runs roughly along its surroundings: if layers were followed well (`sure`), stripes in a very different
  * direction are scratches or scan lines.
  */
-function* stackDirectionSteps(image, roi, angle, sure) {
+function* stackDirectionSteps(image, roi, tiles, angle, sure) {
   const scale = Math.max(1, Math.sqrt((roi.w * roi.h) / MAX_PIXELS));
   const stripes = (deg) => job('stripes', stripesJob, image, { roi, deg, scale });
-  const nx = Math.min(3, Math.floor(roi.w / 100)), ny = Math.min(3, Math.floor(roi.h / 100)), other = [];
-  const tw = Math.floor(roi.w / nx), th = Math.floor(roi.h / ny);
-  const tiles = Array.from({ length: nx * ny }, (_, k) => job('tile', tileJob, image, { x: roi.x + (k % nx) * tw, y: roi.y + Math.floor(k / nx) * th, w: tw, h: th }));
-  yield tiles;
+  const other = [];
   for (const tile of tiles) {
     const a = yield tile;
     if (sure && Math.abs(normalizeAngle(a - angle)) > SPAN) continue;
@@ -75,6 +79,8 @@ function* stackDirectionSteps(image, roi, angle, sure) {
  * better, and cover at least the share FOUND of the region; small differences are left to the finer grey-value estimate.
  */
 export function* findDirectionSteps(gray, w, h, roi) {
+  const image = { gray, w, h }, tiles = tileJobs(image, roi);
+  yield tiles; // they need nothing from below, so other workers can start them at once
   const scale = Math.max(1, Math.sqrt((roi.w * roi.h) / AREA)), first = estimateAngle(gray, w, h, roi);
   const at = (angle) => {
     const al = alignRegion(gray, w, h, roi, angle, scale), { seg, share, result } = solve(al, { whole: true, field: { along: 1, columns: 150 } }, SETTINGS, null, [1, 0.35]); // no direction is preferred yet
@@ -89,7 +95,7 @@ export function* findDirectionSteps(gray, w, h, roi) {
     now = next;
   }
   const angle = Math.abs(now.angle - first) < 0.75 ? first : now.angle;
-  return normalizeAngle(Math.round(((yield* stackDirectionSteps({ gray, w, h }, roi, angle, now.sure)) ?? angle) * 100) / 100);
+  return normalizeAngle(Math.round(((yield* stackDirectionSteps(image, roi, tiles, angle, now.sure)) ?? angle) * 100) / 100);
 }
 
 export const findDirection = (...args) => runSteps(findDirectionSteps(...args));
