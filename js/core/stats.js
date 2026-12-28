@@ -43,10 +43,10 @@ export function thickOuterLayers(layers) {
 }
 
 /**
- * Ids of all outermost layers to leave out at first: those in `open`, which nothing encloses on their outer side, and the
- * thick ones among the layers that remain.
+ * Ids of all outermost layers to leave out at first: those in `aside`, which are surroundings of the stack, and the thick
+ * ones among the layers that remain.
  */
-export const outerLayers = (layers, open = []) => [...open, ...thickOuterLayers(layers.filter((l) => !open.includes(l.id)))];
+export const outerLayers = (layers, aside = []) => [...aside, ...thickOuterLayers(layers.filter((l) => !aside.includes(l.id)))];
 
 export function niceStep(raw) {
   const p = 10 ** Math.floor(Math.log10(raw)), m = raw / p;

@@ -236,10 +236,10 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
   $('batchStop').onclick = () => { stop = true; };
   $('batchClear').onclick = () => { clear(); showPanel(); };
   $('batchSkipOuter').onchange = $('batchSkipOdd').onchange = $('batchOnlyOpen').onchange = show;
-  hint($('skipOuterLabel'), 'Outermost layers more than twice as thick as is typical of their phase in the image, and surroundings of the stack that end without a visible interface');
+  hint($('skipOuterLabel'), 'Outermost layers more than twice as thick as is typical of their phase in the image, and surroundings of the stack: those that end without a visible interface and those with a grey level of their own');
   hint($('skipOddLabel'), 'Layers more than twice or less than half as thick as the median of their phase in the image');
   /** Ids of the layers that the boxes above the list leave out. */
-  const leftOut = (layers, open) => { const outer = outerLayers(layers, open), odd = unusualLayers(layers, outer); return layers.map((l) => l.id).filter((id) => skipped({ outer, odd }, id)); };
+  const leftOut = (layers, aside) => { const outer = outerLayers(layers, aside), odd = unusualLayers(layers, outer); return layers.map((l) => l.id).filter((id) => skipped({ outer, odd }, id)); };
   choose([]);
   return { choose, review, update, reveal, leftOut, size: () => items.length, rename: () => { if (items.length && JSON.stringify(names()) !== shownNames) show(); } };
 }

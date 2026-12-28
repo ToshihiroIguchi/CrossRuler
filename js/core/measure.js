@@ -106,7 +106,8 @@ function scanLine(profileAt, prob, img, h, u, o) {
   });
   // The blur width is fitted to a wider average, which carries less noise.
   const wide = o.halfBand >= 10 ? g : profileAt([img], u, 10).out[0];
-  return { u, g, wide, runs, lo: ok.indexOf(1), hi: ok.lastIndexOf(1) };
+  const holes = runs.filter((r) => !r.phase).map((r) => [r.a, r.b]); // excluded areas
+  return { u, g, wide, runs, holes, lo: ok.indexOf(1), hi: ok.lastIndexOf(1) };
 }
 
 /**
@@ -383,9 +384,23 @@ function aligned(samples) {
   return median(jumps) < 0.1 * typical + 0.25 && median(size.map((x) => Math.abs(x - typical))) < 0.1 * typical + 0.25;
 }
 
+/** Whether an excluded area hides a part of the layer on a line, where `near` is its closest sample. */
+const hidden = (line, near) => line.holes.some(([a, b]) => a < near.end && b > near.start);
+
 /** A layer is found on a fair share of all lines, and on many of the lines between its ends or in aligned pieces. */
-const isLayer = (samples, lines, share) => samples.length >= share * lines
-  && (samples.length >= 0.4 * (samples.at(-1).line - samples[0].line + 1) || aligned(samples));
+function isLayer(samples, lines, share) {
+  if (samples.length < share * lines.length) return false;
+  let open = samples.length; // lines between its ends on which no excluded area hides it
+  for (let k = 1; k < samples.length; k++) for (let i = samples[k - 1].line + 1; i < samples[k].line; i++) if (!hidden(lines[i], samples[k - 1])) open++;
+  return samples.length >= 0.4 * open || aligned(samples);
+}
+
+/** Put layers in their order across the stack and name them by phase and number. */
+export function numberLayers(layers) {
+  const no = { A: 0, B: 0 };
+  layers.sort((a, b) => a.center - b.center).forEach((l) => { l.id = `${l.phase}${++no[l.phase]}`; });
+  return layers;
+}
 
 /**
  * @returns layers ordered across the stack. Positions are in working-frame pixels, thickness in the same
@@ -421,7 +436,7 @@ function measureLayers({ prob, data, frame }, profileAt, opts) {
 
   // Spots that do not continue along the stack are no layers: give them back to the layer around them.
   const real = [], spots = [], fill = new Map();
-  for (const t of track(lines, maxGap)) if (t.phase) (isLayer(t.samples, lines.length, o.minContinuity) ? real : spots).push(t);
+  for (const t of track(lines, maxGap)) if (t.phase) (isLayer(t.samples, lines, o.minContinuity) ? real : spots).push(t);
   for (const t of spots) for (const s of t.samples) {
     const { runs, u } = lines[s.line], k = runs.findIndex((r) => r.a === s.a && r.b === s.b), size = s.b - s.a;
     if (k <= 0 || k >= runs.length - 1 || size > runs[k - 1].b - runs[k - 1].a || size > runs[k + 1].b - runs[k + 1].a) continue;
@@ -441,7 +456,7 @@ function measureLayers({ prob, data, frame }, profileAt, opts) {
   for (const t of tracks) {
     const good = applyShift(t.samples.filter((s) => s.complete));
     if (!good.length) continue;
-    if (!isLayer(good, lines.length, o.minContinuity)) { dropped++; continue; }
+    if (!isLayer(good, lines, o.minContinuity)) { dropped++; continue; }
     // Lines on which this layer could have been measured, judged at its nearest known position.
     let possible = 0, inside = 0, j = 0;
     for (let i = 0; i < lines.length; i++) {
@@ -450,7 +465,7 @@ function measureLayers({ prob, data, frame }, profileAt, opts) {
       const run = lines[i].runs.find((r) => r.start <= v && r.end >= v);
       if (run && (run.complete || run.merged || run.phase !== t.phase)) possible++;
       const { lo, hi } = lines[i];
-      if (lo < good[j].start - 1 && hi > good[j].end + 1) inside++;
+      if (lo < good[j].start - 1 && hi > good[j].end + 1 && (good[j].line === i || !hidden(lines[i], good[j]))) inside++;
     }
     const x = good.map((s) => lines[s.line].u);
     layers.push({
@@ -464,8 +479,6 @@ function measureLayers({ prob, data, frame }, profileAt, opts) {
       roughness: (detrendedRms(x, good.map((s) => s.start)) + detrendedRms(x, good.map((s) => s.end))) / 2,
     });
   }
-  layers.sort((a, b) => a.center - b.center);
-  const no = { A: 0, B: 0 };
-  layers.forEach((l) => { l.id = `${l.phase}${++no[l.phase]}`; });
+  numberLayers(layers);
   return { layers, lines: lines.map((l) => l.u), fragments: Math.max(dropped, spots.length), blurSigma, blur, blurSure, minThickness: o.minThickness, hiddenThin };
 }

@@ -156,10 +156,11 @@ for (const [name, image] of [
 ]) {
   test(`layers are not merged with ${name}`, () => {
     const res = analyze(image);
+    const stack = res.layers.filter((l) => !res.others.includes(l.id));
     assert.equal(res.surrounded, true);
-    assert.deepEqual(res.layers.map((l) => l.phase), ['A', 'B', 'A']);
-    res.layers.forEach((l, i) => assert.ok(Math.abs(l.stats.mean - [40, 60, 40][i]) < 0.5, `${l.id}: ${l.stats.mean}`));
-    assert.ok(res.layers.every((l) => l.interruptions.gaps.length === 0), 'no interruptions');
+    assert.deepEqual(stack.map((l) => l.phase), ['A', 'B', 'A']);
+    stack.forEach((l, i) => assert.ok(Math.abs(l.stats.mean - [40, 60, 40][i]) < 0.5, `${l.id}: ${l.stats.mean}`));
+    assert.ok(stack.every((l) => l.interruptions.gaps.length === 0), 'no interruptions');
     assert.deepEqual(res.open, []);
   });
 }
@@ -195,6 +196,68 @@ test('a faint outermost layer is not taken for surroundings', () => {
   const res = analyze(bands([[80, 80], [12, 145], [60, 80], [12, 180], [60, 80], [12, 180], [60, 80], [12, 180], [172, 80]]));
   assert.equal(res.surrounded, false);
   assert.equal(res.layers.filter((l) => l.phase === 'A').length, 4);
+});
+
+/** Thicknesses of the layers of the stack, without its surroundings. */
+const sizes = (res) => res.layers.filter((l) => ![...res.open, ...res.others].includes(l.id)).map((l) => Math.round(l.stats.mean * 2) / 2);
+const fillBox = (image, value, [x0, x1, y0, y1], target = image.gray) => { for (let y = y0; y < y1; y++) target.fill(value, y * image.w + x0, y * image.w + x1); return target; };
+
+for (const [name, list, box, value, broken] of [
+  ['an inner layer', [[80, 230], ...core(170), [60, 70], [40, 170], [200, 230]], [250, 400, 180, 220], 70, 2],
+  ['a layer beside the cover', [[150, 230], ...core(170), [190, 230]], [250, 400, 150, 190], 70, 0],
+  ['a layer whose place the cover takes', [[150, 230], ...core(170), [190, 230]], [250, 400, 150, 190], 230, 0],
+]) {
+  test(`no thickness is made up where ${name} is missing`, () => {
+    const image = bands(list);
+    fillBox(image, value, box);
+    const res = analyze(image), layer = res.layers[broken];
+    assert.equal(res.surrounded, true);
+    assert.ok(layer.continuity < 0.8, `${layer.continuity}`);
+    assert.ok(layer.samples.every((s) => s.u < 236 || s.u > 376), 'nothing is measured in the gap');
+    for (const l of res.layers) assert.ok(l.stats.sd < 0.5, `${l.id}: ${l.stats.sd}`);
+    if (value === 70) assert.equal(layer.interruptions.gaps.length, 1);
+  });
+}
+
+for (const level of [110, 130]) {
+  test(`a cover of grey level ${level} about as thick as the layers is not merged with them`, () => {
+    const list = [[70, 10], [50, level], ...core(200), [220, 30]], res = analyze(bands(list));
+    assert.deepEqual(sizes(res), [40, 60, 40]);
+  });
+}
+
+test('the same layers are found if the image is upside down', () => {
+  const list = [[60, 10], [90, 100], [40, 200], [60, 80], [40, 200], [190, 230]];
+  for (const l of [list, [...list].reverse()]) {
+    const res = analyze(bands(l));
+    assert.deepEqual(sizes(res), [40, 60, 40]);
+    assert.equal(res.others.length, 1);
+  }
+});
+
+for (const [name, box] of [['a layer', [200, 430, 200, 240]], ['the cover', [200, 430, 50, 80]], ['the cover, across the whole region', [0, 640, 50, 80]]]) {
+  test(`excluding a wide area inside ${name} does not change the other layers`, () => {
+    const image = bands([[150, 230], ...core(170), [190, 230]]);
+    const res = analyze({ ...image, labels: fillBox(image, 3, box, new Uint8Array(image.w * image.h)) });
+    assert.equal(res.surrounded, true);
+    assert.deepEqual(sizes(res), [40, 60, 40]);
+  });
+}
+
+test('complete layers of another material are listed, but left out at first', () => {
+  const res = analyze(bands([[60, 10], [90, 130], ...core(200), [90, 130], [100, 10]])), whole = { x: 20, y: 0, w: 600, h: 480 };
+  assert.deepEqual(res.layers.map((l) => l.id), ['B1', 'A1', 'B2', 'A2', 'B3']);
+  assert.deepEqual(res.others, ['B1', 'B3']);
+  for (const i of [0, 4]) assert.ok(Math.abs(res.layers[i].stats.mean - 90) < 0.5, `${res.layers[i].stats.mean}`);
+  const item = itemResult(res, { roi: whole, angle: 0, pixel: 1, stretchY: 1 });
+  assert.deepEqual(item.outer, ['B1', 'B3']);
+  assert.equal(item.serious, 0);
+  assert.ok(item.warnings.some((x) => x.endsWith('left out: B1, B3')));
+});
+
+test('a layer at the border of a region with few layers is not taken for surroundings', () => {
+  const list = [[100, 200], [100, 80], [40, 175], [240, 80]];
+  for (const l of [list, [...list].reverse()]) assert.equal(analyze(bands(l)).surrounded, false);
 });
 
 test('strokes take precedence over surroundings that were recognised', () => {

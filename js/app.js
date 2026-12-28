@@ -444,8 +444,9 @@ async function analyzeImage() {
     r.classes.forEach((v, i) => { if (v) { const q = LABEL_RGBA[v]; d.data.set([q[0], q[1], q[2], 255], i * 4); } });
     g.putImageData(d, 0, 0);
     delete r.classes;
-    S.result = { ...r, classCanvas: c, signature: sig }; S.outer = outerLayers(scaled().layers, r.open); S.hover = null;
-    S.excluded = new Set(editing ? batch.leftOut(scaled().layers, r.open) : S.outer);
+    const aside = [...r.open, ...r.others];
+    S.result = { ...r, classCanvas: c, signature: sig }; S.outer = outerLayers(scaled().layers, aside); S.hover = null;
+    S.excluded = new Set(editing ? batch.leftOut(scaled().layers, aside) : S.outer);
     showPanel('results'); $('status').textContent = HELP[S.tool];
     refresh();
   } catch (e) { fail(e); } finally { setBusy(false); bar.hidden = true; }
@@ -512,7 +513,10 @@ function showResults() {
   }
   if (r.quality.level === 'poor') notes.push(`⚠ Low reliability: on average a layer could be followed through only ${Math.round(r.quality.coverage * 100)} % of the region. Compare the overlay with the image, choose a region with continuous layers, or paint strokes.`);
   if (r.inside) notes.push('Only the stack of fine layers was measured. Its thicker surroundings were left out.');
-  if (r.surrounded) notes.push('Surroundings with a grey level of their own were left out.');
+  if (r.surrounded) {
+    const out = r.others.filter((id) => S.excluded.has(id));
+    notes.push(`Surroundings with a grey level of their own were ${r.others.length && !out.length ? 'recognised' : 'left out'}${out.length ? `: ${out.join(', ')}. Tick the box in the layer table to include them` : ''}.`);
+  }
   const { reasons, striped, coverage } = r.quality;
   if (reasons.includes('stripes')) notes.push(`⚠ Layers were probably missed: a regular pattern of thinner layers shows ${striped.length ? `inside ${striped.slice(0, 8).join(', ')}${striped.length > 8 ? ', …' : ''}` : 'where nothing was measured'}. Choose a region inside the stack without its surroundings, or paint strokes on the thin layers.`);
   if (reasons.includes('gaps')) notes.push(`⚠ On average a layer could be followed through only ${Math.round(coverage * 100)} % of the region. Compare the overlay with the image.`);
@@ -525,7 +529,7 @@ function showResults() {
   if (!r.blurSure) notes.push('⚠ The blur of the image could not be determined. Thicknesses are not corrected for it, and short interruptions are uncertain.');
   if (!r.voids && used.some((l) => l.gaps.count)) notes.push('⚠ Voids cannot be told from the darker phase, so interruptions are listed as unclear. Set a grey level for voids in Settings if you can see a difference.');
   if (r.hiddenThin) notes.push(`⚠ ${r.hiddenThin === 1 ? 'One continuous layer is' : `${r.hiddenThin} continuous layers are`} thinner than the limit in Settings and not measured. Clear “Ignore layers thinner than” to set the limit automatically.`);
-  const outer = S.outer.filter((id) => S.excluded.has(id) && !r.open.includes(id));
+  const outer = S.outer.filter((id) => S.excluded.has(id) && !r.open.includes(id) && !r.others.includes(id));
   if (r.open.length) notes.push(`⚠ Probably surroundings of the stack, because no interface is visible on the outer side: ${r.open.join(', ')}${r.open.every((id) => S.excluded.has(id)) ? ' (left out)' : ''}. Check that the layers beside it do not include a part of the surroundings; if they do, choose a region closer to the stack.`);
   if (outer.length) notes.push(`Thick outermost layers left out: ${outer.join(', ')}. Tick the box in the layer table to include them.`);
   // Outermost layers left out by default still count as layers of their phase, so that small stacks are checked too.
