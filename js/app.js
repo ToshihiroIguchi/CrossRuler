@@ -210,7 +210,7 @@ const distance = (l, p = pixelSize()) => Math.hypot((l.x2 - l.x1) * p.sx, (l.y2 
 
 $('detectBar').onclick = async () => {
   const bars = await ask('bars');
-  if (!bars.length) { $('scaleInfo').textContent = 'No solid scale bar found. Draw the scale line by hand.'; return; }
+  if (!bars.length) { $('scaleInfo').textContent = 'No scale bar found. Draw the scale line by hand.'; return; }
   // Repeated clicks step through the candidates.
   const i = bars.findIndex((b) => S.scale && Math.abs(b.x1 - S.scale.x1) < 0.5 && Math.abs(b.y1 - S.scale.y1) < 0.5);
   S.scale = bars[(i + 1) % bars.length]; S.pixel = null; refresh(); $('barLength').focus();

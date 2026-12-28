@@ -8,7 +8,7 @@ const BORDER = 0.04; // greatest height of a border below the bar
 const MIN_LAYER = 8, ROUGHER = 0.4, MAX_PADDING = 1.5; // a layer that runs into the bar
 
 /** Most common grey level of rows y0 to y1 - 1. */
-function commonLevel(gray, w, y0, y1) {
+export function commonLevel(gray, w, y0, y1) {
   const count = new Uint32Array(256);
   for (let i = y0 * w; i < y1 * w; i++) count[Math.round(gray[i])]++;
   let best = 0, most = -1;

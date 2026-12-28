@@ -7,7 +7,7 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 ## What it does
 
 - Reads PNG, JPEG and TIFF (8/16/32 bit). The pixel size is taken from TIFF metadata when the instrument stored it in a supported form.
-- Converts pixels to real lengths from the printed scale bar, which is found automatically or drawn by hand.
+- Converts pixels to real lengths from the printed scale bar, which is found automatically (a solid bar or a row of 11 ticks) or drawn by hand.
 - Copes with tilted layers, uneven brightness, blur and low contrast.
 - Separates two phases by brightness, or learns them from a few brush strokes when brightness is not enough.
 - Reports the thickness distribution of each phase as a histogram and a normal probability plot, statistics per layer, interface roughness and layer continuity.
@@ -53,7 +53,7 @@ Any other static web server works as well, as long as it sends `.js` files as Ja
 ## Use it
 
 1. **Image.** Open a file, drop it on the page or paste it.
-2. **Scale.** Check that the green line covers the scale bar, then enter the length printed next to it. If the wrong bar was found, press *Find scale bar* again or draw the line yourself.
+2. **Scale.** Check that the green line covers the scale bar (for a row of ticks, from the first tick to the last), then enter the length printed next to it. If the wrong bar was found, press *Find scale bar* again or draw the line yourself.
 3. **Region and direction.** Select the area to measure, without printed text or surroundings. An information bar at the bottom edge (magnification, voltage and so on) is recognised and left out at the start, whatever its scale bar looks like; its text is not read. Check that the yellow frame ends above it. The dashed lines must run along the layers.
 4. **Phases.** Press *Analyze* first without strokes. If the phases are confused, paint a few short strokes inside layers of both phases and analyze again. *Exclude* removes defects from the measurement.
 5. **Results.** Turn on *Phases* and *Lines* above the image to check the measurement by eye. Clear the box of any layer that should not count. Outermost layers that are much thicker than the others are left out at first; tick their box to include them.

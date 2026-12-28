@@ -51,6 +51,29 @@ test('scale bar is found in a legend strip and on top of the image', () => {
   }
 });
 
+/** Stack with an information bar and a row of ticks at its upper edge. */
+function withTicks({ count = 11, step = 29.07, width = 2, height = 6, back = 0, ink = 255, x = 402.3, border = 0, skip = -1 } = {}) {
+  const w = 720, h = 540, top = 498, { gray } = makeStack({ width: w, height: h, noise: 12, layers: 20, thicknessA: 12, thicknessB: 12 });
+  gray.fill(back, top * w);
+  for (let k = 0; k < count; k++) if (k !== skip) for (let y = top; y < top + height; y++) for (let i = 0; i < w; i++) {
+    const cover = Math.max(0, Math.min(i + 0.5, x + k * step + width / 2) - Math.max(i - 0.5, x + k * step - width / 2));
+    if (cover) gray[y * w + i] = back + (ink - back) * cover;
+  }
+  for (let y = 0; y < h; y++) gray.fill(255, (y + 1) * w - border, (y + 1) * w);
+  return detectScaleBars(gray, w, h);
+}
+
+test('a row of 11 separate ticks is measured from the first to the last', () => {
+  for (const spec of [{}, { back: 255, ink: 0 }, { ink: 180, width: 1.5 }, { border: 10 }, { step: 12, x: 500 }, { step: 40, width: 4, x: 280.6, height: 12 }]) {
+    const [b] = withTicks(spec), { step = 29.07, x = 402.3 } = spec;
+    assert.ok(b && Math.abs(b.length - 10 * step) < 0.3 && Math.abs(b.x1 - x) < 0.3, `${JSON.stringify(spec)}: ${b?.x1} ${b?.length}`);
+  }
+});
+
+test('other rows of marks are not taken for a tick scale', () => {
+  for (const spec of [{ count: 10 }, { count: 12, x: 370 }, { skip: 4 }, { height: 42 }]) assert.deepEqual(withTicks(spec), [], JSON.stringify(spec));
+});
+
 test('non-square pixels change the perpendicular distance', () => {
   const roi = { x: 0, y: 0, w: 100, h: 100 };
   assert.ok(Math.abs(acrossScale(makeFrame(roi, 0), 2, 3) - 3) < 1e-9);
