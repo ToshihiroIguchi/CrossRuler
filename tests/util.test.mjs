@@ -74,6 +74,64 @@ test('other rows of marks are not taken for a tick scale', () => {
   for (const spec of [{ count: 10 }, { count: 12, x: 370 }, { skip: 4 }, { height: 42 }]) assert.deepEqual(withTicks(spec), [], JSON.stringify(spec));
 });
 
+/** Draw a filled rectangle that covers x0 <= x < x1 and y0 <= y < y1. */
+const box = (gray, w, x0, y0, x1, y1, v) => { for (let y = y0; y < y1; y++) gray.fill(v, y * w + x0, y * w + x1); };
+/** Something like printed text: upright strokes of 2 px. */
+const text = (gray, w, x0, y0, x1, y1, v) => { for (let x = x0; x + 2 <= x1; x += 5) box(gray, w, x, y0, x + 2, y1, v); };
+const scene = () => makeStack({ width: 800, height: 600, noise: 12, layers: 20, thicknessA: 12, thicknessB: 12 }).gray;
+const found = (gray) => detectScaleBars(gray, 800, 600)[0];
+
+test('a bar interrupted by its printed length is measured from end to end', () => {
+  for (const [back, ink] of [[0, 255], [255, 0]]) {
+    const gray = scene();
+    box(gray, 800, 0, 550, 800, 600, back);
+    box(gray, 800, 420, 570, 540, 572, ink); box(gray, 800, 610, 570, 730, 572, ink);
+    text(gray, 800, 548, 562, 602, 580, ink);
+    const b = found(gray);
+    assert.ok(b && Math.abs(b.length - 310) < 0.5 && Math.abs(b.x1 - 419.5) < 0.5, `length ${b?.length}`);
+  }
+});
+
+test('separate bars at one height are not joined', () => {
+  // No text between them, text only below, or text of another size beside one of them.
+  for (const add of [() => {}, (g) => text(g, 800, 548, 576, 602, 590, 255), (g) => text(g, 800, 548, 562, 570, 580, 255)]) {
+    const gray = scene();
+    box(gray, 800, 0, 550, 800, 600, 0);
+    box(gray, 800, 420, 570, 540, 572, 255); box(gray, 800, 610, 570, 730, 572, 255);
+    add(gray);
+    assert.ok(Math.abs(found(gray).length - 120) < 0.5, `length ${found(gray).length}`);
+  }
+});
+
+test('the frame or margin of a label is not taken for the bar inside it', () => {
+  const label = scene(); // white label with thin margins
+  box(label, 800, 600, 550, 780, 590, 255); text(label, 800, 670, 555, 710, 570, 0); box(label, 800, 606, 576, 774, 584, 0);
+  assert.ok(Math.abs(found(label).length - 168) < 0.5, `length ${found(label).length}`);
+  const frame = scene(); // dark frame around a light label
+  box(frame, 800, 600, 540, 780, 590, 20); box(frame, 800, 604, 544, 776, 586, 255); box(frame, 800, 640, 552, 740, 555, 20); text(frame, 800, 670, 562, 710, 576, 20);
+  assert.ok(Math.abs(found(frame).length - 100) < 0.5, `length ${found(frame).length}`);
+});
+
+/** Ticks drawn over the image, some of them hidden by bright spots. */
+function overlay({ count = 11, hidden = [], step = 29.3, x = 440 } = {}) {
+  const gray = scene();
+  for (let k = 0; k < count; k++) {
+    const at = Math.round(x + k * step);
+    box(gray, 800, at, 560, at + 3, 569, 255);
+    if (hidden.includes(k)) box(gray, 800, at - 8, 552, at + 10, 578, 250);
+  }
+  return found(gray);
+}
+
+test('a tick scale drawn over the image is measured', () => {
+  for (const hidden of [[], [4], [2, 5, 7]]) {
+    const b = overlay({ hidden });
+    assert.ok(b && Math.abs(b.length - 293) < 1 && Math.abs(b.x1 - 441) < 1, `${hidden}: ${b?.x1} ${b?.length}`);
+  }
+  // The length is unknown without the first or the last tick, and other numbers of marks are not a scale.
+  for (const spec of [{ hidden: [0] }, { hidden: [10] }, { hidden: [2, 4, 6, 8] }, { count: 10 }, { count: 12 }]) assert.equal(overlay(spec), undefined, JSON.stringify(spec));
+});
+
 test('non-square pixels change the perpendicular distance', () => {
   const roi = { x: 0, y: 0, w: 100, h: 100 };
   assert.ok(Math.abs(acrossScale(makeFrame(roi, 0), 2, 3) - 3) < 1e-9);

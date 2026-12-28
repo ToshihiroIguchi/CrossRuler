@@ -88,6 +88,130 @@ function detectTickScales(gray, w, h, x0, y0, x1, y1) {
   return out;
 }
 
+const SEEN = 8; // of the ticks drawn over the image; the others may be lost on bright spots
+const PRESENT = 0.8; // of the rows of a hidden tick are as bright as the others
+const SHARED = 0.6; // part of their rows, since a bright spot may also hide the end of a tick
+
+/** Short upright marks that are brighter than the image to their left and right: [{ x, y0, y1, width, level, ink }]. */
+function uprightMarks(gray, w, h, x0, y0, x1, y1) {
+  const wide = Math.max(4, Math.round(0.006 * w)), away = Math.max(3, Math.round(0.004 * w)); // the edges may be soft
+  const done = [], from = Math.max(x0, away), to = Math.min(x1, w - away);
+  let open = [];
+  for (let y = y0; y <= y1; y++) {
+    const next = [], row = y * w;
+    for (let x = from; y < y1 && x < to; x++) {
+      const v = gray[row + x];
+      if (v < gray[row + x - 1] || v <= gray[row + x + 1] || v - gray[row + x - away] <= TICK_INK) continue; // the last pixel of a peak
+      // Extent of the mark at half its height above the image around it.
+      let s = x, e = x;
+      while (x - s <= wide && s > 0 && gray[row + s - 1] >= v - TICK_INK / 2) s--;
+      while (e - x <= wide && e < w - 1 && gray[row + e + 1] >= v - TICK_INK / 2) e++;
+      const left = gray[row + Math.max(0, s - away)], right = gray[row + Math.min(w - 1, e + away)], half = (v + Math.max(left, right)) / 2;
+      if (v - Math.max(left, right) <= TICK_INK) continue;
+      while (x - s <= wide && s > 0 && gray[row + s - 1] > half) s--;
+      while (e - x <= wide && e < w - 1 && gray[row + e + 1] > half) e++;
+      if (e - s + 1 > wide) continue;
+      let sum = 0, at = 0;
+      for (let i = s - 1; i <= e + 1; i++) { const d = Math.max(0, gray[row + i] - Math.max(left, right)); sum += d; at += d * i; }
+      const m = { x: at / sum, width: e - s + 1, level: v, ink: v - Math.max(left, right) };
+      const g = open.find((o) => !o.used && Math.abs(o.x - m.x) <= 1.25 && Math.abs(o.width - m.width) <= 2);
+      if (g) { g.used = true; next.push({ ...g, used: false, y1: y, n: g.n + 1, sx: g.sx + m.x, sw: g.sw + m.width, ink: Math.min(g.ink, m.ink), level: Math.max(g.level, v) }); }
+      else next.push({ ...m, y0: y, y1: y, n: 1, sx: m.x, sw: m.width });
+      x = e;
+    }
+    done.push(...open.filter((o) => !o.used));
+    open = next;
+  }
+  const tall = Math.max(4, (TICK_HEIGHT * h) / 2);
+  return done.filter((m) => m.n >= 3 && m.n <= tall).map((m) => ({ ...m, x: m.sx / m.n, width: m.sw / m.n }));
+}
+
+/**
+ * Scales of `TICKS` ticks drawn over the image itself. Structures of the image hide some ticks and add other marks, so
+ * the ticks are told by their common rows and brightness. The first and the last one must be visible, because the
+ * length depends on them.
+ */
+function detectOverlayTicks(gray, w, h, x0, y0, x1, y1) {
+  const marks = uprightMarks(gray, w, h, x0, Math.max(y0, Math.floor((1 - TICK_AREA) * h)), x1, y1).sort((a, b) => a.x - b.x), out = [];
+  for (const a of marks) {
+    const sameRows = (m) => Math.min(m.y1, a.y1) - Math.max(m.y0, a.y0) + 1 >= SHARED * (Math.max(m.y1, a.y1) - Math.min(m.y0, a.y0) + 1);
+    const alike = marks.filter((m) => sameRows(m) && Math.abs(m.width - a.width) <= 1 && Math.abs(m.level - a.level) <= TICK_FLAT);
+    for (const b of alike) {
+      const step = (b.x - a.x) / (TICKS - 1);
+      if (step < 6 || b.x - a.x < 0.1 * w || a.width > step / 3) continue;
+      // Ticks sit on whole pixels of the screen, of which an image of high resolution has fewer.
+      const slack = Math.max(1.25, 0.04 * step, Math.min(0.0015 * w, step / 8)), at = (x) => alike.find((m) => Math.abs(m.x - x) <= slack), set = [];
+      for (let k = 0; k < TICKS; k++) { const m = at(a.x + k * step); if (m) set.push({ k, m }); }
+      if (set.length < SEEN || at(a.x - step) || at(b.x + step) || at(a.x + step / 2)) continue; // a longer or denser pattern
+      // A tick that does not stand out must be hidden by something as bright, not missing.
+      const hidden = (x) => {
+        let bright = 0;
+        for (let y = a.y0; y <= a.y1; y++) for (let i = Math.round(x - slack), end = Math.round(x + slack); i <= end; i++) if (gray[y * w + i] > a.level - TICK_INK) { bright++; break; }
+        return bright >= PRESENT * (a.y1 - a.y0 + 1);
+      };
+      if ([...Array(TICKS).keys()].some((k) => !set.some((t) => t.k === k) && !hidden(a.x + k * step))) continue;
+      // Strokes of letters also stand upright in common rows, but not all alike and with others between them.
+      const starts = set.map(({ m }) => m.y0).sort((p, q) => p - q), ends = set.map(({ m }) => m.y1).sort((p, q) => p - q), mid = set.length >> 1;
+      if (set.filter(({ m }) => Math.abs(m.y0 - starts[mid]) <= 1 && Math.abs(m.y1 - ends[mid]) <= 1).length < SEEN - 1) continue;
+      if (alike.filter((m) => m.x > a.x - slack && m.x < b.x + slack).length > set.length + 1) continue;
+      const mk = set.reduce((t, { k }) => t + k, 0) / set.length, mx = set.reduce((t, { m }) => t + m.x, 0) / set.length;
+      let slope = 0, norm = 0;
+      for (const { k, m } of set) { slope += (k - mk) * (m.x - mx); norm += (k - mk) ** 2; }
+      const fit = slope / norm, first = mx - mk * fit, length = fit * (TICKS - 1), y = (a.y0 + a.y1) / 2;
+      const contrast = set.reduce((t, { m }) => t + m.ink, 0) / set.length;
+      out.push({ x1: first, y1: y, x2: first + length, y2: y, length, score: TICK_WEIGHT * contrast * Math.sqrt(length) * (0.5 + y / h) * (set.length / TICKS) });
+    }
+  }
+  return out;
+}
+
+const HALVES = 0.8, TEXT_GAP = 1.5; // least ratio of the two lengths; greatest gap relative to them
+const MARGIN = 0.2, PLAIN = 0.4; // between line and text, relative to the gap; least share of plain background
+
+/** Join lines that are the two halves of one scale bar, interrupted by its printed length: |--- 5 um ---|. */
+function joinHalves(gray, w, h, bars) {
+  const out = [...bars];
+  for (const p of bars) for (const q of bars) {
+    const gap = q.x1 - p.x2, longer = Math.max(p.length, q.length);
+    if (gap < 6 || gap > TEXT_GAP * longer || Math.abs(p.y1 - q.y1) > 1 || p.bright !== q.bright || Math.abs(p.thick - q.thick) > 1) continue;
+    if (Math.min(p.length, q.length) < HALVES * longer) continue;
+    // The text stands on an even background in the middle of the gap, above and below the line, and does not touch it.
+    const half = (p.level + p.back) / 2, y = Math.round((p.y1 + q.y1) / 2), r = Math.max(3, Math.round(0.08 * gap));
+    const from = Math.ceil(p.x2) + 1, to = Math.floor(q.x1) - 1;
+    let above = 0, below = 0, all = 0, plain = 0, first = to, last = from;
+    for (let v = Math.max(0, y - r); v <= Math.min(h - 1, y + r); v++) for (let x = from; x <= to; x++) {
+      const g = gray[v * w + x];
+      all++;
+      if ((g > half) !== p.bright) { if (Math.abs(g - p.back) <= TICK_FLAT) plain++; continue; }
+      first = Math.min(first, x); last = Math.max(last, x);
+      if (v < y - 1) above++; else if (v > y + 1) below++;
+    }
+    if (above < 0.03 * all || below < 0.03 * all || plain < PLAIN * all) continue;
+    const left = first - from, right = to - last;
+    if (left < 1 || right < 1 || Math.max(left, right) > Math.max(4, MARGIN * gap) || Math.abs(left - right) > Math.max(3, gap / 10)) continue;
+    const length = q.x2 - p.x1;
+    out.push({ ...p, x2: q.x2, length, score: Math.min(p.score, q.score) * Math.sqrt(length / Math.min(p.length, q.length)) });
+    for (const o of [p, q]) out.splice(out.indexOf(o), out.includes(o) ? 1 : 0);
+  }
+  return out;
+}
+
+/** Whether a line is one edge of a closed frame, or the margin of a filled label, instead of a bar. */
+function isFrameEdge(on, { a, b, y0, y1 }, h) {
+  for (const dir of [-1, 1]) {
+    let left = true, open = false;
+    for (let y = dir < 0 ? y0 - 1 : y1 + 1, n = 1; left && y >= 0 && y < h && n <= b - a; y += dir, n++) {
+      left = [0, 1, 2].some((d) => on(a + d, y)) && [0, 1, 2].some((d) => on(b - d, y));
+      let ink = 0;
+      for (let x = a + 2; x <= b - 2; x++) if (on(x, y)) ink++;
+      const full = ink >= 0.98 * (b - a - 3);
+      if (!full) open = true;
+      if (left && full && open && n > 3) return true;
+    }
+  }
+  return false;
+}
+
 /** Scan the image for horizontal solid bars and rows of ticks, as printed in instrument legends. Best candidate first. */
 export function detectScaleBars(gray, w, h, rect = null) {
   const x0 = Math.max(0, Math.floor(rect?.x ?? 0)), y0 = Math.max(0, Math.floor(rect?.y ?? 0));
@@ -116,7 +240,8 @@ export function detectScaleBars(gray, w, h, rect = null) {
       open = next;
     }
   }
-  const out = detectTickScales(gray, w, h, x0, y0, x1, y1);
+  const ticks = detectTickScales(gray, w, h, x0, y0, x1, y1), out = [];
+  for (const t of detectOverlayTicks(gray, w, h, x0, y0, x1, y1)) if (!ticks.some((o) => Math.abs(o.y1 - t.y1) < 0.02 * h)) ticks.push(t);
   for (const c of found) {
     const len = c.b - c.a + 1, th = c.y1 - c.y0 + 1;
     if (len > 0.9 * w || c.a <= 1 || c.b >= w - 2 || th > Math.max(4, len / 4) || th > 0.05 * h) continue;
@@ -132,7 +257,7 @@ export function detectScaleBars(gray, w, h, rect = null) {
       mean(c.a + 4, c.b - 4, c.y0 - gap - 1, c.y0 - gap), mean(c.a + 4, c.b - 4, c.y1 + gap, c.y1 + gap + 1),
     ].map((m) => (lvl - m) * sg).filter((m) => !Number.isNaN(m));
     const contrast = Math.min(...around);
-    if (contrast < 50) continue;
+    if (contrast < 50 || isFrameEdge((x, y) => (c.bright ? gray[y * w + x] >= 205 : gray[y * w + x] <= 45), c, h)) continue;
     const row = (x) => mean(x, x, c.y0, c.y1);
     const edge = (x, dir) => { // half-level crossing, walking outwards
       const half = lvl - (sg * (dir < 0 ? around[0] : around[1])) / 2;
@@ -143,9 +268,10 @@ export function detectScaleBars(gray, w, h, rect = null) {
       return x + dir / 2;
     };
     const a = edge(c.a, -1), b = edge(c.b, 1), y = (c.y0 + c.y1) / 2;
-    out.push({ x1: a, y1: y, x2: b, y2: y, length: b - a, score: contrast * Math.sqrt(len) * (0.5 + y / h) });
+    out.push({ x1: a, y1: y, x2: b, y2: y, length: b - a, score: contrast * Math.sqrt(len) * (0.5 + y / h), bright: c.bright, thick: th, level: lvl, back: lvl - sg * contrast });
   }
-  return out.sort((p, q) => q.score - p.score).slice(0, 5);
+  const bars = joinHalves(gray, w, h, out).map(({ x1: xa, y1: ya, x2: xb, y2: yb, length, score }) => ({ x1: xa, y1: ya, x2: xb, y2: yb, length, score }));
+  return [...ticks, ...bars].sort((p, q) => q.score - p.score).slice(0, 5);
 }
 
 /** Find a pixel size in instrument metadata text. Returns metres per pixel or null. */
