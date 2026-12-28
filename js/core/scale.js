@@ -154,7 +154,11 @@ export function pixelSizeFromText(text) {
   const unit = { m: 1, mm: 1e-3, um: 1e-6, 'µm': 1e-6, 'μm': 1e-6, nm: 1e-9, pm: 1e-12 };
   let m = /^\s*PixelWidth\s*=\s*([\d.eE+-]+)/m.exec(text);
   if (m && +m[1] > 0 && +m[1] < 1e-2) return +m[1];
-  m = /(?:Image )?Pixel Size\s*=\s*([\d.eE+-]+)\s*([munpµμ]?m)\b/i.exec(text);
-  if (m && +m[1] > 0 && unit[m[2]]) return +m[1] * unit[m[2]];
+  // Files may also state the pixel size of another beam ("FIB Pixel Size") or of the screen ("Pixel Size"), which
+  // differs from that of the stored image by any factor. The latter counts only if the image has none of its own.
+  for (const name of ['Image Pixel Size', 'Pixel Size']) {
+    m = new RegExp(`(?:^|[\\r\\n\\0])[ \\t]*${name}[ \\t]*=[ \\t]*([\\d.eE+-]+)[ \\t]*([munpµμ]?m)\\b`, 'i').exec(text);
+    if (m && +m[1] > 0 && unit[m[2]]) return +m[1] * unit[m[2]];
+  }
   return null;
 }

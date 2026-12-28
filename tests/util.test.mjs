@@ -85,6 +85,11 @@ test('pixel size is read from instrument metadata', () => {
   assert.equal(pixelSizeFromText('[Scan]\r\nPixelWidth=1.5e-009\r\n'), 1.5e-9);
   assert.ok(Math.abs(pixelSizeFromText('Image Pixel Size = 12.5 nm') - 12.5e-9) < 1e-18);
   assert.equal(pixelSizeFromText('nothing here'), null);
+  // Several pixel sizes in one file: only that of the stored image counts, wherever it stands.
+  const near = (text, size) => assert.ok(Math.abs(pixelSizeFromText(text) / size - 1) < 1e-9, `${pixelSizeFromText(text)}`);
+  near('AP_FIB\r\nFIB Pixel Size = 145.4 nm\r\nAP_PIXEL_SIZE\r\nPixel Size = 9.304 nm\r\nArgon Pixel Size = 0.0 fm\r\nImage Pixel Size = 4.652 nm\r\n', 4.652e-9);
+  near('FIB Pixel Size = 0.0 fm\r\nPixel Size = 3.190 µm\r\n', 3.19e-6);
+  assert.equal(pixelSizeFromText('FIB Pixel Size = 145.4 nm\r\n'), null);
 });
 
 function tiff(w, h, bps, comp, data, extra = []) {
