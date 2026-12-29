@@ -7,7 +7,7 @@ import { LABEL } from './segment.js';
 import { findLegend } from './legend.js';
 import { UNITS, acrossScale, alongScale, detectScaleBars, pixelSizeFromText } from './scale.js';
 import { addGaps, gapStats } from './gaps.js';
-import { outerLayers, summarize, unusualLayers } from './stats.js';
+import { doubtfulOuterLayers, outerLayers, summarize, unusualLayers } from './stats.js';
 
 const matchingBar = (bars, length) => bars.find((b) => Math.abs(b.length / length - 1) < 0.02);
 
@@ -135,7 +135,7 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
     const values = l.samples.map((s) => s.thickness * k);
     return { id: l.id, phase: l.phase, center: l.center, continuity: l.continuity, roughness: l.roughness * k, samples: l.samples, interruptions: l.interruptions, gaps: gapStats([l], ku), gapResolution: l.interruptions ? l.interruptions.resolution * ku : NaN, values, ...summarize(values) };
   });
-  const { open, others } = r, aside = [...open, ...others], outer = outerLayers(layers, aside), thick = outer.filter((id) => !aside.includes(id)), stack = layers.filter((l) => !others.includes(l.id)), odd = unusualLayers(layers, outer), other = odd.filter((id) => !outer.includes(id));
+  const { open, others } = r, aside = [...open, ...others], outer = outerLayers(layers, aside), thick = outer.filter((id) => !aside.includes(id)), stack = layers.filter((l) => !others.includes(l.id)), odd = unusualLayers(layers, outer), other = odd.filter((id) => !outer.includes(id)), unsure = doubtfulOuterLayers(layers, aside);
   const poor = r.quality.level === 'poor', { reasons, striped } = r.quality, seen = Math.round(r.quality.coverage * 100);
   const list = (ids) => `${ids.slice(0, 6).join(', ')}${ids.length > 6 ? ', …' : ''}`;
   const serious = [
@@ -145,6 +145,7 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
     reasons.includes('gaps') && `A layer could be followed through only ${seen} % of the region on average`,
     r.quality.level === 'check' && reasons.includes('phases') && 'The two phases are hard to tell apart',
     open.length && `Probably surroundings of the stack: ${list(open)}. The layers beside them may include a part of them`,
+    unsure.length && `Outermost layers that may be surroundings of the stack: ${list(unsure)}`,
     other.length && `Unusual thickness: ${list(other)}`,
     r.hiddenThin && `Continuous layers thinner than the limit in Settings were not measured: ${r.hiddenThin}`,
     !r.blurSure && 'The blur of the image could not be determined. Thicknesses are not corrected for it, and short interruptions are uncertain',

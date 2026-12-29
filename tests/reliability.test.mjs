@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze, judge, regularCount, replaces, solve } from '../js/core/analyze.js';
 import { analyzeItem, itemResult } from '../js/core/batch.js';
-import { outerLayers, thickOuterLayers, unusualLayers } from '../js/core/stats.js';
+import { doubtfulOuterLayers, outerLayers, thickOuterLayers, unusualLayers } from '../js/core/stats.js';
 import { findDirection } from '../js/core/direction.js';
 import { alignRegion, estimateAngle } from '../js/core/image.js';
 import { hiddenStack } from '../js/core/hidden.js';
@@ -93,9 +93,34 @@ test('only outermost layers more than twice as thick as the inner ones are left 
   assert.deepEqual(thickOuterLayers(stack(90, 10, 20, 10, 20, 10, 90)), ['L0', 'L6']);
   assert.deepEqual(thickOuterLayers(stack(39, 10, 20, 10, 20, 10, 41)), ['L6']);
   assert.deepEqual(thickOuterLayers(stack(20, 10, 90, 10, 20, 10, 20, 10, 20)), []); // inner layers are never left out
-  assert.deepEqual(thickOuterLayers(stack(90, 10, 20, 10, 90)), []); // one inner layer is no basis for comparison
+  assert.deepEqual(thickOuterLayers(stack(90, 10, 20, 10, 90)), ['L0', 'L4']); // one inner layer is enough
+  assert.deepEqual(thickOuterLayers(stack(90, 10, 90)), []); // without one there is nothing to compare with
   assert.deepEqual(thickOuterLayers([]), []);
 });
+
+test('outermost layers that are kept ask for a check if only one inner layer of their phase is there', () => {
+  const stack = (...medians) => medians.map((median, i) => ({ id: `L${i}`, phase: i % 2 ? 'A' : 'B', median }));
+  assert.deepEqual(doubtfulOuterLayers(stack(35, 10, 20, 10, 90)), ['L0']);
+  assert.deepEqual(doubtfulOuterLayers(stack(90, 10, 20, 10, 90)), []);
+  assert.deepEqual(doubtfulOuterLayers(stack(35, 10, 20, 10, 35), ['L0', 'L4']), []);
+  assert.deepEqual(doubtfulOuterLayers(stack(20, 10, 20, 10, 20, 10, 20)), []);
+  assert.deepEqual(doubtfulOuterLayers(stack(10, 20, 10)), []);
+  assert.deepEqual(doubtfulOuterLayers([]), []);
+});
+
+/** Two bright layers of 40 px with a dark one of 60 px between them, in a cover like the dark one, on a background. */
+for (const [cover, left] of [[160, true], [80, false]]) for (const background of [20, 230]) {
+  test(`a cover of ${cover} px like the only inner layer, on a background of ${background}, ${left ? 'is left out' : 'asks for a check'}`, () => {
+    const parts = [[background, 60], [90, cover], [180, 40], [90, 60], [180, 40], [90, cover], [background, 60]], rand = rng(5);
+    const rows = parts.flatMap(([level, size]) => Array(size).fill(level)), w = 320, h = rows.length, gray = new Float32Array(w * h);
+    for (let i = 0; i < gray.length; i++) gray[i] = rows[Math.floor(i / w)] + 12 * (rand() + rand() + rand() - 1.5);
+    const roi = { x: 0, y: 0, w, h }, item = itemResult(analyze({ gray, w, h, roi }), { roi, angle: 0, pixel: 1, stretchY: 1 });
+    const kept = item.layers.filter((l) => !item.outer.includes(l.id)), want = left ? [40, 60, 40] : [cover, 40, 60, 40, cover];
+    assert.equal(kept.length, want.length);
+    kept.forEach((l, i) => assert.ok(Math.abs(l.mean - want[i]) < 0.5, `${l.id}: ${l.mean}`));
+    assert.equal(item.warnings.slice(0, item.serious).some((x) => x.startsWith('Outermost layers that may be')), !left);
+  });
+}
 
 test('thick outermost layers do not hide an unusual inner layer in a small stack', () => {
   const layers = [95, 10, 20, 10, 8, 10, 20, 10, 95].map((median, i) => ({ id: `L${i}`, phase: i % 2 ? 'A' : 'B', median }));

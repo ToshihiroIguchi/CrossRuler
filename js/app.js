@@ -3,7 +3,7 @@ import { rgbaToGray, toRgba, frameToImage, normalizeAngle } from './core/image.j
 import { clampRoi } from './core/analyze.js';
 import { itemResult, itemRoi, legendNotes } from './core/batch.js';
 import { UNITS, acrossScale, alongScale, pixelSizeFromText } from './core/scale.js';
-import { outerLayers, summarize, unusualLayers } from './core/stats.js';
+import { doubtfulOuterLayers, outerLayers, summarize, unusualLayers } from './core/stats.js';
 import { addGaps, gapStats } from './core/gaps.js';
 import { isTiff, decodeTiff } from './core/tiff.js';
 import { chromaOf } from './core/drawn.js';
@@ -539,6 +539,8 @@ function showResults() {
   const outer = S.outer.filter((id) => S.excluded.has(id) && !r.open.includes(id) && !r.others.includes(id));
   if (r.open.length) notes.push(`⚠ Probably surroundings of the stack, because no interface is visible on the outer side: ${r.open.join(', ')}${r.open.every((id) => S.excluded.has(id)) ? ' (left out)' : ''}. Check that the layers beside it do not include a part of the surroundings; if they do, choose a region closer to the stack.`);
   if (outer.length) notes.push(`Thick outermost layers left out: ${outer.join(', ')}. Tick the box in the layer table to include them.`);
+  const unsure = doubtfulOuterLayers(scaled().layers, [...r.open, ...r.others]).filter((id) => !S.excluded.has(id));
+  if (unsure.length) notes.push(`⚠ Check the outermost layers ${unsure.join(', ')}: with so few layers, a cover of a similar grey level cannot be told from a layer of the stack. Clear the box in the layer table if they are not part of it.`);
   // Outermost layers left out by default still count as layers of their phase, so that small stacks are checked too.
   const odd = unusualLayers(layers.filter((l) => !S.excluded.has(l.id) || S.outer.includes(l.id)), S.outer).filter((id) => !S.excluded.has(id));
   if (odd.length) notes.push(`⚠ Unusual thickness: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ', …' : ''}. Clear the box in the layer table if this is not part of the stack.`);

@@ -33,12 +33,13 @@ export function unusualLayers(layers, outer = []) {
 /**
  * Ids of the outermost layers that are more than twice as thick as is typical of their phase. These usually enclose the
  * stack rather than belong to it. `layers` is ordered across the stack; the layers at both ends do not count as typical.
+ * One inner layer of the phase is enough, so that a stack of only three layers is separated from its cover too.
  */
 export function thickOuterLayers(layers) {
   const inner = layers.slice(1, -1);
   return [layers[0], layers.at(-1)].filter((l) => {
     const same = inner.filter((x) => x.phase === l?.phase);
-    return same.length >= 2 && l.median > 2 * summarize(same.map((x) => x.median)).median;
+    return same.length > 0 && l.median > 2 * summarize(same.map((x) => x.median)).median;
   }).map((l) => l.id);
 }
 
@@ -47,6 +48,15 @@ export function thickOuterLayers(layers) {
  * ones among the layers that remain.
  */
 export const outerLayers = (layers, aside = []) => [...aside, ...thickOuterLayers(layers.filter((l) => !aside.includes(l.id)))];
+
+/**
+ * Ids of outermost layers that are kept although only one inner layer of their phase shows what is typical. Thickness then
+ * hardly tells a cover from a layer of the stack, so somebody has to look.
+ */
+export function doubtfulOuterLayers(layers, aside = []) {
+  const rest = layers.filter((l) => !aside.includes(l.id)), thick = thickOuterLayers(rest), inner = rest.slice(1, -1);
+  return (rest.length > 1 ? [rest[0], rest.at(-1)] : []).filter((l) => !thick.includes(l.id) && inner.filter((x) => x.phase === l.phase).length === 1).map((l) => l.id);
+}
 
 export function niceStep(raw) {
   const p = 10 ** Math.floor(Math.log10(raw)), m = raw / p;
