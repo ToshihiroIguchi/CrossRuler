@@ -17,6 +17,7 @@
 - The result must not depend on the number of workers or on the order in which they finish.
 
 ## Workflow
+- Delegate simple operations (searches, file look-ups, downloads, routine checks, mechanical edits) to subagents. Keep design decisions and the final check of their results in the main session.
 - Tests: `node --test` (Node 20+). Run them before every commit.
 - After changing anything in `wasm/`: `npm run build` (needs Rust with the `wasm32-unknown-unknown` target), and commit `kernels.wasm` and `wasm/built-from.txt` together with the source. A test fails if they do not match.
 - Every function in `wasm/` has a plain JavaScript version in `tests/reference.mjs`; change both together. Changes for speed alone must not change results.
