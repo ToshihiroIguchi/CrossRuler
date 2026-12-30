@@ -1,6 +1,8 @@
-// Outlines of densely packed grains whose boundaries show as dark or bright lines.
-// The image is split into many small regions, which are then merged across their weakest boundaries.
+// Outlines of densely packed grains. A trained network (network.js) marks the boundaries; the image is then split into many
+// small regions, which are merged across their weakest boundaries.
 import { blur } from './image.js';
+import { networkTiles, resample } from './network.js';
+import { job } from './steps.js';
 
 /** Grey values with the local mean removed and divided by the local contrast. */
 export function flattenLocal(gray, w, h, sigma) {
@@ -9,22 +11,6 @@ export function flattenLocal(gray, w, h, sigma) {
   const variance = blur(out, w, h, sigma);
   let all = 0; for (const v of variance) all += v / variance.length;
   for (let i = 0; i < out.length; i++) out[i] = (gray[i] - mean[i]) / Math.sqrt(variance[i] + 0.1 * all + 1e-6);
-  return out;
-}
-
-/** How much every pixel looks like a boundary: a dark or a bright line, at the scale sigma. */
-export function boundaryCue(img, w, h, sigma, kind) {
-  const g = blur(img, w, h, sigma), out = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) {
-    const up = y ? -w : 0, down = y < h - 1 ? w : 0;
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x, l = x ? -1 : 0, r = x < w - 1 ? 1 : 0;
-      const xx = g[i + r] - 2 * g[i] + g[i + l], yy = g[i + down] - 2 * g[i] + g[i + up];
-      const xy = (g[i + down + r] - g[i + down + l] - g[i + up + r] + g[i + up + l]) / 4;
-      const mid = (xx + yy) / 2, rad = Math.hypot((xx - yy) / 2, xy);
-      out[i] = Math.max(0, kind === 'dark' ? mid + rad : rad - mid) * sigma * sigma;
-    }
-  }
   return out;
 }
 
@@ -101,34 +87,6 @@ export function cutAt(labels, count, merges, limit) {
   return labels.map((l) => find(l));
 }
 
-/** The value that best divides a list into two normal distributions (minimum error method of Kittler and Illingworth). */
-export function divide(values, bins = 200) {
-  let lo = Infinity, hi = -Infinity; for (const v of values) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-  if (!(hi > lo)) return hi;
-  const hist = new Float64Array(bins); for (const v of values) hist[Math.min(bins - 1, Math.floor((v - lo) / (hi - lo) * bins))]++;
-  let n = 0, sum = 0, squares = 0; hist.forEach((c, k) => { n += c; sum += c * k; squares += c * k * k; });
-  let a = 0, m = 0, q = 0, best = Infinity, at = bins - 1;
-  for (let k = 0; k < bins - 1; k++) {
-    a += hist[k]; m += hist[k] * k; q += hist[k] * k * k; const b = n - a;
-    if (a < 0.002 * n || b < 0.002 * n) continue;
-    const va = Math.max(0.1, q / a - (m / a) ** 2), vb = Math.max(0.1, (squares - q) / b - ((sum - m) / b) ** 2);
-    const error = (a * Math.log(va / (a / n) ** 2) + b * Math.log(vb / (b / n) ** 2)) / n;
-    if (error < best) { best = error; at = k; }
-  }
-  return lo + (at + 1) * (hi - lo) / bins;
-}
-
-/** Area in pixels of every region, and whether the edge of the image cuts it. */
-export function regionsOf(labels, w, h) {
-  const regions = new Map();
-  for (let i = 0; i < labels.length; i++) {
-    const x = i % w; let r = regions.get(labels[i]);
-    if (!r) regions.set(labels[i], r = { label: labels[i], area: 0, border: false });
-    r.area++; if (!x || x === w - 1 || i < w || i >= labels.length - w) r.border = true;
-  }
-  return [...regions.values()];
-}
-
 /**
  * How well outlines explain a cue: its share close to the outlines minus the share of the area there. Outlines that miss
  * boundaries and outlines that run through grains both lower it.
@@ -146,21 +104,82 @@ export function explained(cue, labels, w, h, reach) {
   return all ? close / all - area / (w * h) : 0;
 }
 
-/** Outlines from one kind of boundary at one scale. */
-export function outline(img, w, h, sigma, kind) {
-  const cue = boundaryCue(img, w, h, sigma, kind), { labels: parts, count } = watershed(cue, w, h);
-  const merges = mergeOrder(cue, parts, count, w, h, { minArea: 20 * sigma }), limit = divide(merges.map((m) => m.height));
-  const labels = cutAt(parts, count, merges, limit), regions = regionsOf(labels, w, h);
-  return { kind, sigma, labels, regions, score: regions.length > 2 ? explained(cue, labels, w, h, sigma) : 0, parts, count, merges, limit };
+/** What a region is. Pores and lettering are not grains. */
+export const GRAIN = 0, PORE = 1, LETTERING = 2;
+
+/** Pixels in which the network is sure of a pore or of lettering. */
+const otherAt = (planes, n, i) => (planes[n + i] > 0.5 ? PORE : planes[2 * n + i] > 0.5 ? LETTERING : GRAIN);
+
+/** Split and merge at the given planes: probabilities of boundary, pore and lettering. A limit on the strength of the boundaries that are given up. */
+export function outlineJob(_net, { planes, w, h, limit }) {
+  const n = w * h, cue = new Float32Array(n);
+  // A pore is a wall: the grains around it share it out, which keeps them apart.
+  for (let i = 0; i < n; i++) cue[i] = planes[n + i] > 0.5 ? Math.max(planes[i], planes[n + i]) : planes[i];
+  const { labels: parts, count } = watershed(cue, w, h), merges = mergeOrder(cue, parts, count, w, h, { minArea: 20 });
+  const labels = cutAt(parts, count, merges, limit);
+  // How sure the network is of the boundaries that were drawn.
+  let sum = 0, length = 0;
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) for (const j of [x < w - 1 ? i + 1 : i, y < h - 1 ? i + w : i]) if (labels[i] !== labels[j]) { sum += Math.max(cue[i], cue[j]); length++; }
+  return { ...setApart(labels, planes, w, h), score: explained(cue, labels, w, h, 1), clarity: length ? sum / length : 0 };
 }
 
 /**
- * Outlines of the grains in an image. The kind of boundary and the scale are those whose outlines explain the image best.
- * Another limit for cutAt(parts, count, merges, limit) gives coarser or finer outlines without a new calculation.
+ * Lay pores and lettering over the outlines. Those inside one grain stay part of it; others become regions of their own.
+ * Regions are numbered from 0; kind says what each of them is.
  */
-export function findGrains(gray, w, h, { kinds = ['dark', 'bright'], scales = [1, 1.5, 2.2, 3.2, 4.8, 7] } = {}) {
-  const img = flattenLocal(gray, w, h, Math.max(w, h) / 8);
-  let best = null;
-  for (const kind of kinds) for (const sigma of scales) { const r = outline(img, w, h, sigma, kind); if (!best || r.score > best.score) best = r; }
-  return best;
+export function setApart(labels, planes, w, h) {
+  const n = w * h, count = labels.reduce((a, b) => Math.max(a, b), -1) + 1, area = new Float64Array(count), hidden = new Float64Array(count);
+  const out = Int32Array.from(labels), kind = new Array(count).fill(GRAIN), seen = new Uint8Array(n), stack = new Int32Array(n);
+  for (let i = 0; i < n; i++) { area[labels[i]]++; if (otherAt(planes, n, i)) hidden[labels[i]]++; }
+  for (let s = 0; s < n; s++) {
+    const what = otherAt(planes, n, s);
+    if (!what || seen[s]) continue;
+    const near = new Map(); let size = 1, touching = 0; stack[0] = s; seen[s] = 1;
+    for (let k = 0; k < size; k++) {
+      const i = stack[k], x = i % w;
+      for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w < n ? i + w : -1]) {
+        if (j < 0) continue;
+        if (otherAt(planes, n, j) === what) { if (!seen[j]) { seen[j] = 1; stack[size++] = j; } } else if (hidden[labels[j]] < 0.5 * area[labels[j]]) { near.set(labels[j], (near.get(labels[j]) ?? 0) + 1); touching++; }
+      }
+    }
+    const [host, contact] = [...near].reduce((a, b) => (b[1] > a[1] ? b : a), [-1, 0]);
+    let to = -1;
+    if (host >= 0 && contact >= 0.9 * touching && area[host] > 2 * size) to = host;
+    else if (size >= 12) { to = kind.length; kind.push(what); }
+    if (to >= 0) for (let k = 0; k < size; k++) out[stack[k]] = to;
+  }
+  for (let r = 0; r < count; r++) if (hidden[r] > 0.5 * area[r]) kind[r] = PORE; // slivers between such pixels
+  const number = new Map(), kinds = [];
+  for (let i = 0; i < n; i++) { let to = number.get(out[i]); if (to === undefined) { number.set(out[i], to = kinds.length); kinds.push(kind[out[i]]); } out[i] = to; }
+  return { labels: out, kind: kinds };
+}
+
+/** Sizes at which the network looks at an image: grains should be some 10 to 100 pixels wide in one of them. */
+export function sizesFor(w, h, most = 2.4e6) {
+  const long = Math.max(w, h), out = [];
+  for (let s = Math.min(1.5, Math.sqrt(most / (w * h))); !out.length || s * long >= 250; s /= 1.5) out.push([Math.max(16, Math.round(w * s)), Math.max(16, Math.round(h * s))]);
+  return out;
+}
+
+/**
+ * Outlines of the grains in an image, from the size of the image whose outlines explain its boundaries best.
+ * Returns `labels`, the number of the region at every pixel of an image of w x h pixels, and `kind`, what each region is.
+ */
+export function* findGrainsSteps(net, gray, width, height, { limit = 0.4, longest = 1600 } = {}, onProgress = () => {}) {
+  const f = Math.min(1, longest / Math.max(width, height)), w = Math.max(1, Math.round(width * f)), h = Math.max(1, Math.round(height * f));
+  const img = resample(gray, width, height, w, h);
+  const runs = sizesFor(w, h).map(([W, H]) => ({ W, H, ...networkTiles(net, flattenLocal(resample(img, w, h, W, H), W, H, Math.max(W, H) / 8), W, H) }));
+  const all = runs.reduce((s, r) => s + r.jobs.length, 0); let done = 0, best = null;
+  yield runs.flatMap((r) => r.jobs);
+  const outlines = [];
+  for (const { W, H, jobs, join } of runs) {
+    const tiles = [];
+    for (const j of jobs) { tiles.push(yield j); onProgress(0.9 * ++done / all); }
+    const small = join(tiles), planes = new Float32Array(3 * w * h);
+    for (let p = 0; p < 3; p++) planes.set(resample(small.subarray(p * W * H, (p + 1) * W * H), W, H, w, h, true), p * w * h);
+    const next = job('outline', outlineJob, net, { planes, w, h, limit });
+    outlines.push(next); yield [next];
+  }
+  for (const o of outlines) { const r = yield o; if (!best || r.score > best.score) best = r; onProgress(0.9 + 0.1 * (outlines.indexOf(o) + 1) / outlines.length); }
+  return { ...best, w, h };
 }

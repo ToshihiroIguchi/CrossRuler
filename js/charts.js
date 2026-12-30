@@ -38,12 +38,15 @@ function ticks(lo, hi, n) {
   return out;
 }
 
-export function histogramChart(values, name, cls, unit, median) {
+const THICKNESS = { quantity: 'thickness', of: 'measurements' };
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
+
+export function histogramChart(values, name, cls, unit, median, { quantity, of } = THICKNESS) {
   const W = 420, H = 210, L = 44, R = 10, T = 14, B = 38;
   const { start, step, counts } = histogram(values), end = start + step * counts.length;
   const max = Math.max(...counts, 1), yt = ticks(0, max, 4).filter(Number.isInteger);
   const x = (v) => L + ((v - start) / (end - start)) * (W - L - R), y = (c) => H - B - (c / max) * (H - T - B);
-  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Histogram of ${name} thickness, ${values.length} measurements` });
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Histogram of ${name} ${quantity}, ${values.length} ${of}` });
   for (const t of yt) svg.append(el('line', { class: 'grid', x1: L, x2: W - R, y1: y(t), y2: y(t) }), el('text', { x: L - 6, y: y(t) + 4, 'text-anchor': 'end' }, String(t)));
   const w = (W - L - R) / counts.length, gap = Math.min(2, w * 0.2);
   counts.forEach((c, i) => {
@@ -51,25 +54,25 @@ export function histogramChart(values, name, cls, unit, median) {
     const g = el('g');
     if (c) g.append(el('path', { class: `mark ${cls}`, d: `M${x0},${H - B}v${-(h - r)}q0,${-r} ${r},${-r}h${bw - 2 * r}q${r},0 ${r},${r}v${h - r}z` }));
     g.append(el('rect', { class: 'hit', x: x0 - gap / 2, y: T, width: w, height: H - T - B }));
-    svg.append(hint(g, `${fmt(start + i * step)} – ${fmt(start + (i + 1) * step)} ${unit}\n${c} measurements`));
+    svg.append(hint(g, `${fmt(start + i * step)} – ${fmt(start + (i + 1) * step)} ${unit}\n${c} ${of}`));
   });
   svg.append(el('line', { class: 'base', x1: L, x2: W - R, y1: H - B, y2: H - B }));
   for (const t of ticks(start, end, 6)) svg.append(el('text', { x: x(t), y: H - B + 15, 'text-anchor': 'middle' }, fmt(t)));
   const right = x(median) > W * 0.75;
   svg.append(el('line', { class: 'median', x1: x(median), x2: x(median), y1: T - 4, y2: H - B }),
     el('text', { x: x(median) + (right ? -5 : 5), y: T + 2, 'text-anchor': right ? 'end' : 'start' }, `median ${fmt(median)}`),
-    el('text', { x: (L + W - R) / 2, y: H - 4, 'text-anchor': 'middle' }, `Thickness (${unit})`));
-  return el('figure', {}, el('figcaption', {}, `${name}: thickness distribution`), svg);
+    el('text', { x: (L + W - R) / 2, y: H - 4, 'text-anchor': 'middle' }, `${capital(quantity)} (${unit})`));
+  return el('figure', {}, el('figcaption', {}, `${name}: ${quantity} distribution`), svg);
 }
 
 /** Normal probability plot of all measurements, on the thickness axis of their histogram. Null if they are too few or all equal. */
-export function normalChart(values, name, cls, unit, { mean, sd }) {
+export function normalChart(values, name, cls, unit, { mean, sd }, { quantity, of } = THICKNESS) {
   const points = normalPlot(values);
   if (!points.length) return null;
   const W = 420, H = 210, L = 44, R = 10, T = 14, B = 38;
   const { start, step, counts } = histogram(values), end = start + step * counts.length, Z = points.at(-1).z * 1.05;
   const x = (v) => L + ((v - start) / (end - start)) * (W - L - R), y = (z) => T + ((Z - z) / (2 * Z)) * (H - T - B);
-  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Normal probability plot of ${name} thickness, ${values.length} measurements` });
+  const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Normal probability plot of ${name} ${quantity}, ${values.length} ${of}` });
   for (const p of [0.01, 0.1, 1, 10, 50, 90, 99, 99.9, 99.99]) {
     const z = normalQuantile(p / 100);
     if (Math.abs(z) < Z) svg.append(el('line', { class: 'grid', x1: L, x2: W - R, y1: y(z), y2: y(z) }), el('text', { x: L - 6, y: y(z) + 4, 'text-anchor': 'end' }, `${p} %`));
@@ -79,18 +82,18 @@ export function normalChart(values, name, cls, unit, { mean, sd }) {
   points.forEach(({ value, p, z }, i) => {
     const top = i < points.length - 1 ? y((z + points[i + 1].z) / 2) : T, bottom = i ? y((z + points[i - 1].z) / 2) : H - B;
     const g = el('g', {}, el('circle', { class: `mark ${cls}`, cx: x(value), cy: y(z), r: 2.5 }), el('rect', { class: 'hit', x: L, y: top, width: W - L - R, height: bottom - top }));
-    svg.append(hint(g, `${fmt(p * 100)} % of the measurements\nup to ${fmt(value)} ${unit}`));
+    svg.append(hint(g, `${fmt(p * 100)} % of the ${of}\nup to ${fmt(value)} ${unit}`));
   });
   const z0 = Math.max(-Z, (start - mean) / sd), z1 = Math.min(Z, (end - mean) / sd), left = x(mean) > (L + W - R) / 2;
   svg.append(el('line', { class: 'normal', x1: x(mean + z0 * sd), x2: x(mean + z1 * sd), y1: y(z0), y2: y(z1) }),
     el('text', { x: left ? L + 6 : W - R - 4, y: left ? T + 12 : H - B - 8, 'text-anchor': left ? 'start' : 'end' }, 'line: normal, same mean and SD'),
-    el('text', { x: (L + W - R) / 2, y: H - 4, 'text-anchor': 'middle' }, `Thickness (${unit})`));
+    el('text', { x: (L + W - R) / 2, y: H - 4, 'text-anchor': 'middle' }, `${capital(quantity)} (${unit})`));
   return el('figure', {}, el('figcaption', {}, `${name}: normal probability plot`), svg);
 }
 
 /** Histogram and normal probability plot of one phase, side by side. `stats` is the summary of the values. */
-export function distributionCharts(values, name, cls, unit, stats) {
-  const charts = [histogramChart(values, name, cls, unit, stats.median), normalChart(values, name, cls, unit, stats)];
+export function distributionCharts(values, name, cls, unit, stats, what = THICKNESS) {
+  const charts = [histogramChart(values, name, cls, unit, stats.median, what), normalChart(values, name, cls, unit, stats, what)];
   return el('div', { class: 'pair' }, ...charts.filter(Boolean));
 }
 

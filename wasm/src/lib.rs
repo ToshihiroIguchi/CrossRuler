@@ -5,6 +5,7 @@
 
 mod blur;
 mod field;
+mod network;
 mod tracks;
 
 /// Memory for the caller, aligned to 16 bytes.

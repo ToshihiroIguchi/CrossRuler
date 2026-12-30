@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as reference from './reference.mjs';
 import { sourceHash } from '../tools/wasm-source.mjs';
-import { solveField, withProfiles } from '../js/core/kernels.js';
+import { runNetwork, solveField, withProfiles } from '../js/core/kernels.js';
 import { makeBlur } from '../js/core/image.js';
 import { layerFieldSteps } from '../js/core/field.js';
 import { joinTracks } from '../js/core/measure.js';
@@ -61,5 +61,16 @@ test('pieces of layers are joined like in the plain version', () => {
     }
     const plain = structuredClone(tracks);
     assert.deepEqual(joinTracks(tracks, 30), reference.joinTracks(plain, 30), `seed ${seed}`);
+  }
+});
+
+test('the network equals the plain version', () => {
+  const widths = [8, 16, 24], planes = 3; let size = 0, last = 1;
+  for (const c of widths) { size += c * (1 + 9 * last) + c * (1 + 9 * c); last = c; }
+  for (const c of [16, 8]) { size += c * (1 + 9 * (last + c)) + c * (1 + 9 * c); last = c; }
+  const net = { widths, planes, weights: noise(size + planes * (1 + last), 11, 0.6) };
+  for (const [w, h] of [[16, 12], [4, 20], [28, 8]]) {
+    const img = noise(w * h, 12, 4);
+    assert.deepEqual(runNetwork(img, w, h, net), reference.network(img, w, h, net), `${w} x ${h}`);
   }
 });

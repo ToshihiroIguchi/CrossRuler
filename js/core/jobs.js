@@ -2,5 +2,7 @@
 import { runField } from './kernels.js';
 import { attemptJob } from './analyze.js';
 import { stripesJob, tileJob } from './direction.js';
+import { outlineJob } from './grains.js';
+import { networkJob } from './network.js';
 
-export const JOBS = { field: runField, attempt: attemptJob, stripes: stripesJob, tile: tileJob };
+export const JOBS = { field: runField, attempt: attemptJob, stripes: stripesJob, tile: tileJob, network: networkJob, outline: outlineJob };

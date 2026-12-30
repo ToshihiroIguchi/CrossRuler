@@ -1,4 +1,8 @@
 node_modules/
+__pycache__/
+*.npz
+*.pt
+training/real/
 data/
 *.log
 .DS_Store

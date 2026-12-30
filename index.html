@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Measure layer thickness distributions in cross-section images. Runs entirely in your browser.">
+<meta name="description" content="Measure layer thickness and grain size distributions in images. Runs entirely in your browser.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'">
 <title>CrossRuler</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -20,6 +20,7 @@
       <span class="hint">Sample images</span>
       <button data-sample="nacre">Nacre cross-section (electron microscope)</button>
       <button data-sample="synthetic">Synthetic stack, tilted and shaded</button>
+      <button data-sample="grains">Synthetic grains</button>
     </div>
   </div>
   <input id="file" type="file" accept="image/*,.tif,.tiff,.json" multiple hidden>
@@ -44,7 +45,7 @@
       </details>
     </div>
   </div>
-  <div id="modes" role="group" aria-label="What to measure"><button data-mode="layers" data-hint="Thickness of the layers of a stack, measured automatically"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 4h16M2 8h16M2 12h16M2 16h16"/></svg>Layers</button><button data-mode="dims" data-hint="Distances, angles, circles, ellipses and areas, measured by hand"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 4v12M17 4v12M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3"/></svg>Dimensions</button></div>
+  <div id="modes" role="group" aria-label="What to measure"><button data-mode="layers" data-hint="Thickness of the layers of a stack, measured automatically"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 4h16M2 8h16M2 12h16M2 16h16"/></svg>Layers</button><button data-mode="grains" data-hint="Size of densely packed grains, outlined automatically"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 3h16v14H2zM2 9l5-1 3-5M7 8l4 4 7-3M11 12l-3 5"/></svg>Grains</button><button data-mode="dims" data-hint="Distances, angles, circles, ellipses and areas, measured by hand"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 4v12M17 4v12M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3"/></svg>Dimensions</button></div>
   <span class="grow"></span>
   <button id="saveProject" disabled>Save project</button>
   <button id="helpOpen">Help</button>
@@ -110,6 +111,27 @@
       <p id="batchError" class="error" role="alert"></p>
     </section>
     </fieldset>
+    <fieldset id="grainSteps" class="grain-only" disabled>
+    <section>
+      <h2>1. Region <span class="q" tabindex="0" role="note" data-hint="Keep margins and information bars outside the yellow frame. Lettering inside it is recognised in most cases." aria-label="Keep margins and information bars outside the yellow frame. Lettering inside it is recognised in most cases.">?</span></h2>
+      <div class="row"><button data-tool="roi">Select region</button><button id="grainFullRoi">Whole image</button></div>
+    </section>
+    <section>
+      <h2>2. Find grains <span class="q" tabindex="0" role="note" data-hint="For grains that touch each other. Separate particles on a background are not supported." aria-label="For grains that touch each other. Separate particles on a background are not supported.">?</span></h2>
+      <button id="grainRun" class="primary wide">Find grains</button>
+      <div id="grainProgress" hidden><progress max="1" value="0"></progress><span></span></div>
+      <p class="hint">This can take up to a minute.</p>
+    </section>
+    <section id="grainEdit" hidden>
+      <h2>3. Correct, if needed <span class="q" tabindex="0" role="note" data-hint="Corrections are not stored in a project file. Save the CSV file before you close the page." aria-label="Corrections are not stored in a project file. Save the CSV file before you close the page.">?</span></h2>
+      <div class="kinds">
+        <button data-tool="join" title="Drag from one grain into the next (J)">Join</button>
+        <button data-tool="split" title="Drag a line across a grain (X)">Split</button>
+        <button data-tool="omit" title="Click a grain (O)">Leave out</button>
+        <button id="grainUndo" disabled>Undo</button>
+      </div>
+    </section>
+    </fieldset>
     <fieldset id="tools" class="dim-only" disabled>
     <section>
       <h2>Measure <span class="q" tabindex="0" role="note" data-hint="Click from point to point, or drag. A path ends with a double click or Enter, an area also with a click on its first point. Hold Shift for a horizontal or vertical line. Esc cancels." aria-label="Click from point to point, or drag. A path ends with a double click or Enter, an area also with a click on its first point. Hold Shift for a horizontal or vertical line. Esc cancels.">?</span></h2>
@@ -153,6 +175,9 @@
           <label><input id="showLines" type="checkbox" checked> Lines</label>
           <label><input id="showGaps" type="checkbox" checked> Interruptions</label>
           <label><input id="showClasses" type="checkbox"> Phases</label></span>
+        <span id="grainLayers" class="group grain-only" hidden><span class="sep"></span>
+          <label><input id="showOutlines" type="checkbox" checked> Outlines</label>
+          <label><input id="showFill" type="checkbox" checked> Not counted</label></span>
         <span id="dimLayer" class="group layer-only" hidden><span class="sep"></span>
           <label><input id="showDims" type="checkbox" checked> Dimensions</label></span>
         <span id="strokeLayer" class="group layer-only" hidden><span class="sep"></span>
@@ -161,6 +186,7 @@
       <div id="status" aria-live="polite"></div>
     </div>
 
+    <div id="grainPanels" class="grain-only" hidden><section aria-label="Distribution of grain sizes"><div id="grainChart"></div></section></div>
     <button id="detailBar" class="layer-only" aria-expanded="false" aria-controls="panels" hidden></button>
     <div id="panels" class="layer-only" hidden>
     <section id="results" hidden aria-label="Results">
@@ -201,6 +227,16 @@
   <aside id="side" aria-label="Summary" hidden>
     <div class="bar"><h2>Summary</h2><span class="grow"></span><button id="sideToggle" aria-controls="sideBody"></button></div>
     <div id="sideBody">
+      <div class="grain-only">
+        <p id="grainNote" class="hint"></p>
+        <div id="grainResult" hidden>
+          <p class="hint">Diameter of the circle with the same area as the grain <span class="q" tabindex="0" role="note" data-hint="Measured in the plane of the image. Grains cut by the edge of the region are not counted, so large grains are slightly under-represented in small regions." aria-label="Measured in the plane of the image. Grains cut by the edge of the region are not counted, so large grains are slightly under-represented in small regions.">?</span></p>
+          <div id="grainCards"></div>
+          <div class="row"><button id="grainCopy">Copy as table</button><button id="grainCsv">CSV</button><button id="grainPng">Annotated PNG</button></div>
+          <ul id="grainWarnings" class="info"></ul>
+          <p class="hint">Dimmed: not counted. <i class="dot pore"></i>Pores <i class="dot lettering"></i>Lettering and margins</p>
+        </div>
+      </div>
       <div class="dim-only">
         <p id="dimNote" class="info"></p>
         <div class="row"><button id="dimCopy" disabled>Copy as table</button><button id="dimCsv" disabled>CSV</button><button id="dimPng" disabled>Annotated PNG</button></div>
@@ -236,7 +272,7 @@
   <div class="row end"><button value="">Cancel</button><button id="batchStart" class="primary" value="start">Start</button></div>
 </form></dialog>
 <dialog id="help" aria-labelledby="helpTitle"><form method="dialog"><h2 id="helpTitle">How to use CrossRuler</h2><button>Close</button></form>
-  <p>Open an image, set its scale, then choose at the top what to measure: <i>Layers</i> measures the thickness of stacked layers automatically, <i>Dimensions</i> measures distances, angles, circles, ellipses and areas by hand. Both keep their results when you switch.</p>
+  <p>Open an image, set its scale, then choose at the top what to measure: <i>Layers</i> measures the thickness of stacked layers automatically, <i>Grains</i> the size of densely packed grains, and <i>Dimensions</i> distances, angles, circles, ellipses and areas by hand. All keep their results when you switch.</p>
   <h3>Layers</h3>
   <ol>
     <li><b>Open</b> an image, or drop or paste it. It never leaves your computer.</li>
@@ -254,6 +290,13 @@
     <li>If they are confused, open <i>If the phases are confused</i>, choose <i>Paint A</i> and draw a few short strokes inside layers of phase A. Do the same with <i>Paint B</i> for phase B, then analyze again. The strokes are examples to learn from, so there is no need to fill whole layers.</li>
   </ol>
   <p><i>Exclude defects</i> paints over areas to leave out of the measurement. The brush size, <i>Erase</i> and <i>Undo</i> appear while you paint. The two names can be changed; they appear in the results and in the CSV files.</p>
+  <h3>Grains</h3>
+  <ol>
+    <li><b>Region.</b> The yellow frame should contain grains only, without margins or an information bar.</li>
+    <li><b>Find grains.</b> The outlines are found automatically. Compare them with the image before you use the numbers, above all if the page warns of low reliability. Point at a grain to see its size.</li>
+    <li><b>Correct, if needed.</b> <i>Join</i>: drag from one grain into the next. <i>Split</i>: drag a line across a grain. <i>Leave out</i>: click a grain. Corrections are not kept in a project file.</li>
+  </ol>
+  <p>The diameter is that of a circle with the same area. Grains cut by the edge of the region or by lettering are dimmed and not counted; pores are blue. Grains have to touch each other; separate particles on a background are not supported.</p>
   <h3>Dimensions</h3>
   <ol>
     <li>Choose what to measure on the left. Click from point to point, or drag. The magnifier helps to hit an edge exactly.</li>
@@ -275,6 +318,7 @@
     <dt translate="no">A, B, X, E</dt><dd>Paint A, paint B, exclude, erase</dd>
     <dt translate="no">[ ]</dt><dd>Brush size</dd>
     <dt translate="no">S, R, C</dt><dd>Scale line, region, caliper</dd>
+    <dt translate="no">J, X, O</dt><dd>Under <i>Grains</i>: join, split, leave out</dd>
     <dt translate="no">D, P, L, A, O, E, G</dt><dd>Under <i>Dimensions</i>: distance, distance from a line, path, angle, circle, ellipse, area</dd>
     <dt>Arrows, Delete</dt><dd>Move the highlighted point of the selected measurement (Shift: by a tenth of a pixel), delete the measurement</dd>
     <dt translate="no">Esc</dt><dd>Cancel the measurement being drawn, clear the selection, then back to Move</dd>

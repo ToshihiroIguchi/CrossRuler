@@ -1,0 +1,154 @@
+// Grain sizes: finding the outlines, correcting them, the results beside and below the image, and output.
+import { GRAIN, LETTERING, PORE } from './core/grains.js';
+import { equivalentDiameter, joinRegions, measureRegions, outlinesOf, splitRegion } from './core/grain-edit.js';
+import { summarize } from './core/stats.js';
+import { distributionCharts, el, fmt } from './charts.js';
+import { csv, download } from './export.js';
+
+const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const OUTLINE = '#ff5a1f', TOOLS = ['join', 'split', 'omit'];
+const FILL = { pore: [40, 110, 255, 130], lettering: [60, 200, 90, 130], cut: [0, 0, 0, 110], omitted: [0, 0, 0, 190] };
+const UNSURE = 0.6; // clarity below which the outlines need a look
+
+/** The state is kept in `S.grains`, null until grains were found, so that it goes with its image. */
+export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, base, tick, token }) {
+  let hover = -1;
+  const scale = (g) => [g.roi.w / g.w, g.roi.h / g.h];
+  const toLabels = (g, [x, y]) => { const [fx, fy] = scale(g); return [(x + 0.5 - g.roi.x) / fx - 0.5, (y + 0.5 - g.roi.y) / fy - 0.5]; };
+  function regionAt(p) {
+    const g = S.grains; if (!g || !p) return -1;
+    const [x, y] = toLabels(g, p).map(Math.round);
+    return x < 0 || y < 0 || x >= g.w || y >= g.h ? -1 : g.labels[y * g.w + x];
+  }
+
+  /** Measure and draw anew after a change of the outlines. */
+  function update() {
+    const g = S.grains;
+    g.regions = measureRegions(g.labels, g.w, g.h, g.kind);
+    g.path = new Path2D(); const o = outlinesOf(g.labels, g.w, g.h);
+    for (let i = 0; i < o.length; i += 4) { g.path.moveTo(o[i], o[i + 1]); g.path.lineTo(o[i + 2], o[i + 3]); }
+    paint();
+  }
+  function paint() {
+    const g = S.grains, colour = new Array(g.kind.length).fill(null), c = new OffscreenCanvas(g.w, g.h), t = c.getContext('2d'), d = t.createImageData(g.w, g.h);
+    for (const r of g.regions) colour[r.id] = r.kind === PORE ? FILL.pore : r.kind === LETTERING ? FILL.lettering : g.omitted.has(r.id) ? FILL.omitted : r.cut ? FILL.cut : null;
+    g.labels.forEach((l, i) => { if (colour[l]) d.data.set(colour[l], 4 * i); });
+    t.putImageData(d, 0, 0); g.fill = c;
+  }
+
+  async function find() {
+    if (S.busy) return;
+    const now = token(), bar = $('grainProgress'), roi = { ...S.roi };
+    setBusy(true); $('error').textContent = ''; bar.hidden = false; bar.firstElementChild.value = 0;
+    try {
+      const r = await ask('grains', { roi }, (v) => { bar.firstElementChild.value = v; bar.lastElementChild.textContent = `${Math.round(100 * v)} %`; });
+      if (now !== token()) return;
+      S.grains = { roi, w: r.w, h: r.h, labels: r.labels, kind: r.kind, clarity: r.clarity, omitted: new Set(), undo: [], edits: 0 };
+      update(); show();
+    } catch (e) { fail(e); } finally { setBusy(false); bar.hidden = true; }
+  }
+
+  // ---------- correcting ----------
+  function change(edit) {
+    const g = S.grains, before = { at: tick(), labels: g.labels, kind: g.kind, omitted: new Set(g.omitted) };
+    if (!edit(g)) return;
+    g.undo.push(before); if (g.undo.length > 20) g.undo.shift();
+    g.edits++; update(); show();
+  }
+  function undo() {
+    const g = S.grains; if (!g?.undo.length) return;
+    const { labels, kind, omitted } = g.undo.pop();
+    Object.assign(g, { labels, kind, omitted }); g.edits--; update(); show();
+  }
+  /** A click or a drag from a to b with one of the tools. Returns whether it was used here. */
+  function drag(a, b) {
+    if (!TOOLS.includes(S.tool)) return false;
+    if (!S.grains || !b) return true;
+    const from = regionAt(a), to = regionAt(b);
+    if (S.tool === 'omit' && to >= 0) change((g) => { if (!g.omitted.delete(to)) g.omitted.add(to); return true; });
+    if (S.tool === 'join' && from >= 0 && to >= 0 && from !== to) change((g) => { Object.assign(g, joinRegions(g, from, to)); g.omitted.delete(to); return true; });
+    if (S.tool === 'split') change((g) => { const s = splitRegion(g, g.w, g.h, toLabels(g, a), toLabels(g, b)); if (s) Object.assign(g, s); return !!s; });
+    return true;
+  }
+
+  // ---------- drawing ----------
+  function draw(ctx, px, plain = false) {
+    const g = S.grains, { img, roi } = S;
+    if (!plain) {
+      ctx.fillStyle = '#0007'; ctx.beginPath(); ctx.rect(-0.5, -0.5, img.w, img.h); ctx.rect(roi.x - 0.5, roi.y - 0.5, roi.w, roi.h); ctx.fill('evenodd');
+      ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 1.5 * px; ctx.strokeRect(roi.x - 0.5, roi.y - 0.5, roi.w, roi.h);
+    }
+    if (g) {
+      const [fx, fy] = scale(g);
+      ctx.save(); ctx.translate(g.roi.x - 0.5, g.roi.y - 0.5); ctx.scale(fx, fy); ctx.translate(0.5, 0.5);
+      ctx.imageSmoothingEnabled = false;
+      if ($('showFill').checked) ctx.drawImage(g.fill, -0.5, -0.5);
+      if ($('showOutlines').checked) { ctx.lineWidth = 1.5 * px / Math.sqrt(fx * fy); ctx.strokeStyle = OUTLINE; ctx.stroke(g.path); }
+      ctx.restore();
+    }
+    if (S.drag && (S.tool === 'join' || S.tool === 'split')) { ctx.beginPath(); ctx.moveTo(...S.drag.a); ctx.lineTo(...S.drag.b); ctx.lineWidth = 2 * px; ctx.strokeStyle = '#ffd34d'; ctx.stroke(); }
+  }
+
+  // ---------- results ----------
+  function results() {
+    const g = S.grains, p = pixelSize(), [fx, fy] = scale(g), unit = p.unit, area = fx * fy * p.sx * p.sy;
+    const grains = g.regions.filter((r) => r.kind === GRAIN).map((r) => ({ ...r, area: r.area * area, diameter: equivalentDiameter(r.area * area), used: !r.cut && !g.omitted.has(r.id) }));
+    const used = grains.filter((r) => r.used), of = (k) => g.regions.reduce((s, r) => s + (r.kind === k ? r.area : 0), 0);
+    return { grains, used, unit, stats: summarize(used.map((r) => r.diameter)), porosity: of(PORE) / (of(PORE) + of(GRAIN) || 1) };
+  }
+  function show() {
+    const g = S.grains;
+    $('grainResult').hidden = $('grainEdit').hidden = $('grainLayers').hidden = $('grainPanels').hidden = !g;
+    $('grainNote').textContent = g ? '' : 'No results yet. Press Find grains.';
+    if (g) {
+      const { grains, used, unit, stats, porosity } = results(), cut = grains.filter((r) => r.cut).length, left = grains.length - used.length - cut;
+      const card = (name, value, note) => el('div', { class: 'card' }, el('span', {}, name), el('b', { translate: 'no' }, value), el('span', { class: 'hint' }, note));
+      $('grainCards').replaceChildren(
+        card('Grain diameter', used.length ? `${fmt(stats.mean)} ± ${fmt(stats.sd, 3)} ${unit}` : '–', `Mean ± SD of ${many(used.length, 'grain')}`),
+        card('Median', used.length ? `${fmt(stats.median)} ${unit}` : '–', used.length ? `90 % lie between ${fmt(stats.p5)} and ${fmt(stats.p95)} ${unit}` : ''));
+      const notes = [];
+      if (JSON.stringify(g.roi) !== JSON.stringify(S.roi)) notes.push('⚠ The region changed since the grains were found. Find them again to update.');
+      if (unit === 'px') notes.push('⚠ No scale is set, so lengths are in pixels.');
+      if (g.clarity < UNSURE) notes.push('⚠ Low reliability: many boundaries are hard to see in this image. Compare the outlines with the image before you use the numbers.');
+      if (used.length < 50) notes.push(`⚠ Only ${many(used.length, 'whole grain')}. Mean and distribution are uncertain; measure a larger area if you can.`);
+      if (cut) notes.push(`Not counted: ${many(cut, 'grain')} cut by the edge of the region or by lettering.`);
+      if (left) notes.push(`Left out by hand: ${many(left, 'grain')}.`);
+      if (porosity > 0.001) notes.push(`Pores cover ${(100 * porosity).toFixed(1)} % of the area.`);
+      if (g.edits > 0) notes.push(`${many(g.edits, 'correction')} by hand.`);
+      $('grainWarnings').replaceChildren(...notes.map((n) => el('li', {}, n)));
+      $('grainChart').replaceChildren(...(used.length ? [distributionCharts(used.map((r) => r.diameter), 'Grains', 'fa', unit, stats, { quantity: 'diameter', of: 'grains' })] : []));
+      $('grainUndo').disabled = !g.undo.length;
+    }
+    view.render();
+  }
+  /** What is under the pointer. */
+  function point(p) {
+    const id = regionAt(p), g = S.grains;
+    if (id === hover) return; hover = id;
+    if (S.tool !== 'pan') return;
+    const r = id >= 0 && g.regions.find((x) => x.id === id);
+    if (!r) { $('status').textContent = ''; return; }
+    const { grains, unit } = results(), grain = grains.find((x) => x.id === id);
+    $('status').textContent = grain ? `Diameter ${fmt(grain.diameter)} ${unit}${r.cut ? ', cut and not counted' : g.omitted.has(id) ? ', left out' : ''}` : r.kind === PORE ? 'Pore' : 'Lettering or margin';
+  }
+
+  $('grainRun').onclick = find;
+  $('grainUndo').onclick = undo;
+  for (const id of ['showOutlines', 'showFill']) $(id).onchange = () => view.render();
+  const number = (x) => (Number.isFinite(x) ? String(+x.toPrecision(6)) : '');
+  $('grainCopy').onclick = () => {
+    const { stats: s, unit } = results();
+    copy($('grainCopy'), [['Grains', `Mean diameter (${unit})`, `SD (${unit})`, `Median (${unit})`, `5 % (${unit})`, `95 % (${unit})`], [s.n, ...[s.mean, s.sd, s.median, s.p5, s.p95].map(number)]]);
+  };
+  $('grainCsv').onclick = () => {
+    const g = S.grains, { grains, unit } = results(), [fx, fy] = scale(g);
+    download(`${base()}_grains.csv`, csv([['grain', 'counted', `diameter_${unit}`, `area_${unit}2`, 'x_px', 'y_px', 'cut'],
+      ...grains.map((r, i) => [i + 1, r.used ? 'yes' : 'no', r.diameter, r.area, g.roi.x + (r.x + 0.5) * fx - 0.5, g.roi.y + (r.y + 0.5) * fy - 0.5, r.cut ? 'yes' : 'no'])]), 'text/csv');
+  };
+  $('grainPng').onclick = async () => {
+    const c = new OffscreenCanvas(S.img.w, S.img.h), t = c.getContext('2d');
+    t.translate(0.5, 0.5); t.drawImage(S.img.canvas, -0.5, -0.5); draw(t, Math.max(0.6, S.img.w / 1600), true);
+    download(`${base()}_grains.png`, await c.convertToBlob({ type: 'image/png' }));
+  };
+  return { show, draw, drag, undo, point };
+}

@@ -2,3 +2,4 @@
 *.jpg binary
 *.png binary
 *.wasm binary
+*.model binary

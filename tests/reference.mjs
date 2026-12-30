@@ -312,3 +312,41 @@ export function joinTracks(tracks, maxGap) {
   }
   return done;
 }
+
+/** The network of wasm/src/network.rs; planes are arrays of channels here. */
+export function network(img, w, h, { widths, planes, weights }) {
+  let at = 0;
+  const f = Math.fround, convolve = (a, w, h, c) => {
+    const n = a.length, out = Array.from({ length: c }, () => new Float32Array(w * h));
+    out.forEach((plane, o) => {
+      const block = at + (o >> 3) * 8 * (1 + 9 * n), lane = o & 7;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        let s = weights[block + lane], k = block + 8 + lane;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) for (let i = 0; i < n; i++, k += 8) {
+          const X = x + dx, Y = y + dy;
+          if (X >= 0 && X < w && Y >= 0 && Y < h) s = f(s + f(a[i][Y * w + X] * weights[k]));
+        }
+        plane[y * w + x] = Math.max(0, s);
+      }
+    });
+    at += c * (1 + 9 * n);
+    return out;
+  };
+  const halve = (a, w, h) => a.map((p) => Float32Array.from({ length: w * h / 4 }, (_, i) => {
+    const x = 2 * (i % (w / 2)), y = 2 * Math.floor(i / (w / 2)), j = y * w + x;
+    return Math.max(p[j], p[j + 1], p[j + w], p[j + w + 1]);
+  }));
+  const double = (a, w, h) => a.map((p) => Float32Array.from({ length: w * h }, (_, i) => p[Math.floor(i / w / 2) * (w / 2) + ((i % w) >> 1)]));
+  let a = [img]; const kept = [];
+  widths.forEach((c, i) => {
+    if (i) { kept.push(a); a = halve(a, w, h); w /= 2; h /= 2; }
+    a = convolve(convolve(a, w, h, c), w, h, c);
+  });
+  for (let i = widths.length - 2; i >= 0; i--) {
+    w *= 2; h *= 2;
+    a = convolve(convolve([...double(a, w, h), ...kept.pop()], w, h, widths[i]), w, h, widths[i]);
+  }
+  const out = new Float32Array(planes * w * h);
+  for (let p = 0; p < planes; p++, at += 1 + a.length) for (let i = 0; i < w * h; i++) out[p * w * h + i] = a.reduce((s, plane, c) => f(s + f(plane[i] * weights[at + 1 + c])), weights[at]);
+  return out;
+}

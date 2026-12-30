@@ -85,3 +85,12 @@ export function findHosts(tracks, lines, maxGap) {
     return get(host, new Int32Array(tracks.length));
   });
 }
+
+/** Output planes of a network for an image whose sides are multiples of 2^(levels - 1); see wasm/src/network.rs. */
+export function runNetwork(img, w, h, { widths, planes, weights }) {
+  return using((put, get, take) => {
+    const out = take(4 * planes * w * h);
+    wasm.network(put(img), w, h, put(Uint32Array.from(widths)), widths.length, put(weights), planes, out);
+    return get(out, new Float32Array(planes * w * h));
+  });
+}

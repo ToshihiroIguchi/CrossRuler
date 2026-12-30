@@ -1,6 +1,6 @@
 # CrossRuler
 
-CrossRuler measures layer thickness in cross-section images of stacked structures such as coatings, films, laminates and natural layered materials. It runs entirely in the browser: there is nothing to install and images are never uploaded.
+CrossRuler measures layer thickness in cross-section images of stacked structures such as coatings, films, laminates and natural layered materials, and the size of densely packed grains. It runs entirely in the browser: there is nothing to install and images are never uploaded.
 
 **Open the app: https://toshihiroiguchi.github.io/CrossRuler/**
 
@@ -14,6 +14,7 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 - Reports the thickness distribution of each phase as a histogram and a normal probability plot, statistics per layer, interface roughness and layer continuity.
 - Measures how much of each layer is interrupted, and how much of that is void or filled by something else.
 - Measures several images in one go and combines the results.
+- Outlines densely packed grains with a small neural network that runs in the browser, and reports the distribution of their diameters.
 - Measures distances, angles, circle diameters, ellipse axes and areas by hand.
 - Exports CSV tables, annotated images and a project file that can be reopened later.
 
@@ -56,7 +57,7 @@ Any other static web server works as well, as long as it sends `.js` files as Ja
 
 *Help* in the app shows a short version of this section. Pointing at a **?** explains the part beside it.
 
-First open an image and set its scale with the buttons at the top. Then choose what to measure there: **Layers** (thickness of stacked layers, automatically) or **Dimensions** (by hand). Both keep their results when you switch.
+First open an image and set its scale with the buttons at the top. Then choose what to measure there: **Layers** (thickness of stacked layers, automatically), **Grains** (size of densely packed grains, automatically) or **Dimensions** (by hand). All keep their results when you switch.
 
 - **Open.** Press *Open*, or drop the file on the page or paste it. The **▾** beside *Open* has sample images.
 - **Scale.** The button shows *⚠ Set scale* until the scale is known, then the size of one pixel. Press it and check that the green line covers the scale bar (for a row of ticks, from the first tick to the last), then enter the length and unit printed next to it. If the wrong bar was found, press *Find scale bar* again or *Draw scale line* yourself. If the file states the pixel size, no length is needed; the page then says how long the green line would be. If you enter the printed length, it is only compared with this. If the two differ clearly, either the green line marks something else or the file states a wrong size. To use the scale bar instead of the file, clear *Pixel size* under *Pixel size and tilt*, or draw the scale line yourself.
@@ -91,6 +92,16 @@ If a grey image has coloured lines drawn along the interfaces, the layers are me
 
 *Exclude defects* strokes apply only to the image they were painted on. Results are not stored: save the CSV files before you close the page or measure other images.
 
+### Grains
+
+1. **Region.** Select an area with grains only, without margins or an information bar. Lettering inside it is recognised in most cases.
+2. **Find grains.** This takes from a few seconds to about a minute. Compare the outlines with the image before you use the numbers. Point at a grain to see its size.
+3. **Correct, if needed.** *Join*: drag from one grain into the next. *Split*: drag a line across a grain. *Leave out*: click a grain. *Undo* or Ctrl+Z takes back a change.
+
+The summary has the mean ± SD, the median and the range of the diameters, and warnings. A diameter is that of the circle with the same area. Grains cut by the edge of the region or by lettering are dimmed and not counted; pores are blue, lettering and margins green. *CSV* has one row per grain, with diameter, area and position.
+
+Grains have to touch each other: separate particles on a background are not supported. Outlines and corrections are not kept in a project file, so save the CSV file before you close the page. Several images are measured with *Layers* only.
+
 ### Dimensions
 
 Choose a tool on the left. Click from point to point, or drag. A magnifier beside the pointer helps to hit an edge.
@@ -119,6 +130,7 @@ Values use the *Vertical stretch* too. Without a scale, lengths are in pixels. T
 | [ and ] | *Layers:* brush size |
 | S, C | Scale line, distance (caliper) |
 | R | *Layers:* region |
+| J, X, O | *Grains:* join, split, leave out |
 | D, P, L, A, O, E, G | *Dimensions:* distance, from line, path, angle, circle, ellipse, area |
 | Arrows, Delete | Move the highlighted point (Shift: a tenth of a pixel), delete the measurement |
 | Esc | Cancel or deselect, then back to *Move* |
@@ -143,5 +155,7 @@ The heavy loops are written in Rust (`wasm/`) and compiled to `js/core/kernels.w
 rustup target add wasm32-unknown-unknown
 npm run build
 ```
+
+The network that outlines grains, `js/core/grains.model`, is part of the repository as well; [training/README.md](training/README.md) tells how it was trained.
 
 Sample image sources and licences are listed in [samples/README.md](samples/README.md).

@@ -11,6 +11,7 @@ import { makeStack } from './core/synthetic.js';
 import { el, fmt, hint, distributionCharts, layerChart } from './charts.js';
 import { initBatch } from './batch-ui.js';
 import { initDimensions } from './dimensions.js';
+import { initGrains } from './grains.js';
 import { csv, gapCells, gapColumns, encodeLabels, decodeLabels, download } from './export.js';
 
 const $ = (id) => document.getElementById(id);
@@ -55,7 +56,8 @@ function fail(e) { $('error').textContent = e?.message || String(e); $('error').
 let editing = null;
 function gate() {
   const checking = !!editing, stale = !S.result || signature() !== S.result.signature;
-  $('run').disabled = S.busy; $('modes').lastElementChild.disabled = checking;
+  $('run').disabled = $('grainRun').disabled = S.busy;
+  document.querySelectorAll('[data-mode]').forEach((b) => { b.disabled = checking && b.dataset.mode !== 'layers'; });
   for (const id of ['open', 'samples']) $(id).disabled = checking;
   for (const id of ['batchOpen', 'batchStart']) $(id).disabled = S.busy || checking;
   document.querySelectorAll('.check').forEach((b) => { b.disabled = S.busy || checking; });
@@ -86,7 +88,7 @@ function foldSide(folded) {
 }
 /** The button that folds the summary. While it is folded, a sign tells that there are warnings in it. */
 function labelSide() {
-  const folded = $('sideBody').hidden, warn = folded && !document.body.classList.contains('dims') && (!$('stale').hidden || $('warnings').textContent.includes('⚠'));
+  const folded = $('sideBody').hidden, warn = folded && !document.body.matches('.dims, .grains') && (!$('stale').hidden || $('warnings').textContent.includes('⚠'));
   const text = folded ? `Show the summary${warn ? ', which has warnings' : ''}` : 'Hide the summary';
   $('sideToggle').textContent = folded ? `«${warn ? ' ⚠' : ''}` : '»'; $('sideToggle').title = text; $('sideToggle').classList.toggle('stale', warn);
   $('sideToggle').setAttribute('aria-label', text); $('sideToggle').setAttribute('aria-expanded', !folded);
@@ -104,7 +106,7 @@ function popup(id = null) {
 document.querySelectorAll('[data-popup]').forEach((b) => { b.onclick = () => popup($(b.dataset.popup).hidden ? b.dataset.popup : null); });
 addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.pop')) popup(); }, true);
 /** The scale and the steps can be used once an image is loaded completely. */
-function ready(v) { $('steps').disabled = $('tools').disabled = $('scaleOpen').disabled = !v; if (!v) popup(); }
+function ready(v) { $('steps').disabled = $('tools').disabled = $('grainSteps').disabled = $('scaleOpen').disabled = !v; if (!v) popup(); }
 document.querySelectorAll('[data-hint]').forEach((n) => hint(n, n.dataset.hint));
 
 /** Read a file. `rgba` and `chroma`, the colours and how strong they are, are null for grey images. */
@@ -131,7 +133,7 @@ async function setImage({ gray, rgba = null, chroma = null, width: w, height: h,
   canvas.getContext('2d').putImageData(new ImageData(toRgba({ gray, rgba }), w, h), 0, 0);
   const layer = new OffscreenCanvas(w, h);
   Object.assign(S, {
-    img: { gray, rgba, chroma, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], dims: dims.fresh(), scale: null, pixel: null, fromFile: false,
+    img: { gray, rgba, chroma, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], dims: dims.fresh(), grains: null, scale: null, pixel: null, fromFile: false,
     roi: { x: 0, y: 0, w, h }, angle: 0, result: null, excluded: new Set(), hover: null, drag: null,
   });
   $('fileName').translate = false; $('fileName').textContent = `${name} · ${w} × ${h} px`;
@@ -224,6 +226,9 @@ async function openSample(v) {
       if (!r.ok) throw new Error('The sample image could not be loaded.');
       await setImage(await decode(await r.blob()), 'nacre.jpg');
       $('barLength').value = 2; $('unit').value = 'µm'; refresh();
+    } else if (v === 'grains') {
+      await setImage({ ...await ask('sample', { width: 900, height: 640, size: 46, spread: 0.35, line: -40, stripes: 0.2, relief: 12, noise: 9, blurSigma: 1.2, shade: 60, seed: 3 }), text: '' }, 'synthetic grains');
+      setMode('grains');
     } else if (v === 'synthetic') {
       const s = makeStack({ width: 900, height: 640, layers: 28, thicknessA: 12, thicknessB: 24, angle: 4, shadeX: 90, shadeY: 40, levelA: 150, levelB: 105, noise: 9, blurSigma: 2, gaps: 0.25,
         breaks: [[5, -210, 28], [9, 60, 45], [13, -90, 16], [17, 190, 34], [21, -30, 22]].map(([layer, from, size]) => ({ layer, from, to: from + size, level: 15 })) });
@@ -271,7 +276,7 @@ for (const id of ['barLength', 'pixelSize']) $(id).addEventListener('keydown', (
 $('pixelSize').onchange = () => { S.pixel = +$('pixelSize').value > 0 ? +$('pixelSize').value : null; S.fromFile = false; refresh(); };
 
 // ---------- region and angle ----------
-$('fullRoi').onclick = () => { S.roi = { x: 0, y: 0, w: S.img.w, h: S.img.h }; refresh(); };
+for (const id of ['fullRoi', 'grainFullRoi']) $(id).onclick = () => { S.roi = { x: 0, y: 0, w: S.img.w, h: S.img.h }; refresh(); };
 $('angle').onchange = () => { S.angle = normalizeAngle(+$('angle').value || 0); refresh(); };
 $('autoAngle').onclick = async () => { S.angle = await ask('angle', { roi: S.roi }); refresh(); };
 
@@ -282,7 +287,7 @@ const HELP = {
   ignore: 'Paint over defects or areas to leave out.', erase: 'Erase strokes.',
   distance: 'Click two points, or drag.', perpendicular: 'Drag along a line or click two points of it, then click the point to measure.', path: 'Click along the path. Double-click or press Enter to finish.',
   angle: 'Click a point on one line, the corner, then a point on the other line.', circle: 'Click three points on the circle.',
-  ellipse: 'Click the two ends of the longest diameter, then the two ends of the shortest one, or drag along each.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
+  ellipse: 'Click the two ends of the longest diameter, then the two ends of the shortest one, or drag along each.', join: 'Drag from one grain into the next to make them one.', split: 'Drag a line across a grain to cut it in two.', omit: 'Click grains to leave them out, or to count them again.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
 };
 function setTool(t) {
   if (t !== S.tool) dims.leave();
@@ -351,6 +356,7 @@ const view = new Viewer($('view'), {
     S.drag = null;
     if (!d) return;
     if (isBrush()) { refresh(); return; }
+    if (grains.drag(d.a, p)) { view.render(); return; }
     const l = line(d.a, d.b), len = Math.hypot(l.x2 - l.x1, l.y2 - l.y1);
     if (p === null) { view.render(); return; }
     if (len >= 3) {
@@ -361,17 +367,19 @@ const view = new Viewer($('view'), {
     }
     refresh();
   },
-  hover(p, e) { S.cursor = p; dims.hover(p, e); if (isBrush()) view.render(); },
+  hover(p, e) { S.cursor = p; dims.hover(p, e); if (mode === 'grains') grains.point(p); if (isBrush()) view.render(); },
 });
 const dims = initDimensions({ $, S, view, pixelSize, segment, tag, copy, base, tick });
+const grains = initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, base, tick, token: () => loading });
 
 // ---------- what to measure ----------
 let mode = 'layers';
 function setMode(m) {
   mode = m;
-  document.body.classList.toggle('dims', m === 'dims');
+  for (const c of ['dims', 'grains']) document.body.classList.toggle(c, m === c);
   document.querySelectorAll('[data-mode]').forEach((b) => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-pressed', b.dataset.mode === m); });
   setTool('pan'); labelSide();
+  if (S.img && m === 'grains') grains.show();
   if (S.img && m === 'dims') $('status').textContent = 'Choose on the left what to measure.';
 }
 document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
@@ -392,6 +400,7 @@ for (const id of ['showLines', 'showGaps', 'showClasses', 'showStrokes']) $(id).
 
 const KEYS = {
   layers: { a: 'A', b: 'B', x: 'ignore', e: 'erase', r: 'roi' },
+  grains: { r: 'roi', j: 'join', x: 'split', o: 'omit' },
   dims: { d: 'distance', p: 'perpendicular', l: 'path', a: 'angle', o: 'circle', e: 'ellipse', g: 'area' },
 };
 $('helpOpen').onclick = () => { $('help').showModal(); $('help').scrollTop = 0; };
@@ -399,12 +408,12 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.querySelector('.popup:not([hidden])')) { popup(); return; }
   if (!S.img || document.querySelector('dialog[open]') || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.code === 'Space' && e.target === $('view')) { view.space = true; e.preventDefault(); }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { if (mode === 'dims' || dims.changed() > (S.undo.at(-1)?.at ?? 0)) dims.undo(); else undo(); e.preventDefault(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { if (mode === 'grains') grains.undo(); else if (mode === 'dims' || dims.changed() > (S.undo.at(-1)?.at ?? 0)) dims.undo(); else undo(); e.preventDefault(); }
   if (e.ctrlKey || e.metaKey || e.altKey || $('steps').disabled) return;
   if (dims.key(e)) { e.preventDefault(); return; }
-  const t = { ...KEYS[mode], c: 'distance', s: 'scale', Escape: 'pan' }[e.key];
+  const t = { ...KEYS[mode], ...(mode === 'grains' ? {} : { c: 'distance' }), s: 'scale', Escape: 'pan' }[e.key];
   if (t) setTool(t);
-  if (mode === 'dims') return;
+  if (mode !== 'layers') return;
   if (e.key === '[' || e.key === ']') { $('brush').value = +$('brush').value + (e.key === ']' ? 2 : -2); $('brush').oninput(); view.render(); }
 });
 addEventListener('keyup', (e) => { if (e.code === 'Space') view.space = false; });
@@ -490,7 +499,7 @@ function draw(ctx, px) {
   if (!img) return;
   ctx.imageSmoothingEnabled = px > 0.5;
   ctx.drawImage(img.canvas, -0.5, -0.5);
-  if (mode === 'layers') drawSetup(ctx, px);
+  if (mode === 'layers') drawSetup(ctx, px); else if (mode === 'grains') grains.draw(ctx, px);
   const p = pixelSize();
   if (S.scale) { segment(ctx, S.scale, '#7dff9b', px); if (p.unit !== 'px' && !S.pixel) tag(ctx, `${$('barLength').value} ${p.unit}`, S.scale.x1, Math.min(S.scale.y1, S.scale.y2) - 12 * px, px); }
   dims.draw(ctx, px);
@@ -780,7 +789,7 @@ function refresh() {
   batch.rename(); gate();
   $('scaleOpen').textContent = p.unit === 'px' ? '⚠ Set scale' : `1 px = ${fmt(p.sx)} ${p.unit}`; $('scaleOpen').classList.toggle('stale', p.unit === 'px');
   if (S.result) showResults(); else showSummary();
-  dims.show();
+  dims.show(); grains.show();
   view.render();
 }
 for (const id of [...OPTION_IDS.filter((i) => !['barLength', 'unit', 'stretchY'].includes(i)), ...CHECK_IDS]) $(id).addEventListener('change', refresh);
