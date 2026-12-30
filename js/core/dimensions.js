@@ -40,10 +40,12 @@ function circle([a, b, c]) {
 /**
  * The ellipse through the ends a, b and c, d of its two diameters. Four points leave one freedom, so the longer pair
  * also gives the direction of the axes: the ends of a short diameter lie where the outline is flat and are hard to
- * place along it. `u` and `v` are the half axes as vectors. Null unless the shorter pair lies on both sides of the
- * longer one, between its ends.
+ * place along it. The diameters are chosen in the image as it is seen, so the ellipse is fitted in pixels and then
+ * converted: with a vertical stretch its axes are other diameters. The result is in real lengths, with the longer half
+ * axis `u` and the shorter one `v` as vectors. Null unless the shorter pair lies on both sides of the longer one,
+ * between its ends.
  */
-function ellipse([a, b, c, d]) {
+function ellipse([a, b, c, d], p) {
   if (dist(c, d) > dist(a, b)) [a, b, c, d] = [c, d, a, b];
   const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2, u = [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2], l2 = u[0] * u[0] + u[1] * u[1];
   // In units of half the longer diameter, s along it and t across it, the outline is s² + B t² + E t = 1.
@@ -52,7 +54,10 @@ function ellipse([a, b, c, d]) {
   if (!(l2 > 0 && w1 > 0 && w2 > 0 && t1 * t2 < 0 && Math.min(Math.abs(t1), Math.abs(t2)) > 1e-9)) return null;
   const det = t1 * t2 * (t1 - t2), B = (w1 * t2 - w2 * t1) / det, E = (t1 * t1 * w2 - t2 * t2 * w1) / det;
   const t0 = -E / (2 * B), k = Math.sqrt(1 + B * t0 * t0), h = k / Math.sqrt(B);
-  return { x: x - t0 * u[1], y: y + t0 * u[0], u: [k * u[0], k * u[1]], v: [-h * u[1], h * u[0]] };
+  const [[mx, my], [ux, uy], [vx, vy]] = real([[x - t0 * u[1], y + t0 * u[0]], [k * u[0], k * u[1]], [-h * u[1], h * u[0]]], p);
+  // The outline is cos(f) u + sin(f) v; its distance from the centre is greatest at this f and least a quarter turn on.
+  const f = Math.atan2(2 * (ux * vx + uy * vy), ux * ux + uy * uy - vx * vx - vy * vy) / 2, C = Math.cos(f), S = Math.sin(f);
+  return { x: mx, y: my, u: [C * ux + S * vx, C * uy + S * vy], v: [C * vx - S * ux, C * vy - S * uy] };
 }
 
 /** Whether edges of a polygon cross, in which case it has no meaningful area. */
@@ -69,8 +74,8 @@ function crosses(q) {
 /** All measured values, in the order of `valueNames`. */
 export function valuesOf(m, p) {
   if (m.kind !== 'ellipse') return [valueOf(m, p)];
-  const e = m.points.length < KINDS.ellipse.points ? null : ellipse(real(m.points, p));
-  return e ? [e.u, e.v].map((h) => 2 * Math.hypot(...h)).sort((a, b) => b - a) : [NaN, NaN];
+  const e = m.points.length < KINDS.ellipse.points ? null : ellipse(m.points, p);
+  return e ? [e.u, e.v].map((h) => 2 * Math.hypot(...h)) : [NaN, NaN];
 }
 
 /** The measured value, or the first of several: a length, an area, or an angle in degrees. NaN if the points do not define one. */
@@ -117,7 +122,7 @@ export function shapeOf({ kind, points }, p) {
     return { main: [ring], guide: [], label: back([c.x, c.y], p) };
   }
   if (kind === 'ellipse') {
-    const e = ellipse(q);
+    const e = ellipse(points, p);
     if (!e) return { main: [], guide: [points.slice(0, 2), points.slice(2)], label: last };
     const at = (s, t) => back([e.x + s * e.u[0] + t * e.v[0], e.y + s * e.u[1] + t * e.v[1]], p);
     const ring = Array.from({ length: 97 }, (_, i) => at(Math.cos((i * Math.PI) / 48), Math.sin((i * Math.PI) / 48)));

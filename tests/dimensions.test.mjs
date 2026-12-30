@@ -44,20 +44,23 @@ test('circle diameter', () => {
 });
 
 test('axes of an ellipse, from the ends of one axis and a point on either side of it', () => {
-  const angle = 0.4, at = (s, t, p) => [(30 + s * Math.cos(angle) - t * Math.sin(angle)) / p.sx, (20 + s * Math.sin(angle) + t * Math.cos(angle)) / p.sy];
-  for (const p of [one, half, tall]) for (const f of [0.3, 1.5, 2.5, 4, 6]) {
-    const long = [at(-10, 0, p), at(10, 0, p)], c = at(10 * Math.cos(f), 4 * Math.sin(f), p), g = -f / 2 - 0.05;
-    const d = at(10 * Math.cos(g), (f > Math.PI ? -4 : 4) * Math.sin(g), p), short = [at(0, 4, p), at(0, -4, p)];
-    for (const points of [[...long, c, d], [...long, d, c], [...long, ...short], [...short, ...long]]) {
+  const angle = 0.4, at = (s, t) => [30 + s * Math.cos(angle) - t * Math.sin(angle), 20 + s * Math.sin(angle) + t * Math.cos(angle)];
+  const on = (f) => at(10 * Math.cos(f), 4 * Math.sin(f)), long = [at(-10, 0), at(10, 0)], short = [at(0, 4), at(0, -4)];
+  for (const p of [one, half, tall]) {
+    // The diameters are those seen in the image; the axes are the extremes of the real outline.
+    const away = Array.from({ length: 100000 }, (_, i) => 2 * len([30, 20], on((i * Math.PI) / 100000), p));
+    const most = away.reduce((a, b) => Math.max(a, b)), least = away.reduce((a, b) => Math.min(a, b));
+    for (const points of [[...long, on(1.5), on(-0.8)], [...long, on(4), on(2.5)], [...long, ...short], [...short, ...long]]) {
       const m = { kind: 'ellipse', points }, [major, minor] = valuesOf(m, p);
-      near(major, 20); near(minor, 8);
-      near(valueOf(m, p), 20);
-      const { main: [ring], label } = shapeOf(m, p);
+      near(major, most, 1e-6); near(minor, least, 1e-6);
+      near(valueOf(m, p), major);
+      const { main: [ring], guide, label } = shapeOf(m, p);
       for (const [x, y] of ring) {
-        const dx = x * p.sx - 30, dy = y * p.sy - 20, s = dx * Math.cos(angle) + dy * Math.sin(angle), t = dy * Math.cos(angle) - dx * Math.sin(angle);
+        const dx = x - 30, dy = y - 20, s = dx * Math.cos(angle) + dy * Math.sin(angle), t = dy * Math.cos(angle) - dx * Math.sin(angle);
         near((s / 10) ** 2 + (t / 4) ** 2, 1);
       }
-      near(label[0] * p.sx, 30); near(label[1] * p.sy, 20);
+      near(len(...guide[0], p), major); near(len(...guide[1], p), minor);
+      near(label[0], 30); near(label[1], 20);
       for (const q of points) assert.ok(distanceTo(m, q, p) < 0.1);
     }
   }
