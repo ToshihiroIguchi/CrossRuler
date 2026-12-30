@@ -43,7 +43,12 @@ export function resample(img, w, h, W, H, smooth = false) {
 // The network sees the image in overlapping tiles. Only the core of a tile is used, so that no seams show.
 const CORE = 320, MARGIN = 64;
 
-export const networkJob = (net, { tile, w, h }) => runNetwork(tile, w, h, net);
+/** One tile, seen upright and turned by 180 degrees; the average of both is more accurate than either. */
+export function networkJob(net, { tile, w, h }) {
+  const n = w * h, out = Float32Array.from(runNetwork(tile, w, h, net)), turned = runNetwork(tile.slice().reverse(), w, h, net);
+  for (let p = 0; p < net.planes; p++) for (let i = 0; i < n; i++) out[p * n + i] = (out[p * n + i] + turned[p * n + n - 1 - i]) / 2;
+  return out;
+}
 
 /** Jobs for all tiles of an image, and a function that puts the results together as probabilities, one plane after the other. */
 export function networkTiles(net, img, w, h) {

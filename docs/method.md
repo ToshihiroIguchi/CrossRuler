@@ -46,7 +46,7 @@ Coloured lines along the interfaces of a grey image replace steps 2, 3, 5 and 6.
 ## Grains
 
 1. **Sizes.** The region is reduced to at most 1600 px along its longer side. The network then looks at it in up to six sizes, from 1.5 times enlarged down to about 250 px, because grains are recognised best when they are some 10 to 100 px wide. At every size, the local mean and contrast are evened out first.
-2. **Boundaries.** A small convolutional network (U shape, about 0.9 million weights) gives every pixel a probability of being a boundary, a pore, or lettering. It was trained mostly on synthetic images with known boundaries; see [training/README.md](../training/README.md). Large images are processed in overlapping tiles.
+2. **Boundaries.** A small convolutional network (U shape, about 0.9 million weights) gives every pixel a probability of being a boundary, a pore, or lettering. It was trained mostly on synthetic images with known boundaries; see [training/README.md](../training/README.md). Every part of the image is seen twice, upright and turned by 180°, and the two answers are averaged. Large images are processed in overlapping tiles.
 3. **Outlines.** A watershed of the boundary probabilities splits the region into many small parts. Parts are merged across their weakest boundary, on average along its length, until no boundary is below a probability of 0.4.
 4. **Choice of size.** For every size, the share of the boundary probability that lies on the outlines is compared with the share of the area there. The size with the largest difference is used.
 5. **Pores and lettering.** Pores that lie inside one grain are part of it. Others, and lettering, are regions of their own and not counted.
@@ -55,6 +55,8 @@ Coloured lines along the interfaces of a grey image replace steps 2, 3, 5 and 6.
 ## Verification
 
 `tests/` compares results with synthetic images of exactly known thickness, covering tilt, shading, waviness, blur, low contrast, interrupted layers, voids, pores, a granular phase, patchy brightness and reduced resolution. Typical conditions must stay within 0.2 px mean bias. With drawn lines the mean bias must stay within 0.1 px, or 0.2 px with colour spread as by compression. Interruptions of 12 to 30 px must be found completely, with their total length per layer within 3 px of 62 px and the void share within 0.03.
+
+Grains were compared with drawn outlines in three photographs from one article, which were also looked at during development: about 70 % of the grains agree (more than half of their joint area in common), and the mean diameter is 7 to 11 % too small. In seven photographs that had not been used before and have no drawn outlines, the result looked right in three; the other four, with very faint, bright or wide boundaries, all gave the warning of low reliability.
 
 ## Limits
 
@@ -76,4 +78,5 @@ Coloured lines along the interfaces of a grey image replace steps 2, 3, 5 and 6.
 - One layer direction per region. Strongly curved stacks should be split into regions.
 - Local measurements along one layer are correlated, so their number overstates the statistical certainty.
 - Grains: thin plates that lie close together, clusters of very fine grains and very rough surfaces are outlined less reliably. Dark grains can be taken for pores. Small spurious regions between grains pull the mean diameter down, so look at the median and the histogram too.
+- Large black grains between bright boundaries can be taken for pores, and wide bright boundaries for lettering.
 - Grains cut by the edge are not counted. Large grains are cut more often, so the mean is slightly too small if the region is only a few grains wide.

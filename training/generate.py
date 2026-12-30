@@ -3,7 +3,7 @@ import sys, warnings, numpy as np
 from multiprocessing import Pool
 from synth import sample, normalise
 def one(s):
-    warnings.simplefilter('ignore'); r = np.random.default_rng(s); 
+    warnings.simplefilter('ignore'); r = np.random.default_rng(s);
     for _ in range(5):
         try: g, e, c, l = sample(r); break
         except Exception: continue

@@ -8,7 +8,7 @@ import { csv, download } from './export.js';
 const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const OUTLINE = '#ff5a1f', TOOLS = ['join', 'split', 'omit'];
 const FILL = { pore: [40, 110, 255, 130], lettering: [60, 200, 90, 130], cut: [0, 0, 0, 110], omitted: [0, 0, 0, 190] };
-const UNSURE = 0.6; // clarity below which the outlines need a look
+const UNSURE = 0.8; // clarity below which outlines were often wrong in the images used for development
 
 /** The state is kept in `S.grains`, null until grains were found, so that it goes with its image. */
 export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, base, tick, token }) {
