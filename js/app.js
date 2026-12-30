@@ -246,11 +246,14 @@ function setTool(t) {
   document.querySelectorAll('[data-tool]').forEach((b) => { b.classList.toggle('on', b.dataset.tool === t); b.setAttribute('aria-pressed', b.dataset.tool === t); });
   $('view').style.cursor = t === 'pan' ? 'grab' : 'crosshair';
   $('status').textContent = HELP[t];
-  view.render();
+  if (t === 'A' || t === 'B') $('paint').open = true; // also when chosen by key
+  showBrush(); view.render();
 }
 document.querySelectorAll('[data-tool]').forEach((b) => { b.onclick = () => setTool(S.tool === b.dataset.tool ? 'pan' : b.dataset.tool); });
 
 const isBrush = () => S.tool in VALUE;
+/** The brush controls only matter while painting, or when there are strokes to change. */
+function showBrush() { $('brushTools').hidden = !(isBrush() || S.undo.length || S.labels?.some((v) => v)); }
 
 function paintLabels(x0, y0, w, h) {
   if (w <= 0 || h <= 0) return;
@@ -665,9 +668,9 @@ function refresh() {
     : S.scale ? `Scale line: ${fmt(Math.hypot(S.scale.x2 - S.scale.x1, S.scale.y2 - S.scale.y1))} px. Enter the length it stands for.` : 'No scale yet: results will be in pixels.';
   const has = [0, 0, 0, 0];
   for (const v of S.labels) has[v]++;
-  $('undo').disabled = !S.undo.length; $('clear').disabled = !(has[1] || has[2] || has[3]);
+  $('undo').disabled = !S.undo.length; $('clear').disabled = !(has[1] || has[2] || has[3]); showBrush();
   const learned = !!editing?.s.labels?.some((v) => v === 1 || v === 2);
-  $('mode').textContent = learned && !(has[1] && has[2]) ? 'Phases are learned from the strokes on the reference image. Paint both phases here to replace them.' : has[1] && has[2] ? 'Phases will be learned from your strokes.' : has[1] || has[2] ? `Now paint some of ${names()[has[1] ? 'B' : 'A']} too.` : 'No strokes: phases are split by brightness. Paint both phases if that fails.';
+  $('mode').textContent = learned && !(has[1] && has[2]) ? 'Phases are learned from the strokes on the reference image. Paint both phases here to replace them.' : has[1] && has[2] ? 'Phases will be learned from your strokes.' : has[1] || has[2] ? `Now paint some of ${names()[has[1] ? 'B' : 'A']} too.` : 'Phases are split by brightness.';
   $('autoRow').hidden = learned || !!(has[1] || has[2]);
   let hash = 0;
   if (has[1] || has[2] || has[3]) for (let i = 0; i < S.labels.length; i++) if (S.labels[i]) hash = (Math.imul(hash, 31) + i * 4 + S.labels[i]) | 0;

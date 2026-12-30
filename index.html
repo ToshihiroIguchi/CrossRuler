@@ -78,16 +78,21 @@
       <h2>4. Phases</h2>
       <div class="row"><i class="dot a"></i><input id="nameA" value="Phase A" maxlength="40" aria-label="Name of phase A">
         <i class="dot b"></i><input id="nameB" value="Phase B" maxlength="40" aria-label="Name of phase B"></div>
-      <div class="row tools">
-        <button data-tool="A"><i class="dot a"></i>Paint A</button>
-        <button data-tool="B"><i class="dot b"></i>Paint B</button>
-        <button data-tool="ignore"><i class="dot x"></i>Exclude</button>
-        <button data-tool="erase">Erase</button>
-      </div>
-      <div class="row"><label for="brush">Brush</label><input id="brush" type="range" min="1" max="80" value="6"><output id="brushOut">6 px</output></div>
-      <div class="row"><button id="undo" disabled>Undo</button><button id="clear" disabled>Clear strokes</button></div>
-      <p id="mode" class="info"></p>
       <div class="row" id="autoRow"><label for="bright">Phase A is</label><select id="bright"><option value="1">brighter</option><option value="0">darker</option></select></div>
+      <p id="mode" class="info"></p>
+      <details id="paint">
+        <summary>If the phases are confused</summary>
+        <p class="hint">Draw a few short strokes inside layers of both phases as examples, then analyze again.</p>
+        <div class="row tools">
+          <button data-tool="A"><i class="dot a"></i>Paint A</button>
+          <button data-tool="B"><i class="dot b"></i>Paint B</button>
+        </div>
+      </details>
+      <div class="row"><button data-tool="ignore"><i class="dot x"></i>Exclude defects</button></div>
+      <div id="brushTools" hidden>
+        <div class="row"><label for="brush">Brush</label><input id="brush" type="range" min="1" max="80" value="6"><output id="brushOut">6 px</output></div>
+        <div class="row"><button data-tool="erase">Erase</button><button id="undo" disabled>Undo</button><button id="clear" disabled>Clear strokes</button></div>
+      </div>
     </section>
 
     <section>
@@ -208,9 +213,9 @@
   <ol>
     <li>Press <i>Analyze</i> without painting. The phases are then told apart by brightness. <i>Phase A is brighter / darker</i> decides which of them is called A.</li>
     <li>Turn on <i>Phases</i> above the image to see the result: blue is phase A, orange is phase B.</li>
-    <li>If they are confused, choose <i>Paint A</i> and draw a few short strokes inside layers of phase A. Do the same with <i>Paint B</i> for phase B, then analyze again. The strokes are examples to learn from, so there is no need to fill whole layers.</li>
+    <li>If they are confused, open <i>If the phases are confused</i>, choose <i>Paint A</i> and draw a few short strokes inside layers of phase A. Do the same with <i>Paint B</i> for phase B, then analyze again. The strokes are examples to learn from, so there is no need to fill whole layers.</li>
   </ol>
-  <p><i>Exclude</i> marks defects to leave out of the measurement. <i>Erase</i> removes strokes. The two names can be changed; they appear in the results and in the CSV files.</p>
+  <p><i>Exclude defects</i> paints over areas to leave out of the measurement. The brush size, <i>Erase</i> and <i>Undo</i> appear while you paint. The two names can be changed; they appear in the results and in the CSV files.</p>
   <h3>Buttons above the image</h3>
   <dl>
     <dt>Move</dt><dd>Drag the image to see another part of it. This is the normal state, in which nothing is drawn.</dd>

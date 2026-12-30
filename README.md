@@ -58,7 +58,7 @@ Any other static web server works as well, as long as it sends `.js` files as Ja
 1. **Image.** Open a file, drop it on the page or paste it.
 2. **Scale.** Check that the green line covers the scale bar (for a row of ticks, from the first tick to the last), then enter the length printed next to it. If the wrong bar was found, press *Find scale bar* again or draw the line yourself. If the file states the pixel size, no length is needed; the page then says how long the green line would be. If you enter the printed length, it is only compared with this. If the two differ clearly, either the green line marks something else or the file states a wrong size. To use the scale bar instead of the file, clear *Pixel size* under *Pixel size and tilt*, or draw the scale line yourself.
 3. **Region and direction.** Select the area to measure, without printed text or surroundings. An information bar at the bottom edge (magnification, voltage and so on) is recognised and left out at the start, whatever its scale bar looks like; its text is not read. Check that the yellow frame ends above it. The dashed lines must run along the layers.
-4. **Phases.** Press *Analyze* first without strokes. If the phases are confused, paint a few short strokes inside layers of both phases and analyze again. *Exclude* removes defects from the measurement.
+4. **Phases.** Press *Analyze* first without strokes. If the phases are confused, open *If the phases are confused*, paint a few short strokes inside layers of both phases and analyze again. *Exclude defects* removes defects from the measurement.
 5. **Results.** Turn on *Phases* and *Lines* above the image to check the measurement by eye. Clear the box of any layer that should not count. Outermost layers that are much thicker than the others are left out at first; tick their box to include them. The same holds for surroundings of the stack that end without a visible interface; a warning then asks you to check the layers beside them. Layers of other materials beside the stack, such as a cover, are left out as well; those that lie completely inside the region are listed under the phase that alternates with their neighbour.
 
 Interruptions are marked with bars along the layer: magenta for voids, yellow where something else fills the gap, white if unclear. If voids are not recognised, open *Settings* and enter the grey level (0 to 255) below which something is a void. *Interruptions CSV* lists every one with its length and position.
@@ -80,7 +80,7 @@ If a grey image has coloured lines drawn along the interfaces, the layers are me
 - **Layers.** Thick outermost layers and surroundings of the stack are left out unless you clear the box above the table. In images checked by hand, the layers chosen there count instead.
 - **Output.** *Images CSV* has one row per image and phase, *Layers CSV* one row per layer, and *All measurements CSV* every single value.
 
-*Exclude* strokes apply only to the image they were painted on. Results are not stored: save the CSV files before you close the page or measure other images.
+*Exclude defects* strokes apply only to the image they were painted on. Results are not stored: save the CSV files before you close the page or measure other images.
 
 | Key | Action |
 |---|---|
