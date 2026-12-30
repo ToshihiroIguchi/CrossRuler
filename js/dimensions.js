@@ -19,6 +19,9 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   const inside = ([x, y]) => [Math.min(S.img.w - 0.5, Math.max(-0.5, x)), Math.min(S.img.h - 0.5, Math.max(-0.5, y))];
   /** With Shift, a point is placed exactly beside or above the previous one. */
   const place = (p, from, e) => inside(!e?.shiftKey || !from ? p : Math.abs(p[0] - from[0]) > Math.abs(p[1] - from[1]) ? [p[0], from[1]] : [from[0], p[1]]);
+  /** Whether the next point starts the second diameter of an ellipse, which can be dragged like the first. */
+  const starts = (t) => t.kind === 'ellipse' && t.points.length === 2;
+  const previous = (t) => (starts(t) ? null : t.points.at(-1));
   const selected = () => S.dims.list.find((m) => m.id === S.dims.selected);
   const enough = ({ kind, points }) => points.length >= KINDS[kind].points;
   const text = (m, p) => { const v = valuesOf(m, p); return v.every(Number.isFinite) ? `${v.map((x) => fmt(x)).join(' × ')}${m.kind === 'angle' ? '' : ' '}${unitOf(m.kind, p.unit)}` : '–'; };
@@ -50,7 +53,9 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     const d = S.dims;
     if (d.grabbed) return true;
     if (!(S.tool in KINDS)) return false;
-    if (d.pending) d.pending.at = place(p, d.pending.points.at(-1), e);
+    const t = d.pending;
+    if (t && starts(t) && !near(p, t.points[1])) { t.points.push(inside(p)); t.at = null; t.begun = true; }
+    else if (t) t.at = place(p, previous(t), e);
     else { d.selected = null; mark(); d.pending = { kind: S.tool, points: [inside(p)], at: null }; }
     view.render();
     return true;
@@ -60,7 +65,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     if (!g) return S.tool in KINDS;
     if (!g.moved && near(p, g.from, 2)) return true;
     if (!g.moved) { remember(); g.moved = true; }
-    g.m.points[g.i] = place([p[0] + g.offset[0], p[1] + g.offset[1]], g.m.points[g.i ? g.i - 1 : 1], e);
+    g.m.points[g.i] = place([p[0] + g.offset[0], p[1] + g.offset[1]], g.m.points[g.m.kind === 'ellipse' ? g.i ^ 1 : g.i ? g.i - 1 : 1], e);
     view.render();
     return true;
   }
@@ -69,7 +74,8 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     if (d.grabbed) { d.grabbed = null; show(); return true; }
     if (!(S.tool in KINDS)) return false;
     if (!t) return true;
-    if (p === null) { t.at = null; if (t.points.length === 1) d.pending = null; view.render(); return true; } // a second finger came down
+    if (p === null) { t.at = null; if (t.begun) { t.points.pop(); t.begun = false; } if (t.points.length === 1) d.pending = null; view.render(); return true; } // a second finger came down
+    t.begun = false;
     const last = t.points.at(-1), q = place(p, last, e), { open, points } = KINDS[t.kind];
     if (near(p, last) || (t.kind === 'area' && enough(t) && near(p, t.points[0]))) { if (open && enough(t)) finish(); return true; }
     t.points.push(q); t.at = null;
@@ -78,7 +84,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   }
   function hover(p, e) {
     const { pending: t } = S.dims;
-    if (t) t.at = place(p, t.points.at(-1), e);
+    if (t) t.at = place(p, previous(t), e);
     if (t || S.tool in KINDS || S.tool === 'scale') view.render();
   }
 

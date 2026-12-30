@@ -282,7 +282,7 @@ const HELP = {
   ignore: 'Paint over defects or areas to leave out.', erase: 'Erase strokes.',
   distance: 'Click two points, or drag.', perpendicular: 'Drag along a line or click two points of it, then click the point to measure.', path: 'Click along the path. Double-click or press Enter to finish.',
   angle: 'Click a point on one line, the corner, then a point on the other line.', circle: 'Click three points on the circle.',
-  ellipse: 'Drag along the longest or shortest diameter or click its two ends, then click a point on the outline, best about halfway between them.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
+  ellipse: 'Click the two ends of the longest diameter, then the two ends of the shortest one, or drag along each.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
 };
 function setTool(t) {
   if (t !== S.tool) dims.leave();

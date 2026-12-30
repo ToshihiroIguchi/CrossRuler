@@ -102,7 +102,7 @@ Choose a tool on the left. Click from point to point, or drag. A magnifier besid
 | Path | Any number; double click or Enter ends it. |
 | Angle | A point on one line, the corner, a point on the other line. |
 | Circle | Three points on the circle. Gives the diameter. |
-| Ellipse | The two ends of its longest or shortest diameter, then a point on the outline, best about halfway between them. Gives the full lengths of the major and minor axis, in two rows of the CSV file. |
+| Ellipse | The two ends of its longest diameter, then the two ends of its shortest one. The outline passes through all four points; the longer pair sets its direction. Gives the full lengths of the major and minor axis, in two rows of the CSV file. |
 | Area | Around the outline; click the first point again, double click or press Enter. The CSV file also has the perimeter. |
 
 - **While placing.** Shift keeps a line horizontal or vertical, Backspace takes back the last point, Esc cancels.

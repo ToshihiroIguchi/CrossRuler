@@ -10,7 +10,7 @@ export const KINDS = {
   path: { name: 'Path length', points: 2, power: 1, open: true },
   angle: { name: 'Angle', points: 3, power: 0 },
   circle: { name: 'Circle diameter', points: 3, power: 1 },
-  ellipse: { name: 'Ellipse', points: 3, power: 1, values: ['Ellipse major axis', 'Ellipse minor axis'] },
+  ellipse: { name: 'Ellipse', points: 4, power: 1, values: ['Ellipse major axis', 'Ellipse minor axis'] },
   area: { name: 'Area', points: 3, power: 2, open: true },
 };
 export const valueNames = (kind) => KINDS[kind].values ?? [KINDS[kind].name];
@@ -38,16 +38,21 @@ function circle([a, b, c]) {
 }
 
 /**
- * The ellipse with one axis from a to b, which may be the longer or the shorter one, and c on its outline. `u` and `v`
- * are its half axes as vectors. Null if c is on the axis or not between its ends, where no such ellipse exists.
+ * The ellipse through the ends a, b and c, d of its two diameters. Four points leave one freedom, so the longer pair
+ * also gives the direction of the axes: the ends of a short diameter lie where the outline is flat and are hard to
+ * place along it. `u` and `v` are the half axes as vectors. Null unless the shorter pair lies on both sides of the
+ * longer one, between its ends.
  */
-function ellipse([a, b, c]) {
+function ellipse([a, b, c, d]) {
+  if (dist(c, d) > dist(a, b)) [a, b, c, d] = [c, d, a, b];
   const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2, u = [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2], l2 = u[0] * u[0] + u[1] * u[1];
-  // c in units of the half axis: s along it, t across it.
-  const s = ((c[0] - x) * u[0] + (c[1] - y) * u[1]) / l2, t = ((c[1] - y) * u[0] - (c[0] - x) * u[1]) / l2;
-  if (!(l2 > 0 && Math.abs(s) < 1 && Math.abs(t) > 1e-9)) return null;
-  const k = Math.abs(t) / Math.sqrt(1 - s * s);
-  return { x, y, u, v: [-k * u[1], k * u[0]] };
+  // In units of half the longer diameter, s along it and t across it, the outline is s² + B t² + E t = 1.
+  const local = (q) => [((q[0] - x) * u[0] + (q[1] - y) * u[1]) / l2, ((q[1] - y) * u[0] - (q[0] - x) * u[1]) / l2];
+  const [[s1, t1], [s2, t2]] = [local(c), local(d)], w1 = 1 - s1 * s1, w2 = 1 - s2 * s2;
+  if (!(l2 > 0 && w1 > 0 && w2 > 0 && t1 * t2 < 0 && Math.min(Math.abs(t1), Math.abs(t2)) > 1e-9)) return null;
+  const det = t1 * t2 * (t1 - t2), B = (w1 * t2 - w2 * t1) / det, E = (t1 * t1 * w2 - t2 * t2 * w1) / det;
+  const t0 = -E / (2 * B), k = Math.sqrt(1 + B * t0 * t0), h = k / Math.sqrt(B);
+  return { x: x - t0 * u[1], y: y + t0 * u[0], u: [k * u[0], k * u[1]], v: [-h * u[1], h * u[0]] };
 }
 
 /** Whether edges of a polygon cross, in which case it has no meaningful area. */
@@ -93,6 +98,10 @@ export const perimeterOf = ({ points }, p) => length(real([...points, points[0]]
  */
 export function shapeOf({ kind, points }, p) {
   const last = points.at(-1), mean = (q) => [0, 1].map((i) => q.reduce((s, a) => s + a[i], 0) / q.length);
+  if (kind === 'ellipse' && points.length === 3) { // as if the missing point were opposite the third
+    const [a, b, c] = points, { main, guide } = shapeOf({ kind, points: [a, b, c, [a[0] + b[0] - c[0], a[1] + b[1] - c[1]]] }, p);
+    return main.length ? { main, guide, label: c } : { main: [[a, b]], guide: [], label: c };
+  }
   if (points.length < KINDS[kind].points) return { main: [points], guide: [], label: last };
   const q = real(points, p);
   if (kind === 'distance') return { main: [points], guide: [], label: mean(points) };
@@ -109,7 +118,7 @@ export function shapeOf({ kind, points }, p) {
   }
   if (kind === 'ellipse') {
     const e = ellipse(q);
-    if (!e) return { main: [], guide: [points], label: last };
+    if (!e) return { main: [], guide: [points.slice(0, 2), points.slice(2)], label: last };
     const at = (s, t) => back([e.x + s * e.u[0] + t * e.v[0], e.y + s * e.u[1] + t * e.v[1]], p);
     const ring = Array.from({ length: 97 }, (_, i) => at(Math.cos((i * Math.PI) / 48), Math.sin((i * Math.PI) / 48)));
     return { main: [ring], guide: [[at(-1, 0), at(1, 0)], [at(0, -1), at(0, 1)]], label: at(0, 0) };

@@ -43,12 +43,13 @@ test('circle diameter', () => {
   near(val('circle', [[5, 0], [0, 10 / 3], [-5, 0]], tall), 20);
 });
 
-test('axes of an ellipse, from either axis and any point of the outline', () => {
+test('axes of an ellipse, from the ends of one axis and a point on either side of it', () => {
   const angle = 0.4, at = (s, t, p) => [(30 + s * Math.cos(angle) - t * Math.sin(angle)) / p.sx, (20 + s * Math.sin(angle) + t * Math.cos(angle)) / p.sy];
   for (const p of [one, half, tall]) for (const f of [0.3, 1.5, 2.5, 4, 6]) {
-    const c = at(10 * Math.cos(f), 4 * Math.sin(f), p);
-    for (const ends of [[at(-10, 0, p), at(10, 0, p)], [at(0, 4, p), at(0, -4, p)]]) {
-      const m = { kind: 'ellipse', points: [...ends, c] }, [major, minor] = valuesOf(m, p);
+    const long = [at(-10, 0, p), at(10, 0, p)], c = at(10 * Math.cos(f), 4 * Math.sin(f), p), g = -f / 2 - 0.05;
+    const d = at(10 * Math.cos(g), (f > Math.PI ? -4 : 4) * Math.sin(g), p), short = [at(0, 4, p), at(0, -4, p)];
+    for (const points of [[...long, c, d], [...long, d, c], [...long, ...short], [...short, ...long]]) {
+      const m = { kind: 'ellipse', points }, [major, minor] = valuesOf(m, p);
       near(major, 20); near(minor, 8);
       near(valueOf(m, p), 20);
       const { main: [ring], label } = shapeOf(m, p);
@@ -57,14 +58,21 @@ test('axes of an ellipse, from either axis and any point of the outline', () => 
         near((s / 10) ** 2 + (t / 4) ** 2, 1);
       }
       near(label[0] * p.sx, 30); near(label[1] * p.sy, 20);
-      assert.ok(distanceTo(m, c, p) < 0.1);
+      for (const q of points) assert.ok(distanceTo(m, q, p) < 0.1);
     }
   }
 });
 
+test('an ellipse passes through all four points when the diameters do not bisect each other', () => {
+  const points = [[-10, 0], [10, 0], [1, 5], [-0.5, -3]];
+  const m = { kind: 'ellipse', points }, [major, minor] = valuesOf(m, one);
+  for (const q of points) assert.ok(distanceTo(m, q, one) < 0.02, String(q));
+  assert.ok(major > 20 && major < 21, String(major)); assert.ok(minor > 8 && minor < 8.1, String(minor));
+});
+
 test('an ellipse has two values, each with its statistics', () => {
-  const list = [2, 4].map((y) => ({ kind: 'ellipse', points: [[-5, 0], [5, 0], [0, y]] }));
-  const s = statistics([...list, { kind: 'ellipse', points: [[-5, 0], [5, 0], [6, 1]] }], one);
+  const list = [2, 4].map((y) => ({ kind: 'ellipse', points: [[-5, 0], [5, 0], [0, y], [0, -y]] }));
+  const s = statistics([...list, { kind: 'ellipse', points: [[-5, 0], [5, 0], [6, 1], [0, -1]] }], one);
   assert.deepEqual(s.map((k) => [k.name, k.n, k.mean]), [['Ellipse major axis', 2, 10], ['Ellipse minor axis', 2, 6]]);
   for (const kind of Object.keys(KINDS)) assert.equal(valuesOf({ kind, points: [] }, one).length, valueNames(kind).length, kind);
 });
@@ -80,8 +88,8 @@ test('areas of clockwise, counter-clockwise and concave polygons', () => {
 
 test('degenerate measurements have no value', () => {
   assert.ok(Number.isNaN(val('circle', [[0, 0], [1, 1], [3, 3]])));
-  for (const c of [[2, 0], [5, 0], [5, 3], [-7, 1]]) assert.ok(Number.isNaN(val('ellipse', [[-5, 0], [5, 0], c])), String(c));
-  assert.ok(Number.isNaN(val('ellipse', [[1, 1], [1, 1], [5, 5]])));
+  for (const c of [[2, 0], [5, 0], [5, 3], [-7, 1], [0, -1]]) assert.ok(Number.isNaN(val('ellipse', [[-5, 0], [5, 0], c, [0, -2]])), String(c));
+  assert.ok(Number.isNaN(val('ellipse', [[1, 1], [1, 1], [1, 1], [1, 1]])));
   assert.ok(Number.isNaN(val('perpendicular', [[2, 2], [2, 2], [5, 5]])));
   assert.ok(Number.isNaN(val('angle', [[1, 1], [1, 1], [5, 5]])));
   assert.ok(Number.isNaN(val('angle', [[5, 5], [1, 1], [1, 1]])));
