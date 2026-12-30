@@ -1,0 +1,256 @@
+// Dimensions measured by hand: placing and correcting points, the list beside the image, and output.
+import { KINDS, distanceTo, perimeterOf, readMeasurements, shapeOf, statistics, unitOf, valueOf } from './core/dimensions.js';
+import { el, fmt } from './charts.js';
+import { csv, download } from './export.js';
+
+const COLOR = '#ffffff', ACTIVE = '#ffd34d';
+const SAME = 4, HANDLE = 9, LINE = 7; // how close the pointer must be, in pixels of the screen
+const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+/**
+ * The state is kept in `S.dims`, so that it is set aside and brought back together with its image: the measurements in
+ * `list`, `pending` while points are being placed, and the `selected` id with the number of its active `point`.
+ */
+export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base }) {
+  const fresh = () => ({ list: [], undo: [], pending: null, selected: null, point: 0, hover: null, grabbed: null, done: null, id: 0 });
+  S.dims = fresh();
+
+  const near = (a, b, r = SAME) => Math.hypot(a[0] - b[0], a[1] - b[1]) * view.k <= r;
+  const inside = ([x, y]) => [Math.min(S.img.w - 0.5, Math.max(-0.5, x)), Math.min(S.img.h - 0.5, Math.max(-0.5, y))];
+  /** With Shift, a point is placed exactly beside or above the previous one. */
+  const place = (p, from, e) => inside(!e?.shiftKey || !from ? p : Math.abs(p[0] - from[0]) > Math.abs(p[1] - from[1]) ? [p[0], from[1]] : [from[0], p[1]]);
+  const selected = () => S.dims.list.find((m) => m.id === S.dims.selected);
+  const enough = ({ kind, points }) => points.length >= KINDS[kind].points;
+  const text = (m, p) => { const v = valueOf(m, p); return Number.isFinite(v) ? `${fmt(v)}${m.kind === 'angle' ? '' : ' '}${unitOf(m.kind, p.unit)}` : '–'; };
+
+  function remember() { S.dims.undo.push(JSON.stringify(S.dims.list)); if (S.dims.undo.length > 100) S.dims.undo.shift(); }
+  function select(id, point = 0) { S.dims.selected = id; S.dims.point = point; mark(); view.render(); }
+
+  // ---------- placing points ----------
+  function finish() {
+    const d = S.dims, { kind, points } = d.pending;
+    let n = 1;
+    while (d.list.some((m) => m.name === `${KINDS[kind].name} ${n}`)) n++;
+    remember();
+    d.list.push({ id: ++d.id, kind, name: `${KINDS[kind].name} ${n}`, points });
+    d.pending = null; d.selected = d.id; d.point = points.length - 1; d.done = S.cursor;
+    $('showDims').checked = true;
+    show();
+  }
+  /** Another tool is chosen: keep a path or an area that is complete enough, drop anything else. */
+  function leave() {
+    const d = S.dims;
+    if (!d.pending) return;
+    if (KINDS[d.pending.kind].open && enough(d.pending)) finish(); else d.pending = null;
+  }
+
+  // The first point is set where the button goes down and every other one where it is released, so that both clicking
+  // from point to point and dragging work. All of these return whether the pointer was used here.
+  function down(p, e) {
+    const d = S.dims;
+    if (d.grabbed) return true;
+    if (!(S.tool in KINDS)) return false;
+    if (d.pending) d.pending.at = place(p, d.pending.points.at(-1), e);
+    else { d.selected = null; mark(); d.pending = { kind: S.tool, points: [inside(p)], at: null }; }
+    view.render();
+    return true;
+  }
+  function move(p, e) {
+    const { grabbed: g } = S.dims;
+    if (!g) return S.tool in KINDS;
+    if (!g.moved && near(p, g.from, 2)) return true;
+    if (!g.moved) { remember(); g.moved = true; }
+    g.m.points[g.i] = place([p[0] + g.offset[0], p[1] + g.offset[1]], g.m.points[g.i ? g.i - 1 : 1], e);
+    view.render();
+    return true;
+  }
+  function up(p, e) {
+    const d = S.dims, t = d.pending;
+    if (d.grabbed) { d.grabbed = null; show(); return true; }
+    if (!(S.tool in KINDS)) return false;
+    if (!t) return true;
+    if (p === null) { t.at = null; if (t.points.length === 1) d.pending = null; view.render(); return true; } // a second finger came down
+    const last = t.points.at(-1), q = place(p, last, e), { open, points } = KINDS[t.kind];
+    if (near(p, last) || (t.kind === 'area' && enough(t) && near(p, t.points[0]))) { if (open && enough(t)) finish(); return true; }
+    t.points.push(q); t.at = null;
+    if (!open && t.points.length === points) finish(); else view.render();
+    return true;
+  }
+  function hover(p, e) {
+    const { pending: t } = S.dims;
+    if (t) t.at = place(p, t.points.at(-1), e);
+    if (t || S.tool in KINDS || S.tool === 'scale') view.render();
+  }
+
+  // ---------- correcting ----------
+  const shown = () => document.body.classList.contains('dims') || $('showDims').checked;
+  /** Take hold of a point of the selected measurement. */
+  function grab(p) {
+    const m = shown() && selected(), i = m ? m.points.findIndex((q) => near(p, q, HANDLE)) : -1;
+    if (i < 0) return false;
+    const q = m.points[i];
+    S.dims.point = i;
+    S.dims.grabbed = { m, i, from: p, offset: [q[0] - p[0], q[1] - p[1]], moved: false };
+    view.render();
+    return true;
+  }
+  /** Select the measurement at a point of the image, or none. */
+  function click(p) {
+    if (!shown()) return;
+    const size = pixelSize(), [m, away] = S.dims.list.map((x) => [x, distanceTo(x, p, size) * view.k]).reduce((a, b) => (b[1] < a[1] ? b : a), [null, LINE]);
+    if (!m || away >= LINE) { select(null); return; }
+    const far = m.points.map((q) => Math.hypot(q[0] - p[0], q[1] - p[1]));
+    select(m.id, far.indexOf(Math.min(...far)));
+  }
+  function remove(id) {
+    if (!S.dims.list.some((m) => m.id === id)) return;
+    remember();
+    S.dims.list = S.dims.list.filter((m) => m.id !== id); S.dims.hover = null;
+    show();
+  }
+  function undo() {
+    const d = S.dims;
+    if (d.pending) { d.pending.points.pop(); if (!d.pending.points.length) d.pending = null; view.render(); return; }
+    if (!d.undo.length) return;
+    d.list = JSON.parse(d.undo.pop()); d.grabbed = null; d.hover = null;
+    show();
+  }
+  /** Handle a key; returns whether it was used. */
+  function key(e) {
+    const d = S.dims, m = shown() && selected();
+    if (e.key === 'Escape' && (d.pending || m)) { if (d.pending) d.pending = null; else d.selected = null; mark(); view.render(); return true; }
+    if (e.key === 'Enter' && d.pending) { if (KINDS[d.pending.kind].open && enough(d.pending)) finish(); return true; }
+    if (e.key === 'Backspace' && d.pending) { undo(); return true; }
+    if (d.pending || d.grabbed || !m) return false;
+    if (e.key === 'Delete' || e.key === 'Backspace') { remove(m.id); return true; }
+    if (!ARROWS[e.key]) return false;
+    const step = e.shiftKey ? 0.1 : 1, i = Math.min(d.point, m.points.length - 1);
+    if (!e.repeat) remember(); // holding a key down is one change
+    m.points[i] = inside(m.points[i].map((v, j) => v + step * ARROWS[e.key][j]));
+    show();
+    return true;
+  }
+
+  // ---------- drawing ----------
+  function lines(ctx, list, color, px, dash) {
+    for (const [w, c] of dash ? [[1.5, color]] : [[4, '#000a'], [2, color]]) {
+      ctx.beginPath();
+      for (const l of list) l.forEach((q, i) => (i ? ctx.lineTo(...q) : ctx.moveTo(...q)));
+      ctx.setLineDash(dash ? [5 * px, 4 * px] : []); ctx.lineWidth = w * px; ctx.strokeStyle = c; ctx.lineJoin = 'round'; ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  function drawOne(ctx, m, px, p, active) {
+    const { main, guide, label } = shapeOf(m, p), color = active ? ACTIVE : COLOR;
+    lines(ctx, guide, color, px, true);
+    if (m.kind === 'distance' || m.kind === 'perpendicular') {
+      for (const [a, b] of main) if (b) segment(ctx, { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, color, px);
+    } else lines(ctx, main, color, px);
+    if (enough(m)) tag(ctx, `${$('showNames').checked && m.name ? `${m.name}: ` : ''}${text(m, p)}`, label[0] + 8 * px, label[1] - 11 * px, px);
+  }
+  function handles(ctx, points, px, point) {
+    points.forEach((q, i) => {
+      ctx.beginPath(); ctx.arc(q[0], q[1], (i === point ? 5 : 4) * px, 0, 7);
+      ctx.fillStyle = i === point ? ACTIVE : '#000a'; ctx.fill(); ctx.lineWidth = 1.5 * px; ctx.strokeStyle = i === point ? '#000' : ACTIVE; ctx.stroke();
+    });
+  }
+  function draw(ctx, px) {
+    const d = S.dims, p = pixelSize(), t = d.pending;
+    if (shown()) {
+      for (const m of d.list) drawOne(ctx, m, px, p, m.id === d.selected || m.id === d.hover);
+      const m = selected();
+      if (m) handles(ctx, m.points, px, d.point);
+    }
+    if (!t) return;
+    drawOne(ctx, { kind: t.kind, points: t.at && !near(t.at, t.points.at(-1), 1) ? [...t.points, t.at] : t.points }, px, p, true);
+    handles(ctx, t.points, px, -1);
+  }
+
+  /** Where the magnifier looks: at the point being moved, or where the next one would go. */
+  function loupeAt() {
+    const { grabbed: g, pending: t, done } = S.dims;
+    if (!$('loupe').checked || view.k >= 12) return null;
+    if (!g && !t && done && S.cursor && near(done, S.cursor, 15)) return null; // do not cover the value just measured
+    if (g) return g.moved ? g.m.points[g.i] : null;
+    return S.tool in KINDS || S.tool === 'scale' ? t?.at ?? S.cursor : null;
+  }
+  /** Magnified surroundings of the pointer, drawn beside it. `ctx` is in pixels of the page. */
+  function loupe(ctx) {
+    const at = loupeAt();
+    if (!at) return;
+    const R = 66, away = R + 26, zoom = Math.min(16, Math.max(4, view.k * 4));
+    const x = (at[0] + 0.5) * view.k + view.tx, y = (at[1] + 0.5) * view.k + view.ty;
+    const cx = x + away + R > view.cssW ? x - away : x + away, cy = y - away - R < 0 ? y + away : y - away;
+    ctx.save();
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fillStyle = '#2a2a2a'; ctx.fill(); ctx.clip();
+    ctx.translate(cx, cy); ctx.scale(zoom, zoom); ctx.translate(-at[0], -at[1]);
+    ctx.imageSmoothingEnabled = false; ctx.drawImage(S.img.canvas, -0.5, -0.5);
+    ctx.restore();
+    for (const [w, c] of [[3, '#000a'], [1, ACTIVE]]) {
+      ctx.beginPath();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(cx + 5 * dx, cy + 5 * dy); ctx.lineTo(cx + 26 * dx, cy + 26 * dy); }
+      ctx.moveTo(cx + R, cy); ctx.arc(cx, cy, R, 0, 7);
+      ctx.lineWidth = w; ctx.strokeStyle = c; ctx.stroke();
+    }
+  }
+
+  // ---------- list ----------
+  function mark() {
+    const { selected: id } = S.dims;
+    for (const r of $('dimList').children) r.classList.toggle('on', +r.dataset.id === id);
+    $('dimDelete').disabled = !selected();
+  }
+  function show() {
+    if (!S.img) return;
+    const { list, undo: steps } = S.dims, p = pixelSize();
+    $('dimNote').textContent = !list.length ? 'No measurements yet. Choose a tool on the left.' : p.unit === 'px' ? '⚠ No scale is set, so lengths are in pixels.' : '';
+    $('dimCards').replaceChildren(...statistics(list, p).map(({ kind, n, mean, sd }) => {
+      const u = `${kind === 'angle' ? '' : ' '}${unitOf(kind, p.unit)}`, value = n > 1 ? `${fmt(mean)} ± ${fmt(sd, 3)}${u}` : n ? `${fmt(mean)}${u}` : '–';
+      return el('div', { class: 'card' }, el('span', {}, KINDS[kind].name), el('b', { translate: 'no' }, value), el('span', { class: 'hint' }, n > 1 ? `Mean ± SD of ${n} measurements` : `${n} measurement${n === 1 ? '' : 's'}`));
+    }));
+    $('dimList').replaceChildren(...list.map((m) => {
+      const name = el('input', { value: m.name, maxlength: 60, 'aria-label': 'Name' }), drop = el('button', { 'aria-label': `Delete ${m.name}`, title: 'Delete' }, '×');
+      const r = el('li', { 'data-id': m.id }, name, el('span', { translate: 'no' }, text(m, p)), drop);
+      if (!Number.isFinite(valueOf(m, p))) r.title = m.kind === 'area' ? 'The edges cross, so there is no area.' : 'These points do not define a value.';
+      name.onchange = () => { remember(); m.name = name.value.trim(); $('dimUndo').disabled = false; view.render(); };
+      name.onkeydown = (e) => { if (e.key === 'Enter') name.blur(); };
+      drop.onclick = (e) => { e.stopPropagation(); remove(m.id); };
+      r.onclick = () => select(m.id);
+      r.onpointerenter = () => { S.dims.hover = m.id; view.render(); }; r.onpointerleave = () => { S.dims.hover = null; view.render(); };
+      return r;
+    }));
+    $('dimUndo').disabled = !steps.length;
+    for (const id of ['dimClear', 'dimCopy', 'dimCsv', 'dimPng']) $(id).disabled = !list.length;
+    $('dimLayer').hidden = !list.length;
+    mark();
+    $('dimList').querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+    view.render();
+  }
+
+  $('dimUndo').onclick = undo;
+  $('dimDelete').onclick = () => remove(S.dims.selected);
+  $('dimClear').onclick = () => { remember(); S.dims.list = []; S.dims.hover = null; show(); };
+  for (const id of ['showNames', 'showDims']) $(id).onchange = () => view.render();
+  const number = (x) => (Number.isFinite(x) ? String(+x.toPrecision(6)) : '');
+  $('dimCopy').onclick = () => {
+    const p = pixelSize(), plain = (s) => s.replace(/\s+/g, ' ').replace(/^[=+\-@]/, "'$&");
+    copy($('dimCopy'), [['Name', 'Kind', 'Value', 'Unit'], ...S.dims.list.map((m) => [plain(m.name), KINDS[m.kind].name, number(valueOf(m, p)), unitOf(m.kind, p.unit)])]);
+  };
+  $('dimCsv').onclick = () => {
+    const p = pixelSize();
+    download(`${base()}_dimensions.csv`, csv([['name', 'kind', 'value', 'unit', `perimeter_${p.unit}`, 'points_px'],
+      ...S.dims.list.map((m) => [m.name, KINDS[m.kind].name, valueOf(m, p), unitOf(m.kind, p.unit), m.kind === 'area' ? perimeterOf(m, p) : '', m.points.map((q) => q.map((v) => +v.toFixed(2)).join(' ')).join('; ')])]), 'text/csv');
+  };
+  $('dimPng').onclick = async () => {
+    const c = new OffscreenCanvas(S.img.w, S.img.h), g = c.getContext('2d'), p = pixelSize(), px = Math.max(0.6, S.img.w / 1600);
+    g.translate(0.5, 0.5); g.drawImage(S.img.canvas, -0.5, -0.5);
+    for (const m of S.dims.list) drawOne(g, m, px, p, false);
+    download(`${base()}_dimensions.png`, await c.convertToBlob({ type: 'image/png' }));
+  };
+
+  return {
+    fresh, leave, down, move, up, hover, grab, click, key, undo, draw, loupe, show,
+    load(project) { const d = S.dims; d.list = readMeasurements(project).map((m) => ({ id: ++d.id, ...m, name: m.name || `${KINDS[m.kind].name} ${d.id}` })); },
+    save: () => S.dims.list.map(({ kind, name, points }) => ({ kind, name, points })),
+  };
+}

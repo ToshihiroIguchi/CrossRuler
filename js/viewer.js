@@ -1,13 +1,13 @@
 // Pan and zoom canvas. Coordinates handed to callbacks are image pixels (pixel centres on integers).
 
 export class Viewer {
-  constructor(canvas, { draw, down, move, up, hover }) {
-    Object.assign(this, { canvas, draw, k: 1, tx: 0, ty: 0, size: null, pointers: new Map(), space: false, panTool: true });
+  constructor(canvas, { draw, down, move, up, hover, grab, click, overlay }) {
+    Object.assign(this, { canvas, draw, overlay, k: 1, tx: 0, ty: 0, size: null, pointers: new Map(), space: false, panTool: true });
     this.ctx = canvas.getContext('2d');
     new ResizeObserver(() => this.resize()).observe(canvas);
     const at = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     const img = (p) => [(p[0] - this.tx) / this.k - 0.5, (p[1] - this.ty) / this.k - 0.5];
-    let mode = null, last = null, pinch = null;
+    let mode = null, last = null, pinch = null, start = null;
     canvas.addEventListener('pointerdown', (e) => {
       if (!this.size) return;
       canvas.focus({ preventScroll: true });
@@ -15,11 +15,13 @@ export class Viewer {
       this.pointers.set(e.pointerId, at(e));
       if (this.pointers.size === 2) {
         if (mode === 'tool') up(null);
-        mode = 'pinch'; pinch = this.pinchState();
+        start = null; mode = 'pinch'; pinch = this.pinchState();
         return;
       }
       last = at(e);
-      mode = e.button === 1 || e.button === 2 || this.space || this.panTool ? 'pan' : 'tool';
+      const plain = e.button === 0 && !this.space;
+      mode = !plain || (this.panTool && !grab(img(last))) ? 'pan' : 'tool';
+      start = plain && mode === 'pan' ? last : null; // still a click unless the image is moved
       if (mode === 'tool') down(img(last), e);
       e.preventDefault();
     });
@@ -31,13 +33,16 @@ export class Viewer {
         this.tx += q.x - pinch.x; this.ty += q.y - pinch.y;
         this.zoomAt(q.d / pinch.d, q.x, q.y); pinch = q;
       } else if (mode === 'pan') {
+        if (start && Math.hypot(p[0] - start[0], p[1] - start[1]) < 4) return;
+        start = null;
         this.tx += p[0] - last[0]; this.ty += p[1] - last[1]; last = p; this.fitted = false; this.render();
       } else if (mode === 'tool') move(img(p), e);
-      if (this.size) hover(img(p), mode);
+      if (this.size) hover(img(p), e);
     });
     const end = (e) => {
       if (!this.pointers.delete(e.pointerId)) return;
-      if (mode === 'tool') up(e.type === 'pointerup' ? img(at(e)) : null);
+      if (mode === 'tool') up(e.type === 'pointerup' ? img(at(e)) : null, e);
+      if (mode === 'pan' && start && e.type === 'pointerup') click(img(start));
       if (mode !== 'pinch' || this.pointers.size === 0) mode = null;
     };
     canvas.addEventListener('pointerup', end);
@@ -91,6 +96,8 @@ export class Viewer {
       const s = dpr * this.k;
       ctx.setTransform(s, 0, 0, s, dpr * this.tx + s / 2, dpr * this.ty + s / 2);
       this.draw(ctx, 1 / this.k);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.overlay(ctx);
     });
   }
 }

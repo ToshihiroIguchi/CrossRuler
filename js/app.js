@@ -10,6 +10,7 @@ import { chromaOf } from './core/drawn.js';
 import { makeStack } from './core/synthetic.js';
 import { el, fmt, hint, distributionCharts, layerChart } from './charts.js';
 import { initBatch } from './batch-ui.js';
+import { initDimensions } from './dimensions.js';
 import { csv, gapCells, gapColumns, encodeLabels, decodeLabels, download } from './export.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,7 +20,7 @@ const LABEL_RGBA = [null, [57, 135, 229, 170], [235, 104, 52, 170], [150, 150, 1
 const VALUE = { A: 1, B: 2, ignore: 3, erase: 0 };
 
 const S = {
-  img: null, scale: null, pixel: null, roi: null, angle: 0, labels: null, undo: [], calipers: [],
+  img: null, scale: null, pixel: null, roi: null, angle: 0, labels: null, undo: [],
   tool: 'pan', drag: null, cursor: null, result: null, excluded: new Set(), hover: null, busy: false,
 };
 
@@ -50,7 +51,7 @@ function fail(e) { $('error').textContent = e?.message || String(e); $('error').
 let editing = null;
 function gate() {
   const checking = !!editing, stale = !S.result || signature() !== S.result.signature;
-  $('run').disabled = S.busy;
+  $('run').disabled = S.busy; $('modes').lastElementChild.disabled = checking;
   for (const id of ['open', 'samples']) $(id).disabled = checking;
   for (const id of ['batchOpen', 'batchStart']) $(id).disabled = S.busy || checking;
   document.querySelectorAll('.check').forEach((b) => { b.disabled = S.busy || checking; });
@@ -92,7 +93,7 @@ function popup(id = null) {
 document.querySelectorAll('[data-popup]').forEach((b) => { b.onclick = () => popup($(b.dataset.popup).hidden ? b.dataset.popup : null); });
 addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.pop')) popup(); }, true);
 /** The scale and the steps can be used once an image is loaded completely. */
-function ready(v) { $('steps').disabled = $('scaleOpen').disabled = !v; if (!v) popup(); }
+function ready(v) { $('steps').disabled = $('tools').disabled = $('scaleOpen').disabled = !v; if (!v) popup(); }
 document.querySelectorAll('[data-hint]').forEach((n) => hint(n, n.dataset.hint));
 
 /** Read a file. `rgba` and `chroma`, the colours and how strong they are, are null for grey images. */
@@ -118,7 +119,7 @@ async function setImage({ gray, rgba = null, chroma = null, width: w, height: h,
   canvas.getContext('2d').putImageData(new ImageData(toRgba({ gray, rgba }), w, h), 0, 0);
   const layer = new OffscreenCanvas(w, h);
   Object.assign(S, {
-    img: { gray, rgba, chroma, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], calipers: [], scale: null, pixel: null, fromFile: false,
+    img: { gray, rgba, chroma, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], dims: dims.fresh(), scale: null, pixel: null, fromFile: false,
     roi: { x: 0, y: 0, w, h }, angle: 0, result: null, excluded: new Set(), hover: null, drag: null,
   });
   $('fileName').translate = false; $('fileName').textContent = `${name} · ${w} × ${h} px`;
@@ -177,7 +178,7 @@ function applyProject(p) {
   setFields(p.options);
   $('voidLevel').value = p.options?.voidLevel ?? ''; // missing in older files
   if (Array.isArray(p.labels)) { S.labels = decodeLabels(p.labels, S.img.w * S.img.h); paintLabels(0, 0, S.img.w, S.img.h); }
-  if (Array.isArray(p.calipers)) S.calipers = p.calipers.filter(okLine);
+  dims.load(p);
 }
 
 $('saveProject').onclick = async () => {
@@ -185,7 +186,7 @@ $('saveProject').onclick = async () => {
   const image = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
   download(`${base()}.crossruler.json`, JSON.stringify({
     app: 'CrossRuler', version: 1, name: S.img.name, scale: S.scale, pixel: S.pixel, roi: S.roi, angle: S.angle, options: fieldValues(),
-    calipers: S.calipers, labels: encodeLabels(S.labels), image,
+    measurements: dims.save(), labels: encodeLabels(S.labels), image,
   }), 'application/json');
 };
 const base = () => S.img.name.replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'image';
@@ -198,6 +199,7 @@ async function openFiles(files) {
   if (editing) { fail(new Error('Finish checking this image first.')); return; }
   const first = files.find(isProject) ?? files[0], images = files.filter((f) => !isProject(f));
   if (files.length < 2) { openFile(first); return; }
+  setMode('layers');
   batch.choose(images);
   await openFile(first);
   if (S.img) $('status').textContent = `Set up and analyze this image first. Then measure all ${images.length} chosen images in step 4.`;
@@ -223,7 +225,7 @@ addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('stage').classLis
 addEventListener('drop', (e) => {
   e.preventDefault(); $('stage').classList.remove('over');
   const files = [...e.dataTransfer.files];
-  if (files.length > 1 && S.img && !$('steps').disabled && !editing && !files.some(isProject)) { batch.choose(files); batch.review(); } else if (files.length) openFiles(files);
+  if (files.length > 1 && S.img && !$('steps').disabled && !editing && !files.some(isProject)) { setMode('layers'); batch.choose(files); batch.review(); } else if (files.length) openFiles(files);
 });
 addEventListener('paste', (e) => { const f = [...e.clipboardData.files][0]; if (f) openFiles([f]); });
 
@@ -264,10 +266,13 @@ $('autoAngle').onclick = async () => { S.angle = await ask('angle', { roi: S.roi
 // ---------- tools ----------
 const HELP = {
   pan: '', scale: 'Drag from one end of the scale bar to the other. Hold Shift for a horizontal line.', roi: 'Drag a rectangle around the layers.',
-  angle: 'Drag a line along one layer.', A: 'Paint inside a few layers of phase A.', B: 'Paint inside a few layers of phase B.',
-  ignore: 'Paint over defects or areas to leave out.', erase: 'Erase strokes.', caliper: 'Drag to measure a distance. Click without dragging to clear.',
+  direction: 'Drag a line along one layer.', A: 'Paint inside a few layers of phase A.', B: 'Paint inside a few layers of phase B.',
+  ignore: 'Paint over defects or areas to leave out.', erase: 'Erase strokes.',
+  distance: 'Click two points, or drag.', perpendicular: 'Drag along a line or click two points of it, then click the point to measure.', path: 'Click along the path. Double-click or press Enter to finish.',
+  angle: 'Click a point on one line, the corner, then a point on the other line.', circle: 'Click three points on the circle.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
 };
 function setTool(t) {
+  if (t !== S.tool) dims.leave();
   S.tool = t; view.panTool = t === 'pan';
   document.querySelectorAll('[data-tool]').forEach((b) => { b.classList.toggle('on', b.dataset.tool === t); b.setAttribute('aria-pressed', b.dataset.tool === t); });
   $('view').style.cursor = t === 'pan' ? 'grab' : 'crosshair';
@@ -308,7 +313,9 @@ const line = (a, b) => ({ x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
 
 const view = new Viewer($('view'), {
   draw,
-  down(p) {
+  grab: (p) => dims.grab(p), click: (p) => dims.click(p), overlay: (ctx) => dims.loupe(ctx),
+  down(p, e) {
+    if (dims.down(p, e)) return;
     S.drag = { a: p, b: p };
     if (isBrush()) {
       S.undo.push(encodeLabels(S.labels));
@@ -318,30 +325,43 @@ const view = new Viewer($('view'), {
     view.render();
   },
   move(p, e) {
+    if (dims.move(p, e)) return;
     if (!S.drag) return;
     if (isBrush()) { stamp(S.drag.b, p); S.drag.b = p; } else {
       S.drag.b = e.shiftKey && S.tool !== 'roi' ? (Math.abs(p[0] - S.drag.a[0]) > Math.abs(p[1] - S.drag.a[1]) ? [p[0], S.drag.a[1]] : [S.drag.a[0], p[1]]) : p;
     }
     view.render();
   },
-  up(p) {
+  up(p, e) {
+    if (dims.up(p, e)) return;
     const d = S.drag;
     S.drag = null;
     if (!d) return;
     if (isBrush()) { refresh(); return; }
     const l = line(d.a, d.b), len = Math.hypot(l.x2 - l.x1, l.y2 - l.y1);
     if (p === null) { view.render(); return; }
-    if (S.tool === 'caliper') { if (len < 1) S.calipers = []; else S.calipers.push(l); }
     if (len >= 3) {
       if (S.tool === 'scale') { S.scale = l; S.pixel = null; S.fromFile = false; popup('scaleMenu'); $('barLength').focus(); }
-      if (S.tool === 'angle') S.angle = Math.round(normalizeAngle((Math.atan2(l.y2 - l.y1, l.x2 - l.x1) * 180) / Math.PI) * 100) / 100;
+      if (S.tool === 'direction') S.angle = Math.round(normalizeAngle((Math.atan2(l.y2 - l.y1, l.x2 - l.x1) * 180) / Math.PI) * 100) / 100;
       if (S.tool === 'roi') S.roi = clampRoi({ x: Math.min(l.x1, l.x2), y: Math.min(l.y1, l.y2), w: Math.abs(l.x2 - l.x1) + 1, h: Math.abs(l.y2 - l.y1) + 1 }, S.img.w, S.img.h);
-      if (S.tool !== 'caliper') setTool('pan');
+      setTool('pan');
     }
     refresh();
   },
-  hover(p) { S.cursor = p; if (isBrush()) view.render(); },
+  hover(p, e) { S.cursor = p; dims.hover(p, e); if (isBrush()) view.render(); },
 });
+const dims = initDimensions({ $, S, view, pixelSize, segment, tag, copy, base });
+
+// ---------- what to measure ----------
+let mode = 'layers';
+function setMode(m) {
+  mode = m;
+  document.body.classList.toggle('dims', m === 'dims');
+  document.querySelectorAll('[data-mode]').forEach((b) => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-pressed', b.dataset.mode === m); });
+  setTool('pan');
+  if (S.img && m === 'dims') $('status').textContent = 'Choose on the left what to measure.';
+}
+document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
 $('view').addEventListener('pointerleave', () => { S.cursor = null; view.render(); });
 
 $('undo').onclick = undo;
@@ -357,15 +377,21 @@ $('zoomOut').onclick = () => view.zoomAt(1 / 1.4);
 $('fit').onclick = () => view.fit();
 for (const id of ['showLines', 'showGaps', 'showClasses', 'showStrokes']) $(id).onchange = () => view.render();
 
+const KEYS = {
+  layers: { a: 'A', b: 'B', x: 'ignore', e: 'erase', r: 'roi' },
+  dims: { d: 'distance', p: 'perpendicular', l: 'path', a: 'angle', o: 'circle', g: 'area' },
+};
 $('helpOpen').onclick = () => { $('help').showModal(); $('help').scrollTop = 0; };
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.querySelector('.popup:not([hidden])')) { popup(); return; }
   if (!S.img || $('help').open || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.code === 'Space' && e.target === $('view')) { view.space = true; e.preventDefault(); }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { undo(); e.preventDefault(); }
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-  const t = { a: 'A', b: 'B', x: 'ignore', e: 'erase', c: 'caliper', r: 'roi', s: 'scale', Escape: 'pan' }[e.key];
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { if (mode === 'dims' || S.tool === 'distance') dims.undo(); else undo(); e.preventDefault(); }
+  if (e.ctrlKey || e.metaKey || e.altKey || $('steps').disabled) return;
+  if (dims.key(e)) { e.preventDefault(); return; }
+  const t = { ...KEYS[mode], c: 'distance', s: 'scale', Escape: 'pan' }[e.key];
   if (t) setTool(t);
+  if (mode === 'dims') return;
   if (e.key === '[' || e.key === ']') { $('brush').value = +$('brush').value + (e.key === ']' ? 2 : -2); $('brush').oninput(); view.render(); }
 });
 addEventListener('keyup', (e) => { if (e.code === 'Space') view.space = false; });
@@ -426,33 +452,37 @@ function drawLayers(ctx, px, highlight) {
   ctx.globalAlpha = 1;
 }
 
-function draw(ctx, px) {
+/** The region, the direction and the result of the layer analysis. */
+function drawSetup(ctx, px) {
   const { img, roi } = S;
-  if (!img) return;
-  ctx.imageSmoothingEnabled = px > 0.5;
-  ctx.drawImage(img.canvas, -0.5, -0.5);
   ctx.fillStyle = '#0007';
   ctx.beginPath(); ctx.rect(-0.5, -0.5, img.w, img.h); ctx.rect(roi.x - 0.5, roi.y - 0.5, roi.w, roi.h); ctx.fill('evenodd');
   if (S.result) drawResult(ctx, px, S.hover);
   if ($('showStrokes').checked) ctx.drawImage(S.strokes, -0.5, -0.5);
   ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 1.5 * px; ctx.strokeRect(roi.x - 0.5, roi.y - 0.5, roi.w, roi.h);
+  if (S.result) return;
   // Direction guide, shown until there is a result to look at.
-  if (!S.result) {
-    const a = (S.angle * Math.PI) / 180, L = roi.w + roi.h;
-    ctx.save(); ctx.beginPath(); ctx.rect(roi.x, roi.y, roi.w, roi.h); ctx.clip(); ctx.setLineDash([8 * px, 6 * px]);
-    ctx.beginPath();
-    for (const f of [-0.25, 0, 0.25]) {
-      const o = f * Math.min(roi.w, roi.h), x = roi.x + roi.w / 2 - o * Math.sin(a), y = roi.y + roi.h / 2 + o * Math.cos(a);
-      ctx.moveTo(x - L * Math.cos(a), y - L * Math.sin(a)); ctx.lineTo(x + L * Math.cos(a), y + L * Math.sin(a));
-    }
-    ctx.stroke(); ctx.restore();
+  const a = (S.angle * Math.PI) / 180, L = roi.w + roi.h;
+  ctx.save(); ctx.beginPath(); ctx.rect(roi.x, roi.y, roi.w, roi.h); ctx.clip(); ctx.setLineDash([8 * px, 6 * px]);
+  ctx.beginPath();
+  for (const f of [-0.25, 0, 0.25]) {
+    const o = f * Math.min(roi.w, roi.h), x = roi.x + roi.w / 2 - o * Math.sin(a), y = roi.y + roi.h / 2 + o * Math.cos(a);
+    ctx.moveTo(x - L * Math.cos(a), y - L * Math.sin(a)); ctx.lineTo(x + L * Math.cos(a), y + L * Math.sin(a));
   }
+  ctx.stroke(); ctx.restore();
+}
+
+function draw(ctx, px) {
+  const { img } = S;
+  if (!img) return;
+  ctx.imageSmoothingEnabled = px > 0.5;
+  ctx.drawImage(img.canvas, -0.5, -0.5);
+  if (mode === 'layers') drawSetup(ctx, px);
   const p = pixelSize();
   if (S.scale) { segment(ctx, S.scale, '#7dff9b', px); if (p.unit !== 'px' && !S.pixel) tag(ctx, `${$('barLength').value} ${p.unit}`, S.scale.x1, Math.min(S.scale.y1, S.scale.y2) - 12 * px, px); }
-  const cal = S.drag && S.tool === 'caliper' ? [...S.calipers, line(S.drag.a, S.drag.b)] : S.calipers;
-  for (const l of cal) { segment(ctx, l, '#fff', px); tag(ctx, `${fmt(distance(l, p))} ${p.unit}`, (l.x1 + l.x2) / 2 + 8 * px, (l.y1 + l.y2) / 2, px); }
-  if (S.drag && ['scale', 'angle'].includes(S.tool)) segment(ctx, line(S.drag.a, S.drag.b), S.tool === 'scale' ? '#7dff9b' : '#ffd34d', px);
-  if (S.drag && S.tool === 'roi') { const { a, b } = S.drag; ctx.setLineDash([6 * px, 4 * px]); ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])); ctx.setLineDash([]); }
+  dims.draw(ctx, px);
+  if (S.drag && ['scale', 'direction'].includes(S.tool)) segment(ctx, line(S.drag.a, S.drag.b), S.tool === 'scale' ? '#7dff9b' : '#ffd34d', px);
+  if (S.drag && S.tool === 'roi') { const { a, b } = S.drag; ctx.setLineDash([6 * px, 4 * px]); ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 1.5 * px; ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])); ctx.setLineDash([]); }
   if (S.cursor && isBrush()) { ctx.beginPath(); ctx.arc(...S.cursor, Math.max(0.5, +$('brush').value / 2), 0, 7); ctx.strokeStyle = '#fff'; ctx.lineWidth = px; ctx.stroke(); }
 }
 
@@ -736,7 +766,8 @@ function refresh() {
   batch.rename(); gate();
   $('scaleOpen').textContent = p.unit === 'px' ? '⚠ Set scale' : `1 px = ${fmt(p.sx)} ${p.unit}`; $('scaleOpen').classList.toggle('stale', p.unit === 'px');
   if (S.result) showResults(); else showSummary();
+  dims.show();
   view.render();
 }
 for (const id of [...OPTION_IDS.filter((i) => !['barLength', 'unit', 'stretchY'].includes(i)), ...CHECK_IDS]) $(id).addEventListener('change', refresh);
-setTool('pan');
+setMode('layers');

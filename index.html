@@ -44,6 +44,7 @@
       </details>
     </div>
   </div>
+  <div id="modes" role="group" aria-label="What to measure"><button data-mode="layers" data-hint="Thickness of the layers of a stack, measured automatically">Layers</button><button data-mode="dims" data-hint="Distances, angles, circles and areas, measured by hand">Dimensions</button></div>
   <span class="grow"></span>
   <button id="saveProject" disabled>Save project</button>
   <button id="helpOpen">Help</button>
@@ -51,7 +52,7 @@
 
 <main>
   <aside id="left" aria-label="Steps">
-    <fieldset id="steps" disabled>
+    <fieldset id="steps" class="layer-only" disabled>
     <section>
       <h2>1. Region and direction <span class="q" tabindex="0" role="note" data-hint="An information bar printed below the image is left out if it is recognised. Check the yellow frame, and keep other printed text outside it as well. The dashed lines should run along the layers." aria-label="An information bar printed below the image is left out if it is recognised. Check the yellow frame, and keep other printed text outside it as well. The dashed lines should run along the layers.">?</span></h2>
       <div class="row">
@@ -59,10 +60,10 @@
         <button id="fullRoi">Whole image</button>
       </div>
       <div class="row">
-        <label for="angle">Layer angle</label>
+        <label for="angle">Angle</label>
         <input id="angle" type="number" min="-90" max="90" step="0.1" value="0"><span>°</span>
         <button id="autoAngle">Auto</button>
-        <button data-tool="angle">Draw</button>
+        <button data-tool="direction">Draw</button>
       </div>
     </section>
 
@@ -109,6 +110,25 @@
       <p id="batchError" class="error" role="alert"></p>
     </section>
     </fieldset>
+    <fieldset id="tools" class="dim-only" disabled>
+    <section>
+      <h2>Measure <span class="q" tabindex="0" role="note" data-hint="Click from point to point, or drag. A path ends with a double click or Enter, an area also with a click on its first point. Hold Shift for a horizontal or vertical line. Esc cancels." aria-label="Click from point to point, or drag. A path ends with a double click or Enter, an area also with a click on its first point. Hold Shift for a horizontal or vertical line. Esc cancels.">?</span></h2>
+      <div class="kinds">
+          <button data-tool="distance" title="Between two points (D)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16 16 4M1.5 13.5l5 5M13.5 1.5l5 5"/></svg>Distance</button>
+          <button data-tool="perpendicular" title="Shortest distance of a point from a line (P)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 16h16M10 3v13" /><path d="M10 12.5h3.5V16"/></svg>From line</button>
+          <button data-tool="path" title="Length along several points (L)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 15 7 6l5 7 6-9"/></svg>Path</button>
+          <button data-tool="angle" title="Between two lines from a common point (A)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M17 4 3 16h15M10 16a8 8 0 0 0-2-5"/></svg>Angle</button>
+          <button data-tool="circle" title="Diameter of the circle through three points (O)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M3 10h14"/></svg>Circle</button>
+          <button data-tool="area" title="Area inside an outline; its perimeter is in the CSV file (G)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 5 13 3l4 8-6 6-8-4z"/></svg>Area</button>
+      </div>
+      <div class="row"><label><input id="loupe" type="checkbox" checked> Magnifier beside the pointer</label></div>
+      <div class="row"><label><input id="showNames" type="checkbox"> Names in the image</label></div>
+    </section>
+    <section>
+      <h2>Correct <span class="q" tabindex="0" role="note" data-hint="Choose Move and click a measurement to select it, then drag its points. The arrow keys move the highlighted point by one pixel, with Shift by a tenth." aria-label="Choose Move and click a measurement to select it, then drag its points. The arrow keys move the highlighted point by one pixel, with Shift by a tenth.">?</span></h2>
+      <div class="row"><button id="dimUndo" disabled>Undo</button><button id="dimDelete" disabled>Delete</button><button id="dimClear" disabled>Delete all</button></div>
+    </section>
+    </fieldset>
   </aside>
 
   <div id="work">
@@ -122,24 +142,26 @@
       <canvas id="view" tabindex="0" aria-label="Image view"></canvas>
       <div id="drop"><p>Drop or paste an image here, or press <b>Open</b>.<br><small>PNG, JPEG and TIFF. Files stay on your computer.</small></p></div>
       <div id="toolbar" hidden>
-        <button data-tool="pan" title="Move the image (hold Space)">Move</button>
-        <button data-tool="caliper" title="Measure a single distance">Caliper</button>
+        <button data-tool="pan" title="Move the image (hold Space), or click a measurement to select it">Move</button>
+        <button data-tool="distance" class="layer-only" title="Measure a single distance">Caliper</button>
         <span class="sep"></span>
         <button id="zoomOut" title="Zoom out" aria-label="Zoom out">−</button>
         <button id="fit" title="Fit to window">Fit</button>
         <button id="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
-        <span id="resultLayers" class="group" hidden><span class="sep"></span>
+        <span id="resultLayers" class="group layer-only" hidden><span class="sep"></span>
           <label><input id="showLines" type="checkbox" checked> Lines</label>
           <label><input id="showGaps" type="checkbox" checked> Interruptions</label>
           <label><input id="showClasses" type="checkbox"> Phases</label></span>
-        <span id="strokeLayer" class="group" hidden><span class="sep"></span>
+        <span id="dimLayer" class="group layer-only" hidden><span class="sep"></span>
+          <label><input id="showDims" type="checkbox" checked> Dimensions</label></span>
+        <span id="strokeLayer" class="group layer-only" hidden><span class="sep"></span>
           <label><input id="showStrokes" type="checkbox" checked> Strokes</label></span>
       </div>
       <div id="status" aria-live="polite"></div>
     </div>
 
-    <button id="detailBar" aria-expanded="false" aria-controls="panels" hidden></button>
-    <div id="panels" hidden>
+    <button id="detailBar" class="layer-only" aria-expanded="false" aria-controls="panels" hidden></button>
+    <div id="panels" class="layer-only" hidden>
     <section id="results" hidden aria-label="Results">
       <div class="bar">
         <h2>Results</h2>
@@ -178,6 +200,13 @@
   <aside id="side" aria-label="Summary" hidden>
     <div class="bar"><h2>Summary</h2><span class="grow"></span><button id="sideToggle" aria-controls="sideBody"></button></div>
     <div id="sideBody">
+      <div class="dim-only">
+        <p id="dimNote" class="info"></p>
+        <div class="row"><button id="dimCopy" disabled>Copy as table</button><button id="dimCsv" disabled>CSV</button><button id="dimPng" disabled>Annotated PNG</button></div>
+        <div id="dimCards"></div>
+        <ul id="dimList"></ul>
+      </div>
+      <div class="layer-only">
     <div id="tabs" role="group" aria-label="Results to show" hidden><button data-panel="results">Current image</button><button data-panel="batch">Several images</button></div>
       <p id="stale" class="stale" hidden>⚠ Settings changed since this analysis. Analyze again to update.</p>
       <p id="noResult" class="hint">No results yet. Set the region on the left and press <i>Analyze</i>.</p>
@@ -187,6 +216,7 @@
         <button id="copySummary">Copy as table</button>
       </div>
       <ul id="warnings" class="info"></ul>
+      </div>
     </div>
   </aside>
 </main>
@@ -205,7 +235,8 @@
   <div class="row end"><button value="">Cancel</button><button id="batchStart" class="primary" value="start">Start</button></div>
 </form></dialog>
 <dialog id="help" aria-labelledby="helpTitle"><form method="dialog"><h2 id="helpTitle">How to use CrossRuler</h2><button>Close</button></form>
-  <h3>Steps</h3>
+  <p>Open an image, set its scale, then choose at the top what to measure: <i>Layers</i> measures the thickness of stacked layers automatically, <i>Dimensions</i> measures distances, angles, circles and areas by hand. Both keep their results when you switch.</p>
+  <h3>Layers</h3>
   <ol>
     <li><b>Open</b> an image, or drop or paste it. It never leaves your computer.</li>
     <li><b>Scale</b>, at the top. Check that the green line covers the printed scale bar, then enter the length and unit printed next to it. Printed text is not read automatically. If the image file states the pixel size, no length is needed.</li>
@@ -222,21 +253,30 @@
     <li>If they are confused, open <i>If the phases are confused</i>, choose <i>Paint A</i> and draw a few short strokes inside layers of phase A. Do the same with <i>Paint B</i> for phase B, then analyze again. The strokes are examples to learn from, so there is no need to fill whole layers.</li>
   </ol>
   <p><i>Exclude defects</i> paints over areas to leave out of the measurement. The brush size, <i>Erase</i> and <i>Undo</i> appear while you paint. The two names can be changed; they appear in the results and in the CSV files.</p>
+  <h3>Dimensions</h3>
+  <ol>
+    <li>Choose what to measure on the left. Click from point to point, or drag. The magnifier helps to hit an edge exactly.</li>
+    <li>A path ends with a double click or Enter, an area also with a click on its first point. Shift keeps a line horizontal or vertical, Backspace takes back the last point, and Esc cancels.</li>
+    <li>To correct a measurement, choose <i>Move</i>, click it and drag its points, or use the arrow keys.</li>
+    <li>The list on the right shows every value, with mean and standard deviation of each kind. The names can be changed.</li>
+  </ol>
   <h3>Buttons above the image</h3>
   <dl>
-    <dt>Move</dt><dd>Drag the image to see another part of it. This is the normal state, in which nothing is drawn.</dd>
-    <dt>Caliper</dt><dd>Drag between two points to measure that distance by hand, for example to check a result. It does not change the analysis. Click without dragging to remove these lines.</dd>
+    <dt>Move</dt><dd>Drag the image to see another part of it. This is the normal state. Click a measurement made by hand to select it, then drag its points.</dd>
+    <dt>Caliper</dt><dd>Measure a distance by hand, for example to check a result. It does not change the analysis. The measurement is also listed under <i>Dimensions</i>.</dd>
     <dt>− and +</dt><dd>Zoom out and in. The mouse wheel does the same.</dd>
     <dt>Fit</dt><dd>Show the whole image again.</dd>
-    <dt>Lines, Interruptions, Phases, Strokes</dt><dd>Show or hide what is drawn over the image. The results stay the same. The first three appear after the analysis, the last one when there are strokes.</dd>
+    <dt>Lines, Interruptions, Phases, Dimensions, Strokes</dt><dd>Show or hide what is drawn over the image. The results stay the same. Each appears once there is something to show.</dd>
   </dl>
   <h3>Keys</h3>
   <dl>
     <dt translate="no">A, B, X, E</dt><dd>Paint A, paint B, exclude, erase</dd>
     <dt translate="no">[ ]</dt><dd>Brush size</dd>
     <dt translate="no">S, R, C</dt><dd>Scale line, region, caliper</dd>
-    <dt translate="no">Esc</dt><dd>Back to Move</dd>
-    <dt translate="no">Ctrl+Z</dt><dd>Undo the last stroke</dd>
+    <dt translate="no">D, P, L, A, O, G</dt><dd>Under <i>Dimensions</i>: distance, distance from a line, path, angle, circle, area</dd>
+    <dt>Arrows, Delete</dt><dd>Move the highlighted point of the selected measurement (Shift: by a tenth of a pixel), delete the measurement</dd>
+    <dt translate="no">Esc</dt><dd>Cancel the measurement being drawn, clear the selection, then back to Move</dd>
+    <dt translate="no">Ctrl+Z</dt><dd>Undo the last stroke or, under <i>Dimensions</i> and with the caliper, the last change of a measurement</dd>
   </dl>
 </dialog>
 <dialog id="preview" aria-label="Measured image"><form method="dialog"><span id="previewName" translate="no"></span><span class="grow"></span><button id="previewBack" type="button">Previous</button><button id="previewNext" type="button">Next</button><button id="previewCheck" type="button">Check</button><button>Close</button></form><img id="previewImg" alt=""></dialog>

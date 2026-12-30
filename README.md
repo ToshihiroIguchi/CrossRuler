@@ -14,7 +14,8 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 - Reports the thickness distribution of each phase as a histogram and a normal probability plot, statistics per layer, interface roughness and layer continuity.
 - Measures how much of each layer is interrupted, and how much of that is void or filled by something else.
 - Measures several images in one go and combines the results.
-- Exports CSV tables, an annotated image and a project file that can be reopened later.
+- Measures distances, angles, circle diameters and areas by hand.
+- Exports CSV tables, annotated images and a project file that can be reopened later.
 
 ## Run it yourself
 
@@ -53,42 +54,75 @@ Any other static web server works as well, as long as it sends `.js` files as Ja
 
 ## Use it
 
-*Help* in the app shows a short version of this section.
+*Help* in the app shows a short version of this section. Pointing at a **?** explains the part beside it.
 
-1. **Image.** Open a file, drop it on the page or paste it.
-2. **Scale.** Check that the green line covers the scale bar (for a row of ticks, from the first tick to the last), then enter the length printed next to it. If the wrong bar was found, press *Find scale bar* again or draw the line yourself. If the file states the pixel size, no length is needed; the page then says how long the green line would be. If you enter the printed length, it is only compared with this. If the two differ clearly, either the green line marks something else or the file states a wrong size. To use the scale bar instead of the file, clear *Pixel size* under *Pixel size and tilt*, or draw the scale line yourself.
-3. **Region and direction.** Select the area to measure, without printed text or surroundings. An information bar at the bottom edge (magnification, voltage and so on) is recognised and left out at the start, whatever its scale bar looks like; its text is not read. Check that the yellow frame ends above it. The dashed lines must run along the layers.
-4. **Phases.** Press *Analyze* first without strokes. If the phases are confused, open *If the phases are confused*, paint a few short strokes inside layers of both phases and analyze again. *Exclude defects* removes defects from the measurement.
-5. **Results.** Turn on *Phases* and *Lines* above the image to check the measurement by eye. Clear the box of any layer that should not count. Outermost layers that are much thicker than the others are left out at first; tick their box to include them. The same holds for surroundings of the stack that end without a visible interface; a warning then asks you to check the layers beside them. Layers of other materials beside the stack, such as a cover, are left out as well; those that lie completely inside the region are listed under the phase that alternates with their neighbour.
+First open an image and set its scale with the buttons at the top. Then choose what to measure there: **Layers** (thickness of stacked layers, automatically) or **Dimensions** (by hand). Both keep their results when you switch.
 
-Interruptions are marked with bars along the layer: magenta for voids, yellow where something else fills the gap, white if unclear. If voids are not recognised, open *Settings* and enter the grey level (0 to 255) below which something is a void. *Interruptions CSV* lists every one with its length and position.
+- **Open.** Press *Open*, or drop the file on the page or paste it. The **▾** beside *Open* has sample images.
+- **Scale.** The button shows *⚠ Set scale* until the scale is known, then the size of one pixel. Press it and check that the green line covers the scale bar (for a row of ticks, from the first tick to the last), then enter the length and unit printed next to it. If the wrong bar was found, press *Find scale bar* again or *Draw scale line* yourself. If the file states the pixel size, no length is needed; the page then says how long the green line would be. If you enter the printed length, it is only compared with this. If the two differ clearly, either the green line marks something else or the file states a wrong size. To use the scale bar instead of the file, clear *Pixel size* under *Pixel size and tilt*, or draw the scale line yourself.
+
+### Layers
+
+1. **Region and direction.** Select the area to measure, without printed text or surroundings. An information bar at the bottom edge (magnification, voltage and so on) is recognised and left out at the start, whatever its scale bar looks like; its text is not read. Check that the yellow frame ends above it. The dashed lines must run along the layers.
+2. **Phases.** Press *Analyze* first without strokes. If the phases are confused, open *If the phases are confused*, paint a few short strokes inside layers of both phases and analyze again. *Exclude defects* removes defects from the measurement.
+3. **Analyze.** The summary at the right shows the mean ± SD of all measurements of each phase, and the warnings; *Copy as table* copies the values. It can be folded away. Turn on *Phases* and *Lines* above the image to check the measurement by eye.
+4. **More images.** See [Several images](#several-images).
+
+*Details* below the image, folded away at first, has the distributions, the single layers and the CSV and PNG files. Clear the box of any layer there that should not count. Outermost layers that are much thicker than the others are left out at first; tick their box to include them. The same holds for surroundings of the stack that end without a visible interface; a warning then asks you to check the layers beside them. Layers of other materials beside the stack, such as a cover, are left out as well; those that lie completely inside the region are listed under the phase that alternates with their neighbour.
+
+Interruptions are marked with bars along the layer: magenta for voids, yellow where something else fills the gap, white if unclear. If voids are not recognised, open *Settings* and enter the grey level (0 to 255) below which something is a void. *Interruptions CSV* in *Details* lists every one with its length and position.
 
 ### Images with drawn lines
 
-If a grey image has coloured lines drawn along the interfaces, the layers are measured between the centres of these lines. There is nothing to set; the text above the results says so when it happens. The colours may differ from line to line, and short gaps in a line do not matter. Both sides of a layer need a line. Where a layer is interrupted, leave out both of its lines. Black, white and grey lines are not recognised. Other coloured marks, such as text and arrows, are ignored.
+If a grey image has coloured lines drawn along the interfaces, the layers are measured between the centres of these lines. There is nothing to set; the notes in *Details* say so when it happens. The colours may differ from line to line, and short gaps in a line do not matter. Both sides of a layer need a line. Where a layer is interrupted, leave out both of its lines. Black, white and grey lines are not recognised. Other coloured marks, such as text and arrows, are ignored.
 
 ### Several images
 
-1. **Open.** Open or drop all images at once. The first one is shown for the setup, and the others wait. Images can also be chosen later in step 6, or dropped while an image is open.
+1. **Open.** Open or drop all images at once. The first one is shown for the setup, and the others wait. Images can also be chosen later under *4. More images*, or dropped while an image is open.
 2. **Set up.** Set up and analyze this image as described above. Its region, settings and learned phases are applied to every image.
-3. **Start.** Press *Measure … chosen images* above the results or in step 6. A summary shows the setup and possible problems before anything starts. The image used for the setup counts only if it is among the chosen ones.
-4. **Check.** The heading tells how many images may have been measured wrongly; *Show only images to check* lists just these. Click a picture to see the measurement lines, and use the arrow keys to go through the images. *Check* opens an image, so that you can correct its region, angle, scale, strokes or layers and analyze it again. *Use this result* puts it into the list, and the other images stay as they are.
+3. **Start.** Press *Measure … chosen images* under *4. More images*. A window shows the setup and possible problems before anything starts. The image used for the setup counts only if it is among the chosen ones.
+4. **Check.** *Details* shows every image. Its heading tells how many images may have been measured wrongly; *Show only images to check* lists just these. Click a picture to see the measurement lines, and use the arrow keys to go through the images. *Check* opens an image, so that you can correct its region, angle, scale, strokes or layers and analyze it again. *Use this result* puts it into the list, and the other images stay as they are.
 
-- **Scale.** *Same as the current image* suits images taken at one magnification. With *read from each image*, the pixel size comes from the file or from its scale bar, which must stand for the length entered in step 2.
+- **Scale.** *Same as the current image* suits images taken at one magnification. With *read from each image*, the pixel size comes from the file or from its scale bar, which must stand for the length entered for the scale.
 - **Notes.** Those marked ⚠ say that the result may be wrong, with the most serious one first; the others only explain it.
 - **Left out at first.** Images of low reliability, and images whose file or scale bar contradicts the scale used, do not count until you tick their box or correct them with *Check*.
-- **Layers.** Thick outermost layers and surroundings of the stack are left out unless you clear the box above the table. In images checked by hand, the layers chosen there count instead.
-- **Output.** *Images CSV* has one row per image and phase, *Layers CSV* one row per layer, and *All measurements CSV* every single value.
+- **Layers.** Thick outermost layers and surroundings of the stack are left out unless you clear the box in *Details*. In images checked by hand, the layers chosen there count instead.
+- **Output.** In *Details*, *Images CSV* has one row per image and phase, *Layers CSV* one row per layer, and *All measurements CSV* every single value.
 
 *Exclude defects* strokes apply only to the image they were painted on. Results are not stored: save the CSV files before you close the page or measure other images.
 
+### Dimensions
+
+Choose a tool on the left. Click from point to point, or drag. A magnifier beside the pointer helps to hit an edge.
+
+| Tool | Points |
+|---|---|
+| Distance | Two points. |
+| From line | Two points on a line, then the point. Gives the shortest distance from the endless line. |
+| Path | Any number; double click or Enter ends it. |
+| Angle | A point on one line, the corner, a point on the other line. |
+| Circle | Three points on the circle. Gives the diameter. |
+| Area | Around the outline; click the first point again, double click or press Enter. The CSV file also has the perimeter. |
+
+- **While placing.** Shift keeps a line horizontal or vertical, Backspace takes back the last point, Esc cancels.
+- **Correct.** Choose *Move*, click a measurement and drag its points, or move the highlighted point with the arrow keys. *Delete* removes it, *Undo* or Ctrl+Z takes back a change.
+- **Results.** The list at the right shows every value; names can be changed. Above it are the mean ± SD of each kind. *Copy as table*, *CSV* and *Annotated PNG* save them, and *Save project* keeps them with the image.
+
+Values use the *Vertical stretch* too. Without a scale, lengths are in pixels. The *Caliper* above the image in *Layers* adds a distance to the same list. Several images are measured with *Layers* only.
+
+### Keys
+
 | Key | Action |
 |---|---|
-| A, B, X, E | Paint A, paint B, exclude, erase |
-| [ and ] | Brush size |
-| S, R, C | Scale line, region, caliper |
+| A, B, X, E | *Layers:* paint A, paint B, exclude, erase |
+| [ and ] | *Layers:* brush size |
+| S, C | Scale line, distance (caliper) |
+| R | *Layers:* region |
+| D, P, L, A, O, G | *Dimensions:* distance, from line, path, angle, circle, area |
+| Arrows, Delete | Move the highlighted point (Shift: a tenth of a pixel), delete the measurement |
+| Esc | Cancel or deselect, then back to *Move* |
 | Space + drag, wheel | Move, zoom |
-| Ctrl+Z | Undo stroke |
+| Ctrl+Z | Undo the last stroke; in *Dimensions* or with the caliper, the last change of the measurements |
 
 ## Accuracy
 
