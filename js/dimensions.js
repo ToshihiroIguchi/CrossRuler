@@ -232,7 +232,9 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     for (const id of ['dimClear', 'dimCopy', 'dimCsv', 'dimPng']) $(id).disabled = !list.length;
     $('dimLayer').hidden = !list.length;
     mark();
-    $('dimList').querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+    // Scroll the summary only: in a narrow window the page itself would scroll, moving the image away from the pointer.
+    const row = $('dimList').querySelector('.on')?.getBoundingClientRect(), side = $('side'), box = side.getBoundingClientRect();
+    if (row) side.scrollTop += row.bottom > box.bottom ? row.bottom - box.bottom : Math.min(0, row.top - box.top);
     view.render();
   }
 
