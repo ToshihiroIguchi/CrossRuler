@@ -51,24 +51,49 @@ let editing = null;
 function gate() {
   const checking = !!editing, stale = !S.result || signature() !== S.result.signature;
   $('run').disabled = S.busy;
-  for (const id of ['open', 'sample']) $(id).disabled = checking;
-  for (const id of ['batchOpen', 'moreImages', 'batchStart']) $(id).disabled = S.busy || checking;
+  for (const id of ['open', 'samples']) $(id).disabled = checking;
+  for (const id of ['batchOpen', 'batchStart']) $(id).disabled = S.busy || checking;
   document.querySelectorAll('.check').forEach((b) => { b.disabled = S.busy || checking; });
   $('editSave').disabled = S.busy || stale; $('editCancel').disabled = S.busy;
 }
 function setBusy(v) { S.busy = v; gate(); }
 
 /** Show the results of the current image or those of several images; the other ones stay a click away. */
-let panel = 'results';
+let panel = 'results', details = false;
 function showPanel(name = panel) {
-  const has = { results: !!S.result, batch: batch.size() > 0 && !editing };
+  const has = { results: !!S.result, batch: batch.size() > 0 && !editing }, any = has.results || has.batch;
   panel = has[name] || !has[name === 'batch' ? 'results' : 'batch'] ? name : name === 'batch' ? 'results' : 'batch';
   for (const id of ['results', 'batch']) $(id).hidden = !has[id] || panel !== id;
+  $('panels').hidden = !any || !details; $('detailBar').hidden = !any;
+  $('detailBar').textContent = `${details ? '▾' : '▸'} Details${details ? '' : panel === 'batch' ? ': each image, distributions, files to save' : ': distributions, single layers, files to save'}`;
+  $('detailBar').setAttribute('aria-expanded', details);
   $('tabs').hidden = !has.results || !has.batch;
   document.querySelectorAll('[data-panel]').forEach((b) => { b.classList.toggle('on', b.dataset.panel === panel); b.setAttribute('aria-pressed', b.dataset.panel === panel); });
-  $('work').classList.toggle('batch', !$('batch').hidden);
+  $('work').classList.toggle('batch', details && !$('batch').hidden);
+  $('side').hidden = !S.img; $('noResult').hidden = any;
+  showSummary();
 }
 document.querySelectorAll('[data-panel]').forEach((b) => { b.onclick = () => { showPanel(b.dataset.panel); $('panels').scrollTop = 0; }; });
+$('detailBar').onclick = () => { details = !details; showPanel(); };
+function foldSide(folded) {
+  $('side').classList.toggle('folded', folded); $('sideBody').hidden = folded;
+  const text = folded ? 'Show the summary' : 'Hide the summary';
+  $('sideToggle').textContent = folded ? '«' : '»'; $('sideToggle').title = text;
+  $('sideToggle').setAttribute('aria-label', text); $('sideToggle').setAttribute('aria-expanded', !folded);
+}
+$('sideToggle').onclick = () => foldSide(!$('side').classList.contains('folded'));
+foldSide(false);
+
+// ---------- menus of the header ----------
+/** Open one of the menus, or close all of them. */
+function popup(id = null) {
+  document.querySelectorAll('[data-popup]').forEach((b) => { const on = b.dataset.popup === id; $(b.dataset.popup).hidden = !on; b.setAttribute('aria-expanded', on); });
+}
+document.querySelectorAll('[data-popup]').forEach((b) => { b.onclick = () => popup($(b.dataset.popup).hidden ? b.dataset.popup : null); });
+addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.pop')) popup(); }, true);
+/** The scale and the steps can be used once an image is loaded completely. */
+function ready(v) { $('steps').disabled = $('scaleOpen').disabled = !v; if (!v) popup(); }
+document.querySelectorAll('[data-hint]').forEach((n) => hint(n, n.dataset.hint));
 
 /** Read a file. `rgba` and `chroma`, the colours and how strong they are, are null for grey images. */
 async function decode(blob) {
@@ -97,7 +122,7 @@ async function setImage({ gray, rgba = null, chroma = null, width: w, height: h,
     roi: { x: 0, y: 0, w, h }, angle: 0, result: null, excluded: new Set(), hover: null, drag: null,
   });
   $('fileName').translate = false; $('fileName').textContent = `${name} · ${w} × ${h} px`;
-  $('error').textContent = ''; $('drop').hidden = true; $('toolbar').hidden = false; $('steps').disabled = true; $('saveProject').disabled = false;
+  $('error').textContent = ''; $('drop').hidden = true; $('toolbar').hidden = false; ready(false); $('saveProject').disabled = false;
   showPanel('results'); $('barLength').value = ''; $('pixelSize').value = ''; $('stretchY').value = 1;
   view.setImage(w, h);
   await ask('image', { gray, chroma, w, h });
@@ -117,7 +142,7 @@ async function setImage({ gray, rgba = null, chroma = null, width: w, height: h,
     if (token !== loading) return;
     S.angle = angle;
   }
-  $('steps').disabled = false; // only now are the scale, region and angle settled
+  ready(true); // only now are the scale, region and angle settled
   setTool('pan');
   refresh();
 }
@@ -175,11 +200,10 @@ async function openFiles(files) {
   if (files.length < 2) { openFile(first); return; }
   batch.choose(images);
   await openFile(first);
-  if (S.img) $('status').textContent = `Set up and analyze this image first. Then measure all ${images.length} chosen images in step 6.`;
+  if (S.img) $('status').textContent = `Set up and analyze this image first. Then measure all ${images.length} chosen images in step 4.`;
 }
-$('sample').onchange = async (e) => {
-  const v = e.target.value;
-  e.target.value = '';
+async function openSample(v) {
+  popup(); $('error').textContent = '';
   try {
     if (v === 'nacre') {
       const r = await fetch('samples/nacre.jpg');
@@ -192,7 +216,8 @@ $('sample').onchange = async (e) => {
       await setImage({ ...s, text: '' }, 'synthetic stack');
     }
   } catch (err) { fail(err); }
-};
+}
+document.querySelectorAll('[data-sample]').forEach((b) => { b.onclick = () => openSample(b.dataset.sample); });
 addEventListener('dragover', (e) => { e.preventDefault(); $('stage').classList.add('over'); });
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('stage').classList.remove('over'); });
 addEventListener('drop', (e) => {
@@ -228,6 +253,7 @@ for (const id of ['barLength', 'unit', 'stretchY']) {
     refresh();
   };
 }
+for (const id of ['barLength', 'pixelSize']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { $(id).blur(); popup(); } });
 $('pixelSize').onchange = () => { S.pixel = +$('pixelSize').value > 0 ? +$('pixelSize').value : null; S.fromFile = false; refresh(); };
 
 // ---------- region and angle ----------
@@ -246,6 +272,7 @@ function setTool(t) {
   document.querySelectorAll('[data-tool]').forEach((b) => { b.classList.toggle('on', b.dataset.tool === t); b.setAttribute('aria-pressed', b.dataset.tool === t); });
   $('view').style.cursor = t === 'pan' ? 'grab' : 'crosshair';
   $('status').textContent = HELP[t];
+  if (t === 'scale') popup(); // the menu would cover the image; it comes back when the line is drawn
   if (t === 'A' || t === 'B') $('paint').open = true; // also when chosen by key
   showBrush(); view.render();
 }
@@ -306,7 +333,7 @@ const view = new Viewer($('view'), {
     if (p === null) { view.render(); return; }
     if (S.tool === 'caliper') { if (len < 1) S.calipers = []; else S.calipers.push(l); }
     if (len >= 3) {
-      if (S.tool === 'scale') { S.scale = l; S.pixel = null; S.fromFile = false; $('barLength').focus(); }
+      if (S.tool === 'scale') { S.scale = l; S.pixel = null; S.fromFile = false; popup('scaleMenu'); $('barLength').focus(); }
       if (S.tool === 'angle') S.angle = Math.round(normalizeAngle((Math.atan2(l.y2 - l.y1, l.x2 - l.x1) * 180) / Math.PI) * 100) / 100;
       if (S.tool === 'roi') S.roi = clampRoi({ x: Math.min(l.x1, l.x2), y: Math.min(l.y1, l.y2), w: Math.abs(l.x2 - l.x1) + 1, h: Math.abs(l.y2 - l.y1) + 1 }, S.img.w, S.img.h);
       if (S.tool !== 'caliper') setTool('pan');
@@ -332,6 +359,7 @@ for (const id of ['showLines', 'showGaps', 'showClasses', 'showStrokes']) $(id).
 
 $('helpOpen').onclick = () => { $('help').showModal(); $('help').scrollTop = 0; };
 addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.querySelector('.popup:not([hidden])')) { popup(); return; }
   if (!S.img || $('help').open || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.code === 'Space' && e.target === $('view')) { view.space = true; e.preventDefault(); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { undo(); e.preventDefault(); }
@@ -515,7 +543,7 @@ function showResults() {
   hint(ths[9], 'Interrupted share of the layer between its ends'); hint(ths[10], 'Share of the interrupted length that is void');
 
   const r = S.result, notes = [r.drawn === 'used' ? 'Measured between the coloured lines in the image. Their centres are taken as the interfaces.' : r.trained ? 'Phases learned from your strokes.' : r.reused ? 'Phases learned from the strokes on the reference image.' : 'Phases separated automatically by brightness.'];
-  if (unit === 'px') notes.push('No scale is set, so lengths are in pixels.');
+  if (unit === 'px') notes.push('⚠ No scale is set, so lengths are in pixels.');
   if (r.drawn === 'removed') notes.push('Coloured marks in the region were ignored, because they do not outline the layers. The layers were measured by brightness.');
   if (r.blurSigma) {
     notes.push(`Image blur: ${fmt(r.blurSigma, 2)} px (Gaussian σ).`);
@@ -549,7 +577,34 @@ function showResults() {
   const odd = unusualLayers(layers.filter((l) => !S.excluded.has(l.id) || S.outer.includes(l.id)), S.outer).filter((id) => !S.excluded.has(id));
   if (odd.length) notes.push(`⚠ Unusual thickness: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ', …' : ''}. Clear the box in the layer table if this is not part of the stack.`);
   if (r.fragments) notes.push(`${r.fragments} short layer fragments were left out.${r.fragments > layers.length ? ' Try more smoothing along the layers in Settings, or paint strokes.' : ''}`);
-  $('notes').textContent = notes.join(' ');
+  $('notes').textContent = notes.filter((n) => !n.startsWith('⚠')).join(' ');
+  S.summary = { unit, warnings: notes.filter((n) => n.startsWith('⚠')), phases: ['A', 'B'].map((p) => {
+    const all = layers.filter((l) => l.phase === p), ls = all.filter((l) => used.includes(l)), { n, mean, sd } = summarize(ls.flatMap((l) => l.values));
+    return { phase: p, layers: ls.length, left: all.length - ls.length, n, mean, sd };
+  }) };
+  showSummary();
+}
+
+/** Mean and standard deviation beside the image, of the current image or of all images of the batch. */
+function showSummary() {
+  const s = panel === 'batch' ? batch.summary() : S.result && S.summary, nm = names(), many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  $('summaryBox').hidden = !s; $('stale').hidden = panel === 'batch' || !S.result || signature() === S.result.signature;
+  $('cards').replaceChildren(...(s ? s.phases.map((c) => el('div', { class: 'card' },
+    el('span', {}, el('i', { class: `dot ${c.phase.toLowerCase()}` }), nm[c.phase]),
+    el('b', { translate: 'no' }, c.n ? `${fmt(c.mean)} ± ${fmt(c.sd, 3)} ${s.unit}` : '–'),
+    el('span', { class: 'hint' }, `${c.images === undefined ? '' : `${many(c.images, 'image')} · `}${many(c.layers, 'layer')} · ${many(c.n, 'measurement')}${c.left ? ` · ${c.left} left out` : ''}`))) : []));
+  $('warnings').replaceChildren(...(s?.warnings ?? []).map((w) => el('li', {}, w)));
+}
+$('copySummary').onclick = async () => {
+  const s = panel === 'batch' ? batch.summary() : S.summary, nm = names(), number = (x) => (Number.isFinite(x) ? String(+x.toPrecision(6)) : '');
+  const rows = [['Phase', `Mean (${s.unit})`, `SD (${s.unit})`, 'Layers', 'Measurements'], ...s.phases.map((c) => [nm[c.phase], number(c.mean), number(c.sd), c.layers, c.n])];
+  copy($('copySummary'), rows);
+};
+/** Put a table on the clipboard, in the form that spreadsheets take over as cells. */
+async function copy(button, rows) {
+  const text = button.dataset.text ??= button.textContent;
+  try { await navigator.clipboard.writeText(rows.map((r) => r.join('\t')).join('\n')); button.textContent = 'Copied'; } catch { button.textContent = 'Copying is not allowed here'; }
+  setTimeout(() => { button.textContent = text; }, 1500);
 }
 function highlight(id) { if (S.hover !== id) { S.hover = id; view.render(); } }
 
@@ -579,7 +634,7 @@ $('png').onclick = async () => {
 
 const batch = initBatch({
   $, ask, decode, names, drawLines, drawGaps,
-  busy: { get: () => S.busy, set: setBusy }, gate, check, show: () => showPanel('batch'),
+  busy: { get: () => S.busy, set: setBusy }, gate, check, show: () => { details = true; showPanel('batch'); }, changed: () => { if (panel === 'batch') showSummary(); },
   /** Whether the current image has a result that belongs to its present settings. */
   analyzed: () => !!S.result && signature() === S.result.signature,
   setup() {
@@ -638,7 +693,7 @@ async function leave() {
 $('editCancel').onclick = async () => { const { it } = editing; await leave(); batch.reveal(it); };
 $('editSave').onclick = async () => {
   const { it, s } = editing, p = pixelSize(), { unit } = s.scaling, stretchY = p.sy / p.sx;
-  if (unit !== 'px' && p.unit === 'px') { fail(new Error('Set the scale of this image first (step 2).')); return; }
+  if (unit !== 'px' && p.unit === 'px') { fail(new Error('Set the scale of this image first.')); popup('scaleMenu'); $('barLength').focus(); return; }
   const pixel = unit === 'px' ? 1 : (p.sx * UNITS[p.unit]) / UNITS[unit], { img, roi, angle } = S;
   const result = itemResult(S.result, { roi, angle, pixel, stretchY, bar: unit === 'px' ? null : S.scale, warnings: legendNotes(img, roi) });
   const own = { roi, angle, scale: S.scale, pixel: S.pixel, labels: encodeLabels(S.labels), options: fieldValues(), excluded: new Set(S.excluded) };
@@ -679,7 +734,8 @@ function refresh() {
   if (has[1] || has[2] || has[3]) for (let i = 0; i < S.labels.length; i++) if (S.labels[i]) hash = (Math.imul(hash, 31) + i * 4 + S.labels[i]) | 0;
   labelVersion = hash;
   batch.rename(); gate();
-  if (S.result) { $('stale').hidden = signature() === S.result.signature; showResults(); }
+  $('scaleOpen').textContent = p.unit === 'px' ? '⚠ Set scale' : `1 px = ${fmt(p.sx)} ${p.unit}`; $('scaleOpen').classList.toggle('stale', p.unit === 'px');
+  if (S.result) showResults(); else showSummary();
   view.render();
 }
 for (const id of [...OPTION_IDS.filter((i) => !['barLength', 'unit', 'stretchY'].includes(i)), ...CHECK_IDS]) $(id).addEventListener('change', refresh);

@@ -11,14 +11,18 @@ export function el(tag, attrs = {}, ...children) {
 }
 
 const tip = () => document.getElementById('tip');
+/** Show a text beside the pointer, or beside the element when it is reached with the keyboard. */
 export function hint(node, text) {
-  node.addEventListener('pointermove', (e) => {
+  const show = (x, y, below) => {
     const t = tip();
     t.textContent = text; t.hidden = false;
-    t.style.left = `${Math.min(innerWidth - t.offsetWidth - 8, e.clientX + 12)}px`;
-    t.style.top = `${Math.max(4, e.clientY - t.offsetHeight - 10)}px`;
-  });
-  node.addEventListener('pointerleave', () => { tip().hidden = true; });
+    const top = y - t.offsetHeight - 10;
+    t.style.left = `${Math.max(4, Math.min(innerWidth - t.offsetWidth - 8, x + 12))}px`;
+    t.style.top = `${top >= 4 ? top : below + 18}px`;
+  }, hide = () => { tip().hidden = true; };
+  node.addEventListener('pointermove', (e) => show(e.clientX, e.clientY, e.clientY));
+  node.addEventListener('focus', () => { if (node.matches(':focus-visible')) { const r = node.getBoundingClientRect(); show(r.left, r.top, r.bottom - 10); } });
+  for (const e of ['pointerleave', 'pointerdown', 'blur']) node.addEventListener(e, hide);
   return node;
 }
 

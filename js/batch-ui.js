@@ -7,12 +7,12 @@ import { csv, download, gapCells, gapColumns } from './export.js';
 
 /**
  * `busy` is shared with the analysis of the current image, `gate` updates what can be used, `check(item, setup)` opens an
- * image to correct it, `show` brings the panel up, and `analyzed` tells whether the current image was tried out.
+ * image to correct it, `show` brings the panel up, `changed` is called after every update of it, and `analyzed` tells whether the current image was tried out.
  */
-export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, gate, check, show: showPanel, analyzed, setup }) {
+export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, gate, check, show: showPanel, changed, analyzed, setup }) {
   let chosen = [], used = null; // files for the next run, and the setup of the last one
   let items = [], unit = 'px', stop = false, running = false;
-  let shownNames = '', totalAt = 0, totalCost = 0;
+  let shownNames = '', totalAt = 0, totalCost = 0, totals = [];
 
   const pct = (x) => (Number.isFinite(x) ? `${(x * 100).toFixed(1)} %` : '–');
   const skipped = ({ outer, odd }, id) => ($('batchSkipOuter').checked && outer.includes(id)) || ($('batchSkipOdd').checked && odd.includes(id));
@@ -53,7 +53,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
   // ---------- before the start ----------
   function choose(files) {
     chosen = [...files];
-    $('batchOpen').textContent = $('moreImages').textContent = chosen.length ? `Measure ${chosen.length} chosen image${chosen.length === 1 ? '' : 's'}…` : 'Choose more images…';
+    $('batchOpen').textContent = chosen.length ? `Measure ${chosen.length} chosen image${chosen.length === 1 ? '' : 's'}…` : 'Choose images…';
   }
 
   /** Show what will be measured and how, before anything is started. */
@@ -63,7 +63,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
     $('batchReference').textContent = `Setup from ${s.reference}: region ${s.roi.w} × ${s.roi.h} px, ${s.labels?.some((v) => v === 1 || v === 2) ? 'phases learned from its strokes' : 'phases split by brightness'}, ${u === 'px' ? 'no scale' : mode === 'each' ? 'scale of each image' : `1 px = ${fmt(s.scaling.pixel)} ${u}`}.`;
     if (!analyzed()) notes.push('⚠ The current image has not been analyzed with its present settings. Analyze it first to see whether they work.');
     if (mode === 'same' && u === 'px') notes.push('⚠ No scale is set, so all lengths will be in pixels.');
-    if (mode === 'each' && !(barLength > 0)) notes.push('⚠ No scale bar length is entered in step 2, so only images whose file states the pixel size can be measured.');
+    if (mode === 'each' && !(barLength > 0)) notes.push('⚠ No scale bar length is entered under Scale, so only images whose file states the pixel size can be measured.');
     if (!chosen.some((f) => f.name === s.reference)) notes.push('The current image is not among the chosen ones and will not count.');
     const own = items.filter((it) => it.own).length;
     if (items.length) notes.push(`The present results of ${count(items.length)}${own ? `, ${own} of them checked by hand,` : ''} will be replaced.`);
@@ -136,9 +136,10 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
 
   function showTotals(nm, head, phase) {
     const t0 = performance.now(), total = el('tbody'), sets = counted().map(kept);
-    $('batchCharts').replaceChildren();
+    $('batchCharts').replaceChildren(); totals = [];
     for (const p of ['A', 'B']) {
       const c = combine(sets, p);
+      totals.push({ phase: p, images: c.images, layers: c.layers, n: c.n, mean: c.mean, sd: c.sd });
       total.append(el('tr', {}, ...[phase(p), c.images, c.layers, c.n, fmt(c.mean), fmt(c.sd), `${fmt(c.cv * 100, 3)} %`, fmt(c.p5), fmt(c.median), fmt(c.p95), fmt(c.meanOfImages), fmt(c.sdBetweenImages), pct(c.gaps.rate), pct(c.gaps.voidShare)].map((x) => el('td', {}, x instanceof Node ? x : String(x)))));
       if (c.n) $('batchCharts').append(distributionCharts(sets.flat().filter((l) => l.phase === p).flatMap((l) => l.values), nm[p], `f${p.toLowerCase()}`, unit, c));
     }
@@ -185,8 +186,10 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
     for (const j of [3, 4]) top.querySelectorAll('th')[j].className = 'left';
     $('batchTable').replaceChildren(top, ...bodies);
     if (!bodies.length && items.length) $('batchTable').append(el('caption', {}, 'No images to check.'));
-    gate();
+    gate(); changed();
   }
+  /** What the summary beside the image shows. */
+  const summary = () => (items.length ? { unit, phases: totals, warnings: [$('batchProgress').textContent] } : null);
 
   const notesOf = (it) => [...(it.own ? ['Checked by hand'] : []), ...it.result.warnings];
   /** The first note, with the others folded away so that rows stay low. */
@@ -226,7 +229,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
     download('batch_measurements.csv', csv(rows), 'text/csv');
   };
   // The picker comes first if nothing is chosen yet; the summary follows in any case.
-  $('batchOpen').onclick = $('moreImages').onclick = () => { if (chosen.length) review(); else $('batchFiles').click(); };
+  $('batchOpen').onclick = () => { if (chosen.length) review(); else $('batchFiles').click(); };
   $('batchPick').onclick = () => $('batchFiles').click();
   $('batchFiles').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) { choose(f); review(); } };
   $('batchFiles').addEventListener('cancel', (e) => e.stopPropagation()); // it would close the dialog
@@ -240,5 +243,5 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
   /** Ids of the layers that the boxes above the list leave out. */
   const leftOut = (layers, aside) => { const outer = outerLayers(layers, aside), odd = unusualLayers(layers, outer); return layers.map((l) => l.id).filter((id) => skipped({ outer, odd }, id)); };
   choose([]);
-  return { choose, review, update, reveal, leftOut, size: () => items.length, rename: () => { if (items.length && JSON.stringify(names()) !== shownNames) show(); } };
+  return { summary, choose, review, update, reveal, leftOut, size: () => items.length, rename: () => { if (items.length && JSON.stringify(names()) !== shownNames) show(); } };
 }
