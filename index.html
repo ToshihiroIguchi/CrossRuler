@@ -137,11 +137,12 @@
         <button id="zoomOut" title="Zoom out" aria-label="Zoom out">−</button>
         <button id="fit" title="Fit to window">Fit</button>
         <button id="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
-        <span class="sep"></span>
-        <label><input id="showLines" type="checkbox" checked> Lines</label>
-        <label><input id="showGaps" type="checkbox" checked> Interruptions</label>
-        <label><input id="showClasses" type="checkbox"> Phases</label>
-        <label><input id="showStrokes" type="checkbox" checked> Strokes</label>
+        <span id="resultLayers" class="group" hidden><span class="sep"></span>
+          <label><input id="showLines" type="checkbox" checked> Lines</label>
+          <label><input id="showGaps" type="checkbox" checked> Interruptions</label>
+          <label><input id="showClasses" type="checkbox"> Phases</label></span>
+        <span id="strokeLayer" class="group" hidden><span class="sep"></span>
+          <label><input id="showStrokes" type="checkbox" checked> Strokes</label></span>
       </div>
       <div id="status" aria-live="polite"></div>
     </div>
@@ -222,7 +223,7 @@
     <dt>Caliper</dt><dd>Drag between two points to measure that distance by hand, for example to check a result. It does not change the analysis. Click without dragging to remove these lines.</dd>
     <dt>− and +</dt><dd>Zoom out and in. The mouse wheel does the same.</dd>
     <dt>Fit</dt><dd>Show the whole image again.</dd>
-    <dt>Lines, Interruptions, Phases, Strokes</dt><dd>Show or hide what is drawn over the image. The results stay the same.</dd>
+    <dt>Lines, Interruptions, Phases, Strokes</dt><dd>Show or hide what is drawn over the image. The results stay the same. The first three appear after the analysis, the last one when there are strokes.</dd>
   </dl>
   <h3>Keys</h3>
   <dl>

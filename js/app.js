@@ -669,6 +669,9 @@ function refresh() {
   const has = [0, 0, 0, 0];
   for (const v of S.labels) has[v]++;
   $('undo').disabled = !S.undo.length; $('clear').disabled = !(has[1] || has[2] || has[3]); showBrush();
+  // Only offer to hide what is there. New strokes must not start out hidden.
+  $('resultLayers').hidden = !S.result; $('strokeLayer').hidden = $('clear').disabled;
+  if ($('clear').disabled) $('showStrokes').checked = true;
   const learned = !!editing?.s.labels?.some((v) => v === 1 || v === 2);
   $('mode').textContent = learned && !(has[1] && has[2]) ? 'Phases are learned from the strokes on the reference image. Paint both phases here to replace them.' : has[1] && has[2] ? 'Phases will be learned from your strokes.' : has[1] || has[2] ? `Now paint some of ${names()[has[1] ? 'B' : 'A']} too.` : 'Phases are split by brightness.';
   $('autoRow').hidden = learned || !!(has[1] || has[2]);
