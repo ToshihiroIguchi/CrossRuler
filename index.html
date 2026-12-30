@@ -44,7 +44,7 @@
       </details>
     </div>
   </div>
-  <div id="modes" role="group" aria-label="What to measure"><button data-mode="layers" data-hint="Thickness of the layers of a stack, measured automatically">Layers</button><button data-mode="dims" data-hint="Distances, angles, circles and areas, measured by hand">Dimensions</button></div>
+  <div id="modes" role="group" aria-label="What to measure"><button data-mode="layers" data-hint="Thickness of the layers of a stack, measured automatically">Layers</button><button data-mode="dims" data-hint="Distances, angles, circles, ellipses and areas, measured by hand">Dimensions</button></div>
   <span class="grow"></span>
   <button id="saveProject" disabled>Save project</button>
   <button id="helpOpen">Help</button>
@@ -119,6 +119,7 @@
           <button data-tool="path" title="Length along several points (L)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 15 7 6l5 7 6-9"/></svg>Path</button>
           <button data-tool="angle" title="Between two lines from a common point (A)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M17 4 3 16h15M10 16a8 8 0 0 0-2-5"/></svg>Angle</button>
           <button data-tool="circle" title="Diameter of the circle through three points (O)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M3 10h14"/></svg>Circle</button>
+          <button data-tool="ellipse" title="Major and minor axis of an ellipse, from the two ends of one axis and a point on the outline (E)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><ellipse cx="10" cy="10" rx="8" ry="5"/><path d="M2 10h16M10 5v10"/></svg>Ellipse</button>
           <button data-tool="area" title="Area inside an outline; its perimeter is in the CSV file (G)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 5 13 3l4 8-6 6-8-4z"/></svg>Area</button>
       </div>
       <div class="row"><label><input id="loupe" type="checkbox" checked> Magnifier beside the pointer</label></div>
@@ -235,7 +236,7 @@
   <div class="row end"><button value="">Cancel</button><button id="batchStart" class="primary" value="start">Start</button></div>
 </form></dialog>
 <dialog id="help" aria-labelledby="helpTitle"><form method="dialog"><h2 id="helpTitle">How to use CrossRuler</h2><button>Close</button></form>
-  <p>Open an image, set its scale, then choose at the top what to measure: <i>Layers</i> measures the thickness of stacked layers automatically, <i>Dimensions</i> measures distances, angles, circles and areas by hand. Both keep their results when you switch.</p>
+  <p>Open an image, set its scale, then choose at the top what to measure: <i>Layers</i> measures the thickness of stacked layers automatically, <i>Dimensions</i> measures distances, angles, circles, ellipses and areas by hand. Both keep their results when you switch.</p>
   <h3>Layers</h3>
   <ol>
     <li><b>Open</b> an image, or drop or paste it. It never leaves your computer.</li>
@@ -257,6 +258,7 @@
   <ol>
     <li>Choose what to measure on the left. Click from point to point, or drag. The magnifier helps to hit an edge exactly.</li>
     <li>A path ends with a double click or Enter, an area also with a click on its first point. Shift keeps a line horizontal or vertical, Backspace takes back the last point, and Esc cancels.</li>
+    <li>For an ellipse, set the two ends of its longest or shortest diameter, then a point on the outline about halfway between them. The values are the full lengths of the major and the minor axis.</li>
     <li>To correct a measurement, choose <i>Move</i>, click it and drag its points, or use the arrow keys.</li>
     <li>The list on the right shows every value, with mean and standard deviation of each kind. The names can be changed.</li>
   </ol>
@@ -273,7 +275,7 @@
     <dt translate="no">A, B, X, E</dt><dd>Paint A, paint B, exclude, erase</dd>
     <dt translate="no">[ ]</dt><dd>Brush size</dd>
     <dt translate="no">S, R, C</dt><dd>Scale line, region, caliper</dd>
-    <dt translate="no">D, P, L, A, O, G</dt><dd>Under <i>Dimensions</i>: distance, distance from a line, path, angle, circle, area</dd>
+    <dt translate="no">D, P, L, A, O, E, G</dt><dd>Under <i>Dimensions</i>: distance, distance from a line, path, angle, circle, ellipse, area</dd>
     <dt>Arrows, Delete</dt><dd>Move the highlighted point of the selected measurement (Shift: by a tenth of a pixel), delete the measurement</dd>
     <dt translate="no">Esc</dt><dd>Cancel the measurement being drawn, clear the selection, then back to Move</dd>
     <dt translate="no">Ctrl+Z</dt><dd>Undo the last change: under <i>Dimensions</i> of a measurement, under <i>Layers</i> of a stroke or a measurement</dd>

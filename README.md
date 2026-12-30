@@ -14,7 +14,7 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 - Reports the thickness distribution of each phase as a histogram and a normal probability plot, statistics per layer, interface roughness and layer continuity.
 - Measures how much of each layer is interrupted, and how much of that is void or filled by something else.
 - Measures several images in one go and combines the results.
-- Measures distances, angles, circle diameters and areas by hand.
+- Measures distances, angles, circle diameters, ellipse axes and areas by hand.
 - Exports CSV tables, annotated images and a project file that can be reopened later.
 
 ## Run it yourself
@@ -102,6 +102,7 @@ Choose a tool on the left. Click from point to point, or drag. A magnifier besid
 | Path | Any number; double click or Enter ends it. |
 | Angle | A point on one line, the corner, a point on the other line. |
 | Circle | Three points on the circle. Gives the diameter. |
+| Ellipse | The two ends of its longest or shortest diameter, then a point on the outline, best about halfway between them. Gives the full lengths of the major and minor axis, in two rows of the CSV file. |
 | Area | Around the outline; click the first point again, double click or press Enter. The CSV file also has the perimeter. |
 
 - **While placing.** Shift keeps a line horizontal or vertical, Backspace takes back the last point, Esc cancels.
@@ -118,7 +119,7 @@ Values use the *Vertical stretch* too. Without a scale, lengths are in pixels. T
 | [ and ] | *Layers:* brush size |
 | S, C | Scale line, distance (caliper) |
 | R | *Layers:* region |
-| D, P, L, A, O, G | *Dimensions:* distance, from line, path, angle, circle, area |
+| D, P, L, A, O, E, G | *Dimensions:* distance, from line, path, angle, circle, ellipse, area |
 | Arrows, Delete | Move the highlighted point (Shift: a tenth of a pixel), delete the measurement |
 | Esc | Cancel or deselect, then back to *Move* |
 | Space + drag, wheel | Move, zoom |

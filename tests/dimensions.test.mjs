@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { KINDS, unitOf, valueOf, perimeterOf, shapeOf, distanceTo, statistics, readMeasurements } from '../js/core/dimensions.js';
+import { KINDS, unitOf, valueNames, valueOf, valuesOf, perimeterOf, shapeOf, distanceTo, statistics, readMeasurements } from '../js/core/dimensions.js';
 
 const one = { sx: 1, sy: 1 }, half = { sx: 0.5, sy: 0.5 }, tall = { sx: 2, sy: 3 };
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} instead of ${b}`);
@@ -43,6 +43,32 @@ test('circle diameter', () => {
   near(val('circle', [[5, 0], [0, 10 / 3], [-5, 0]], tall), 20);
 });
 
+test('axes of an ellipse, from either axis and any point of the outline', () => {
+  const angle = 0.4, at = (s, t, p) => [(30 + s * Math.cos(angle) - t * Math.sin(angle)) / p.sx, (20 + s * Math.sin(angle) + t * Math.cos(angle)) / p.sy];
+  for (const p of [one, half, tall]) for (const f of [0.3, 1.5, 2.5, 4, 6]) {
+    const c = at(10 * Math.cos(f), 4 * Math.sin(f), p);
+    for (const ends of [[at(-10, 0, p), at(10, 0, p)], [at(0, 4, p), at(0, -4, p)]]) {
+      const m = { kind: 'ellipse', points: [...ends, c] }, [major, minor] = valuesOf(m, p);
+      near(major, 20); near(minor, 8);
+      near(valueOf(m, p), 20);
+      const { main: [ring], label } = shapeOf(m, p);
+      for (const [x, y] of ring) {
+        const dx = x * p.sx - 30, dy = y * p.sy - 20, s = dx * Math.cos(angle) + dy * Math.sin(angle), t = dy * Math.cos(angle) - dx * Math.sin(angle);
+        near((s / 10) ** 2 + (t / 4) ** 2, 1);
+      }
+      near(label[0] * p.sx, 30); near(label[1] * p.sy, 20);
+      assert.ok(distanceTo(m, c, p) < 0.1);
+    }
+  }
+});
+
+test('an ellipse has two values, each with its statistics', () => {
+  const list = [2, 4].map((y) => ({ kind: 'ellipse', points: [[-5, 0], [5, 0], [0, y]] }));
+  const s = statistics([...list, { kind: 'ellipse', points: [[-5, 0], [5, 0], [6, 1]] }], one);
+  assert.deepEqual(s.map((k) => [k.name, k.n, k.mean]), [['Ellipse major axis', 2, 10], ['Ellipse minor axis', 2, 6]]);
+  for (const kind of Object.keys(KINDS)) assert.equal(valuesOf({ kind, points: [] }, one).length, valueNames(kind).length, kind);
+});
+
 test('areas of clockwise, counter-clockwise and concave polygons', () => {
   const rect = [[1, 1], [5, 1], [5, 4], [1, 4]], ell = [[0, 0], [4, 0], [4, 2], [2, 2], [2, 4], [0, 4]];
   for (const [q, area] of [[rect, 12], [ell, 12]]) for (const pts of [q, q.toReversed()]) {
@@ -54,6 +80,8 @@ test('areas of clockwise, counter-clockwise and concave polygons', () => {
 
 test('degenerate measurements have no value', () => {
   assert.ok(Number.isNaN(val('circle', [[0, 0], [1, 1], [3, 3]])));
+  for (const c of [[2, 0], [5, 0], [5, 3], [-7, 1]]) assert.ok(Number.isNaN(val('ellipse', [[-5, 0], [5, 0], c])), String(c));
+  assert.ok(Number.isNaN(val('ellipse', [[1, 1], [1, 1], [5, 5]])));
   assert.ok(Number.isNaN(val('perpendicular', [[2, 2], [2, 2], [5, 5]])));
   assert.ok(Number.isNaN(val('angle', [[1, 1], [1, 1], [5, 5]])));
   assert.ok(Number.isNaN(val('angle', [[5, 5], [1, 1], [1, 1]])));
@@ -67,7 +95,7 @@ test('perimeter and units', () => {
   near(perimeterOf(m, half), 6);
   near(perimeterOf(m, tall), 6 + 12 + Math.hypot(6, 12));
   assert.equal(unitOf('angle', 'µm'), '°');
-  for (const kind of ['distance', 'perpendicular', 'path', 'circle']) assert.equal(unitOf(kind, 'µm'), 'µm');
+  for (const kind of ['distance', 'perpendicular', 'path', 'circle', 'ellipse']) assert.equal(unitOf(kind, 'µm'), 'µm');
   assert.equal(unitOf('area', 'µm'), 'µm²');
 });
 

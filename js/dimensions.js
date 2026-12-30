@@ -1,5 +1,5 @@
 // Dimensions measured by hand: placing and correcting points, the list beside the image, and output.
-import { KINDS, distanceTo, perimeterOf, readMeasurements, shapeOf, statistics, unitOf, valueOf } from './core/dimensions.js';
+import { KINDS, distanceTo, perimeterOf, readMeasurements, shapeOf, statistics, unitOf, valueNames, valueOf, valuesOf } from './core/dimensions.js';
 import { el, fmt } from './charts.js';
 import { csv, download } from './export.js';
 
@@ -21,7 +21,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   const place = (p, from, e) => inside(!e?.shiftKey || !from ? p : Math.abs(p[0] - from[0]) > Math.abs(p[1] - from[1]) ? [p[0], from[1]] : [from[0], p[1]]);
   const selected = () => S.dims.list.find((m) => m.id === S.dims.selected);
   const enough = ({ kind, points }) => points.length >= KINDS[kind].points;
-  const text = (m, p) => { const v = valueOf(m, p); return Number.isFinite(v) ? `${fmt(v)}${m.kind === 'angle' ? '' : ' '}${unitOf(m.kind, p.unit)}` : '–'; };
+  const text = (m, p) => { const v = valuesOf(m, p); return v.every(Number.isFinite) ? `${v.map((x) => fmt(x)).join(' × ')}${m.kind === 'angle' ? '' : ' '}${unitOf(m.kind, p.unit)}` : '–'; };
 
   function remember() { S.dims.undo.push({ at: tick(), list: JSON.stringify(S.dims.list) }); if (S.dims.undo.length > 100) S.dims.undo.shift(); }
   function select(id, point = 0) { S.dims.selected = id; S.dims.point = point; mark(); view.render(); }
@@ -207,9 +207,9 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     if (!S.img) return;
     const { list, undo: steps } = S.dims, p = pixelSize();
     $('dimNote').textContent = !list.length ? 'No measurements yet. Choose a tool on the left.' : p.unit === 'px' ? '⚠ No scale is set, so lengths are in pixels.' : '';
-    $('dimCards').replaceChildren(...statistics(list, p).map(({ kind, n, mean, sd }) => {
+    $('dimCards').replaceChildren(...statistics(list, p).map(({ kind, name, n, mean, sd }) => {
       const u = `${kind === 'angle' ? '' : ' '}${unitOf(kind, p.unit)}`, value = n > 1 ? `${fmt(mean)} ± ${fmt(sd, 3)}${u}` : n ? `${fmt(mean)}${u}` : '–';
-      return el('div', { class: 'card' }, el('span', {}, KINDS[kind].name), el('b', { translate: 'no' }, value), el('span', { class: 'hint' }, n > 1 ? `Mean ± SD of ${n} measurements` : `${n} measurement${n === 1 ? '' : 's'}`));
+      return el('div', { class: 'card' }, el('span', {}, name), el('b', { translate: 'no' }, value), el('span', { class: 'hint' }, n > 1 ? `Mean ± SD of ${n} measurements` : `${n} measurement${n === 1 ? '' : 's'}`));
     }));
     $('dimList').replaceChildren(...list.map((m) => {
       const name = el('input', { value: m.name, maxlength: 60, 'aria-label': 'Name' }), drop = el('button', { 'aria-label': `Delete ${m.name}`, title: 'Delete' }, '×');
@@ -235,14 +235,16 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   $('dimClear').onclick = () => { remember(); S.dims.list = []; S.dims.hover = null; show(); };
   for (const id of ['showNames', 'showDims']) $(id).onchange = () => view.render();
   const number = (x) => (Number.isFinite(x) ? String(+x.toPrecision(6)) : '');
+  /** One row per value, so an ellipse has two. */
+  const rows = (p, row) => S.dims.list.flatMap((m) => valuesOf(m, p).map((v, i) => row(m, valueNames(m.kind)[i], v)));
   $('dimCopy').onclick = () => {
     const p = pixelSize(), plain = (s) => s.replace(/\s+/g, ' ').replace(/^[=+\-@]/, "'$&");
-    copy($('dimCopy'), [['Name', 'Kind', 'Value', 'Unit'], ...S.dims.list.map((m) => [plain(m.name), KINDS[m.kind].name, number(valueOf(m, p)), unitOf(m.kind, p.unit)])]);
+    copy($('dimCopy'), [['Name', 'Kind', 'Value', 'Unit'], ...rows(p, (m, kind, v) => [plain(m.name), kind, number(v), unitOf(m.kind, p.unit)])]);
   };
   $('dimCsv').onclick = () => {
     const p = pixelSize();
     download(`${base()}_dimensions.csv`, csv([['name', 'kind', 'value', 'unit', `perimeter_${p.unit}`, 'points_px'],
-      ...S.dims.list.map((m) => [m.name, KINDS[m.kind].name, valueOf(m, p), unitOf(m.kind, p.unit), m.kind === 'area' ? perimeterOf(m, p) : '', m.points.map((q) => q.map((v) => +v.toFixed(2)).join(' ')).join('; ')])]), 'text/csv');
+      ...rows(p, (m, kind, v) => [m.name, kind, v, unitOf(m.kind, p.unit), m.kind === 'area' ? perimeterOf(m, p) : '', m.points.map((q) => q.map((v) => +v.toFixed(2)).join(' ')).join('; ')])]), 'text/csv');
   };
   $('dimPng').onclick = async () => {
     const c = new OffscreenCanvas(S.img.w, S.img.h), g = c.getContext('2d'), p = pixelSize(), px = Math.max(0.6, S.img.w / 1600);

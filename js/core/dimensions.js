@@ -2,15 +2,18 @@
 // Everything is calculated in real lengths, so that images with a vertical stretch give correct angles and circles.
 import { summarize } from './stats.js';
 
-/** `points` is how many points a measurement has, or at least has if it is `open`. `power` is that of the length unit. */
+/** `points` is how many points a measurement has, or at least has if it is `open`. `power` is that of the length unit.
+ * `values` names the values of a kind that has several; all of them have the same unit. */
 export const KINDS = {
   distance: { name: 'Distance', points: 2, power: 1 },
   perpendicular: { name: 'Distance from line', points: 3, power: 1 },
   path: { name: 'Path length', points: 2, power: 1, open: true },
   angle: { name: 'Angle', points: 3, power: 0 },
   circle: { name: 'Circle diameter', points: 3, power: 1 },
+  ellipse: { name: 'Ellipse', points: 3, power: 1, values: ['Ellipse major axis', 'Ellipse minor axis'] },
   area: { name: 'Area', points: 3, power: 2, open: true },
 };
+export const valueNames = (kind) => KINDS[kind].values ?? [KINDS[kind].name];
 export const unitOf = (kind, unit) => ['°', unit, `${unit}²`][KINDS[kind].power];
 
 const real = (points, p) => points.map(([x, y]) => [x * p.sx, y * p.sy]);
@@ -34,6 +37,19 @@ function circle([a, b, c]) {
   return { x: a[0] + x, y: a[1] + y, r: Math.hypot(x, y) };
 }
 
+/**
+ * The ellipse with one axis from a to b, which may be the longer or the shorter one, and c on its outline. `u` and `v`
+ * are its half axes as vectors. Null if c is on the axis or not between its ends, where no such ellipse exists.
+ */
+function ellipse([a, b, c]) {
+  const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2, u = [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2], l2 = u[0] * u[0] + u[1] * u[1];
+  // c in units of the half axis: s along it, t across it.
+  const s = ((c[0] - x) * u[0] + (c[1] - y) * u[1]) / l2, t = ((c[1] - y) * u[0] - (c[0] - x) * u[1]) / l2;
+  if (!(l2 > 0 && Math.abs(s) < 1 && Math.abs(t) > 1e-9)) return null;
+  const k = Math.abs(t) / Math.sqrt(1 - s * s);
+  return { x, y, u, v: [-k * u[1], k * u[0]] };
+}
+
 /** Whether edges of a polygon cross, in which case it has no meaningful area. */
 function crosses(q) {
   const n = q.length;
@@ -45,8 +61,16 @@ function crosses(q) {
   return false;
 }
 
-/** The measured value: a length, an area, or an angle in degrees. NaN if the points do not define one. */
+/** All measured values, in the order of `valueNames`. */
+export function valuesOf(m, p) {
+  if (m.kind !== 'ellipse') return [valueOf(m, p)];
+  const e = m.points.length < KINDS.ellipse.points ? null : ellipse(real(m.points, p));
+  return e ? [e.u, e.v].map((h) => 2 * Math.hypot(...h)).sort((a, b) => b - a) : [NaN, NaN];
+}
+
+/** The measured value, or the first of several: a length, an area, or an angle in degrees. NaN if the points do not define one. */
 export function valueOf({ kind, points }, p) {
+  if (kind === 'ellipse') return valuesOf({ kind, points }, p)[0];
   const q = real(points, p);
   if (q.length < KINDS[kind].points) return NaN;
   if (kind === 'perpendicular') return dist(q[0], q[1]) > 0 ? dist(foot(q), q[2]) : NaN;
@@ -83,6 +107,13 @@ export function shapeOf({ kind, points }, p) {
     const ring = Array.from({ length: 97 }, (_, i) => back([c.x + c.r * Math.cos((i * Math.PI) / 48), c.y + c.r * Math.sin((i * Math.PI) / 48)], p));
     return { main: [ring], guide: [], label: back([c.x, c.y], p) };
   }
+  if (kind === 'ellipse') {
+    const e = ellipse(q);
+    if (!e) return { main: [], guide: [points], label: last };
+    const at = (s, t) => back([e.x + s * e.u[0] + t * e.v[0], e.y + s * e.u[1] + t * e.v[1]], p);
+    const ring = Array.from({ length: 97 }, (_, i) => at(Math.cos((i * Math.PI) / 48), Math.sin((i * Math.PI) / 48)));
+    return { main: [ring], guide: [[at(-1, 0), at(1, 0)], [at(0, -1), at(0, 1)]], label: at(0, 0) };
+  }
   if (kind === 'angle') {
     const [a, v, b] = q, r = 0.3 * Math.min(dist(a, v), dist(b, v)), from = Math.atan2(a[1] - v[1], a[0] - v[0]);
     const turn = Math.atan2(cross(v, a, b), (a[0] - v[0]) * (b[0] - v[0]) + (a[1] - v[1]) * (b[1] - v[1]));
@@ -104,9 +135,9 @@ export function distanceTo(m, [x, y], p) {
   return best;
 }
 
-/** Statistics of each kind that occurs. Measurements without a value do not count. */
+/** Statistics of each value of each kind that occurs. Measurements without a value do not count. */
 export const statistics = (list, p) => Object.keys(KINDS).filter((kind) => list.some((m) => m.kind === kind))
-  .map((kind) => ({ kind, ...summarize(list.filter((m) => m.kind === kind).map((m) => valueOf(m, p)).filter(Number.isFinite)) }));
+  .flatMap((kind) => valueNames(kind).map((name, i) => ({ kind, name, ...summarize(list.filter((m) => m.kind === kind).map((m) => valuesOf(m, p)[i]).filter(Number.isFinite)) })));
 
 /** The usable measurements of a project file. Older files have only calipers, given by their ends. */
 export function readMeasurements({ measurements, calipers }) {

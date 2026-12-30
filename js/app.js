@@ -281,7 +281,8 @@ const HELP = {
   direction: 'Drag a line along one layer.', A: 'Paint inside a few layers of phase A.', B: 'Paint inside a few layers of phase B.',
   ignore: 'Paint over defects or areas to leave out.', erase: 'Erase strokes.',
   distance: 'Click two points, or drag.', perpendicular: 'Drag along a line or click two points of it, then click the point to measure.', path: 'Click along the path. Double-click or press Enter to finish.',
-  angle: 'Click a point on one line, the corner, then a point on the other line.', circle: 'Click three points on the circle.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
+  angle: 'Click a point on one line, the corner, then a point on the other line.', circle: 'Click three points on the circle.',
+  ellipse: 'Drag along the longest or shortest diameter or click its two ends, then click a point on the outline, best about halfway between them.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
 };
 function setTool(t) {
   if (t !== S.tool) dims.leave();
@@ -391,7 +392,7 @@ for (const id of ['showLines', 'showGaps', 'showClasses', 'showStrokes']) $(id).
 
 const KEYS = {
   layers: { a: 'A', b: 'B', x: 'ignore', e: 'erase', r: 'roi' },
-  dims: { d: 'distance', p: 'perpendicular', l: 'path', a: 'angle', o: 'circle', g: 'area' },
+  dims: { d: 'distance', p: 'perpendicular', l: 'path', a: 'angle', o: 'circle', e: 'ellipse', g: 'area' },
 };
 $('helpOpen').onclick = () => { $('help').showModal(); $('help').scrollTop = 0; };
 addEventListener('keydown', (e) => {
