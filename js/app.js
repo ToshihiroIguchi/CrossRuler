@@ -19,6 +19,10 @@ const GAP_COLORS = { void: '#ff3df2', filled: '#ffe600', unclear: '#ffffff' };
 const LABEL_RGBA = [null, [57, 135, 229, 170], [235, 104, 52, 170], [150, 150, 150, 200]];
 const VALUE = { A: 1, B: 2, ignore: 3, erase: 0 };
 
+/** Numbers the changes that can be undone, so that strokes and measurements are taken back in the order they were made. */
+let changes = 0;
+const tick = () => ++changes;
+
 const S = {
   img: null, scale: null, pixel: null, roi: null, angle: 0, labels: null, undo: [],
   tool: 'pan', drag: null, cursor: null, result: null, excluded: new Set(), hover: null, busy: false,
@@ -78,8 +82,13 @@ document.querySelectorAll('[data-panel]').forEach((b) => { b.onclick = () => { s
 $('detailBar').onclick = () => { details = !details; showPanel(); };
 function foldSide(folded) {
   $('side').classList.toggle('folded', folded); $('sideBody').hidden = folded;
-  const text = folded ? 'Show the summary' : 'Hide the summary';
-  $('sideToggle').textContent = folded ? '«' : '»'; $('sideToggle').title = text;
+  labelSide();
+}
+/** The button that folds the summary. While it is folded, a sign tells that there are warnings in it. */
+function labelSide() {
+  const folded = $('sideBody').hidden, warn = folded && !document.body.classList.contains('dims') && (!$('stale').hidden || $('warnings').textContent.includes('⚠'));
+  const text = folded ? `Show the summary${warn ? ', which has warnings' : ''}` : 'Hide the summary';
+  $('sideToggle').textContent = folded ? `«${warn ? ' ⚠' : ''}` : '»'; $('sideToggle').title = text; $('sideToggle').classList.toggle('stale', warn);
   $('sideToggle').setAttribute('aria-label', text); $('sideToggle').setAttribute('aria-expanded', !folded);
 }
 $('sideToggle').onclick = () => foldSide(!$('side').classList.contains('folded'));
@@ -88,6 +97,8 @@ foldSide(false);
 // ---------- menus of the header ----------
 /** Open one of the menus, or close all of them. */
 function popup(id = null) {
+  const focus = document.activeElement;
+  if (focus?.closest('.popup') && focus.closest('.popup').id !== id) focus.blur(); // takes over what was typed, which hiding alone may not
   document.querySelectorAll('[data-popup]').forEach((b) => { const on = b.dataset.popup === id; $(b.dataset.popup).hidden = !on; b.setAttribute('aria-expanded', on); });
 }
 document.querySelectorAll('[data-popup]').forEach((b) => { b.onclick = () => popup($(b.dataset.popup).hidden ? b.dataset.popup : null); });
@@ -114,6 +125,7 @@ async function readPixels(blob) {
 
 let loading = 0;
 async function setImage({ gray, rgba = null, chroma = null, width: w, height: h, text }, name, project = null) {
+  popup(); // what was typed there belongs to the previous image
   const token = ++loading;
   const canvas = new OffscreenCanvas(w, h);
   canvas.getContext('2d').putImageData(new ImageData(toRgba({ gray, rgba }), w, h), 0, 0);
@@ -318,7 +330,7 @@ const view = new Viewer($('view'), {
     if (dims.down(p, e)) return;
     S.drag = { a: p, b: p };
     if (isBrush()) {
-      S.undo.push(encodeLabels(S.labels));
+      S.undo.push({ at: tick(), labels: encodeLabels(S.labels) });
       if (S.undo.length > 30) S.undo.shift();
       stamp(p, p);
     }
@@ -350,7 +362,7 @@ const view = new Viewer($('view'), {
   },
   hover(p, e) { S.cursor = p; dims.hover(p, e); if (isBrush()) view.render(); },
 });
-const dims = initDimensions({ $, S, view, pixelSize, segment, tag, copy, base });
+const dims = initDimensions({ $, S, view, pixelSize, segment, tag, copy, base, tick });
 
 // ---------- what to measure ----------
 let mode = 'layers';
@@ -358,7 +370,7 @@ function setMode(m) {
   mode = m;
   document.body.classList.toggle('dims', m === 'dims');
   document.querySelectorAll('[data-mode]').forEach((b) => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-pressed', b.dataset.mode === m); });
-  setTool('pan');
+  setTool('pan'); labelSide();
   if (S.img && m === 'dims') $('status').textContent = 'Choose on the left what to measure.';
 }
 document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
@@ -367,10 +379,10 @@ $('view').addEventListener('pointerleave', () => { S.cursor = null; view.render(
 $('undo').onclick = undo;
 function undo() {
   if (!S.undo.length) return;
-  S.labels = decodeLabels(S.undo.pop(), S.img.w * S.img.h);
+  S.labels = decodeLabels(S.undo.pop().labels, S.img.w * S.img.h);
   paintLabels(0, 0, S.img.w, S.img.h); refresh();
 }
-$('clear').onclick = () => { S.undo.push(encodeLabels(S.labels)); S.labels.fill(0); paintLabels(0, 0, S.img.w, S.img.h); refresh(); };
+$('clear').onclick = () => { S.undo.push({ at: tick(), labels: encodeLabels(S.labels) }); S.labels.fill(0); paintLabels(0, 0, S.img.w, S.img.h); refresh(); };
 $('brush').oninput = () => { $('brushOut').textContent = `${$('brush').value} px`; };
 $('zoomIn').onclick = () => view.zoomAt(1.4);
 $('zoomOut').onclick = () => view.zoomAt(1 / 1.4);
@@ -384,9 +396,9 @@ const KEYS = {
 $('helpOpen').onclick = () => { $('help').showModal(); $('help').scrollTop = 0; };
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.querySelector('.popup:not([hidden])')) { popup(); return; }
-  if (!S.img || $('help').open || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (!S.img || document.querySelector('dialog[open]') || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.code === 'Space' && e.target === $('view')) { view.space = true; e.preventDefault(); }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { if (mode === 'dims' || S.tool === 'distance') dims.undo(); else undo(); e.preventDefault(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { if (mode === 'dims' || dims.changed() > (S.undo.at(-1)?.at ?? 0)) dims.undo(); else undo(); e.preventDefault(); }
   if (e.ctrlKey || e.metaKey || e.altKey || $('steps').disabled) return;
   if (dims.key(e)) { e.preventDefault(); return; }
   const t = { ...KEYS[mode], c: 'distance', s: 'scale', Escape: 'pan' }[e.key];
@@ -607,7 +619,7 @@ function showResults() {
   const odd = unusualLayers(layers.filter((l) => !S.excluded.has(l.id) || S.outer.includes(l.id)), S.outer).filter((id) => !S.excluded.has(id));
   if (odd.length) notes.push(`⚠ Unusual thickness: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ', …' : ''}. Clear the box in the layer table if this is not part of the stack.`);
   if (r.fragments) notes.push(`${r.fragments} short layer fragments were left out.${r.fragments > layers.length ? ' Try more smoothing along the layers in Settings, or paint strokes.' : ''}`);
-  $('notes').textContent = notes.filter((n) => !n.startsWith('⚠')).join(' ');
+  $('notes').textContent = notes.join(' ');
   S.summary = { unit, warnings: notes.filter((n) => n.startsWith('⚠')), phases: ['A', 'B'].map((p) => {
     const all = layers.filter((l) => l.phase === p), ls = all.filter((l) => used.includes(l)), { n, mean, sd } = summarize(ls.flatMap((l) => l.values));
     return { phase: p, layers: ls.length, left: all.length - ls.length, n, mean, sd };
@@ -618,12 +630,13 @@ function showResults() {
 /** Mean and standard deviation beside the image, of the current image or of all images of the batch. */
 function showSummary() {
   const s = panel === 'batch' ? batch.summary() : S.result && S.summary, nm = names(), many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-  $('summaryBox').hidden = !s; $('stale').hidden = panel === 'batch' || !S.result || signature() === S.result.signature;
+  $('summaryBox').hidden = !s; $('stale').hidden = $('staleDetails').hidden = panel === 'batch' || !S.result || signature() === S.result.signature;
   $('cards').replaceChildren(...(s ? s.phases.map((c) => el('div', { class: 'card' },
     el('span', {}, el('i', { class: `dot ${c.phase.toLowerCase()}` }), nm[c.phase]),
     el('b', { translate: 'no' }, c.n ? `${fmt(c.mean)} ± ${fmt(c.sd, 3)} ${s.unit}` : '–'),
     el('span', { class: 'hint' }, `${c.images === undefined ? '' : `${many(c.images, 'image')} · `}${many(c.layers, 'layer')} · ${many(c.n, 'measurement')}${c.left ? ` · ${c.left} left out` : ''}`))) : []));
   $('warnings').replaceChildren(...(s?.warnings ?? []).map((w) => el('li', {}, w)));
+  labelSide();
 }
 $('copySummary').onclick = async () => {
   const s = panel === 'batch' ? batch.summary() : S.summary, nm = names(), number = (x) => (Number.isFinite(x) ? String(+x.toPrecision(6)) : '');

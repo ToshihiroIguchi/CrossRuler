@@ -164,7 +164,7 @@
     <div id="panels" class="layer-only" hidden>
     <section id="results" hidden aria-label="Results">
       <div class="bar">
-        <h2>Results</h2>
+        <h2>Results</h2><span id="staleDetails" class="stale" hidden>⚠ Settings changed since this analysis. Analyze again to update.</span>
         <span class="grow"></span>
         <button id="csvLayers">Layers CSV</button><button id="csvAll">All measurements CSV</button><button id="csvGaps">Interruptions CSV</button><button id="png">Annotated PNG</button>
       </div>
@@ -276,7 +276,7 @@
     <dt translate="no">D, P, L, A, O, G</dt><dd>Under <i>Dimensions</i>: distance, distance from a line, path, angle, circle, area</dd>
     <dt>Arrows, Delete</dt><dd>Move the highlighted point of the selected measurement (Shift: by a tenth of a pixel), delete the measurement</dd>
     <dt translate="no">Esc</dt><dd>Cancel the measurement being drawn, clear the selection, then back to Move</dd>
-    <dt translate="no">Ctrl+Z</dt><dd>Undo the last stroke or, under <i>Dimensions</i> and with the caliper, the last change of a measurement</dd>
+    <dt translate="no">Ctrl+Z</dt><dd>Undo the last change: under <i>Dimensions</i> of a measurement, under <i>Layers</i> of a stroke or a measurement</dd>
   </dl>
 </dialog>
 <dialog id="preview" aria-label="Measured image"><form method="dialog"><span id="previewName" translate="no"></span><span class="grow"></span><button id="previewBack" type="button">Previous</button><button id="previewNext" type="button">Next</button><button id="previewCheck" type="button">Check</button><button>Close</button></form><img id="previewImg" alt=""></dialog>

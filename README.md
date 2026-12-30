@@ -122,7 +122,7 @@ Values use the *Vertical stretch* too. Without a scale, lengths are in pixels. T
 | Arrows, Delete | Move the highlighted point (Shift: a tenth of a pixel), delete the measurement |
 | Esc | Cancel or deselect, then back to *Move* |
 | Space + drag, wheel | Move, zoom |
-| Ctrl+Z | Undo the last stroke; in *Dimensions* or with the caliper, the last change of the measurements |
+| Ctrl+Z | Undo the last change: in *Dimensions* of a measurement, in *Layers* of a stroke or a measurement |
 
 ## Accuracy
 

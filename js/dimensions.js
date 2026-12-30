@@ -11,7 +11,7 @@ const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], Arrow
  * The state is kept in `S.dims`, so that it is set aside and brought back together with its image: the measurements in
  * `list`, `pending` while points are being placed, and the `selected` id with the number of its active `point`.
  */
-export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base }) {
+export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base, tick }) {
   const fresh = () => ({ list: [], undo: [], pending: null, selected: null, point: 0, hover: null, grabbed: null, done: null, id: 0 });
   S.dims = fresh();
 
@@ -23,7 +23,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   const enough = ({ kind, points }) => points.length >= KINDS[kind].points;
   const text = (m, p) => { const v = valueOf(m, p); return Number.isFinite(v) ? `${fmt(v)}${m.kind === 'angle' ? '' : ' '}${unitOf(m.kind, p.unit)}` : '–'; };
 
-  function remember() { S.dims.undo.push(JSON.stringify(S.dims.list)); if (S.dims.undo.length > 100) S.dims.undo.shift(); }
+  function remember() { S.dims.undo.push({ at: tick(), list: JSON.stringify(S.dims.list) }); if (S.dims.undo.length > 100) S.dims.undo.shift(); }
   function select(id, point = 0) { S.dims.selected = id; S.dims.point = point; mark(); view.render(); }
 
   // ---------- placing points ----------
@@ -112,13 +112,16 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     const d = S.dims;
     if (d.pending) { d.pending.points.pop(); if (!d.pending.points.length) d.pending = null; view.render(); return; }
     if (!d.undo.length) return;
-    d.list = JSON.parse(d.undo.pop()); d.grabbed = null; d.hover = null;
+    d.list = JSON.parse(d.undo.pop().list); d.grabbed = null; d.hover = null;
     show();
   }
-  /** Handle a key; returns whether it was used. */
+  /** When the last change was made that can be undone; points being placed come first. */
+  const changed = () => (S.dims.pending ? Infinity : S.dims.undo.at(-1)?.at ?? 0);
+  /** Handle a key; returns whether it was used. Only Esc works away from the image, where keys scroll or press buttons. */
   function key(e) {
     const d = S.dims, m = shown() && selected();
     if (e.key === 'Escape' && (d.pending || m)) { if (d.pending) d.pending = null; else d.selected = null; mark(); view.render(); return true; }
+    if (document.activeElement !== view.canvas) return false;
     if (e.key === 'Enter' && d.pending) { if (KINDS[d.pending.kind].open && enough(d.pending)) finish(); return true; }
     if (e.key === 'Backspace' && d.pending) { undo(); return true; }
     if (d.pending || d.grabbed || !m) return false;
@@ -215,7 +218,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
       name.onchange = () => { remember(); m.name = name.value.trim(); $('dimUndo').disabled = false; view.render(); };
       name.onkeydown = (e) => { if (e.key === 'Enter') name.blur(); };
       drop.onclick = (e) => { e.stopPropagation(); remove(m.id); };
-      r.onclick = () => select(m.id);
+      r.onclick = (e) => { select(m.id); if (e.target !== name) view.canvas.focus({ preventScroll: true }); }; // for the keys
       r.onpointerenter = () => { S.dims.hover = m.id; view.render(); }; r.onpointerleave = () => { S.dims.hover = null; view.render(); };
       return r;
     }));
@@ -249,7 +252,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   };
 
   return {
-    fresh, leave, down, move, up, hover, grab, click, key, undo, draw, loupe, show,
+    fresh, leave, down, move, up, hover, grab, click, key, undo, changed, draw, loupe, show,
     load(project) { const d = S.dims; d.list = readMeasurements(project).map((m) => ({ id: ++d.id, ...m, name: m.name || `${KINDS[m.kind].name} ${d.id}` })); },
     save: () => S.dims.list.map(({ kind, name, points }) => ({ kind, name, points })),
   };
