@@ -53,6 +53,8 @@ Any other static web server works as well, as long as it sends `.js` files as Ja
 
 ## Use it
 
+*Help* in the app shows a short version of this section.
+
 1. **Image.** Open a file, drop it on the page or paste it.
 2. **Scale.** Check that the green line covers the scale bar (for a row of ticks, from the first tick to the last), then enter the length printed next to it. If the wrong bar was found, press *Find scale bar* again or draw the line yourself. If the file states the pixel size, no length is needed; the page then says how long the green line would be. If you enter the printed length, it is only compared with this. If the two differ clearly, either the green line marks something else or the file states a wrong size. To use the scale bar instead of the file, clear *Pixel size* under *Pixel size and tilt*, or draw the scale line yourself.
 3. **Region and direction.** Select the area to measure, without printed text or surroundings. An information bar at the bottom edge (magnification, voltage and so on) is recognised and left out at the start, whatever its scale bar looks like; its text is not read. Check that the yellow frame ends above it. The dashed lines must run along the layers.

@@ -176,7 +176,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
         return [phase(p), String(s.layers), fmt(s.mean), fmt(s.sd), pct(s.continuity), pct(s.gaps.rate), pct(s.gaps.voidShare)];
       }).map((c) => c.map((x, j) => el('td', j ? {} : { class: 'left' }, x)));
       const body = el('tbody', { 'data-item': i },
-        el('tr', {}, both({ class: 'name' }, el('label', {}, box, ` ${it.name}`), ...(r && !it.on ? [el('div', { class: 'hint' }, 'Not counted')] : [])), both({}, pic), both({}, open), both({ class: 'note' }, noteOf(it)), ...cells[0], both({}, r ? `${+r.angle.toFixed(2)}°` : ''), ...(each ? [both({}, r ? fmt(r.pixel) : '')] : [])),
+        el('tr', {}, both({ class: 'name' }, el('label', { translate: 'no' }, box, ` ${it.name}`), ...(r && !it.on ? [el('div', { class: 'hint' }, 'Not counted')] : [])), both({}, pic), both({}, open), both({ class: 'note' }, noteOf(it)), ...cells[0], both({}, r ? `${+r.angle.toFixed(2)}°` : ''), ...(each ? [both({}, r ? fmt(r.pixel) : '')] : [])),
         el('tr', {}, ...cells[1]));
       body.classList.toggle('off', !it.on || !r);
       bodies.push(body);

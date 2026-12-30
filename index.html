@@ -17,7 +17,7 @@
   <span id="fileName" class="muted">No image loaded</span>
   <span class="grow"></span>
   <button id="saveProject" disabled>Save project</button>
-  <a href="https://github.com/ToshihiroIguchi/CrossRuler#readme" target="_blank" rel="noopener">Help</a>
+  <button id="helpOpen">Help</button>
 </header>
 
 <main>
@@ -48,7 +48,7 @@
       <div class="row">
         <label for="barLength">Length</label>
         <input id="barLength" type="number" min="0" step="any" placeholder="e.g. 10">
-        <select id="unit" aria-label="Unit"><option>nm</option><option selected>µm</option><option>mm</option></select>
+        <select id="unit" aria-label="Unit" translate="no"><option value="nm">nm</option><option value="µm" selected>µm</option><option value="mm">mm</option></select>
       </div>
       <p id="scaleInfo" class="info" aria-live="polite"></p>
       <details>
@@ -118,7 +118,7 @@
 
   <div id="work">
     <div id="editBar" class="bar" role="status" hidden>
-      <span>Checking <b id="editName"></b>. Changes apply to this image only.</span>
+      <span>Checking <b id="editName" translate="no"></b>. Changes apply to this image only.</span>
       <span class="grow"></span>
       <button id="editSave" class="primary">Use this result</button><button id="editCancel">Back without changes</button>
     </div>
@@ -193,7 +193,42 @@
   <ul id="batchNotes" class="info" aria-live="polite"></ul>
   <div class="row end"><button value="">Cancel</button><button id="batchStart" class="primary" value="start">Start</button></div>
 </form></dialog>
-<dialog id="preview" aria-label="Measured image"><form method="dialog"><span id="previewName"></span><span class="grow"></span><button id="previewBack" type="button">Previous</button><button id="previewNext" type="button">Next</button><button id="previewCheck" type="button">Check</button><button>Close</button></form><img id="previewImg" alt=""></dialog>
+<dialog id="help" aria-labelledby="helpTitle"><form method="dialog"><h2 id="helpTitle">How to use CrossRuler</h2><button>Close</button></form>
+  <h3>Steps</h3>
+  <ol>
+    <li><b>Image.</b> Open, drop or paste an image. It never leaves your computer.</li>
+    <li><b>Scale.</b> Check that the green line covers the printed scale bar, then enter the length and unit printed next to it. Printed text is not read automatically. If the image file states the pixel size, no length is needed.</li>
+    <li><b>Region and direction.</b> The yellow frame should contain only the layers, without printed text. The dashed lines should run along the layers.</li>
+    <li><b>Phases.</b> Usually there is nothing to do here. See below.</li>
+    <li><b>Analyze.</b> Then compare the measurement lines with the image before you use the numbers.</li>
+    <li><b>More images.</b> Measures other images with the same setup.</li>
+  </ol>
+  <h3>Phases</h3>
+  <p>The phases are the two kinds of layers that alternate in the stack. Each gets its own thickness statistics.</p>
+  <ol>
+    <li>Press <i>Analyze</i> without painting. The phases are then told apart by brightness. <i>Phase A is brighter / darker</i> decides which of them is called A.</li>
+    <li>Turn on <i>Phases</i> above the image to see the result: blue is phase A, orange is phase B.</li>
+    <li>If they are confused, choose <i>Paint A</i> and draw a few short strokes inside layers of phase A. Do the same with <i>Paint B</i> for phase B, then analyze again. The strokes are examples to learn from, so there is no need to fill whole layers.</li>
+  </ol>
+  <p><i>Exclude</i> marks defects to leave out of the measurement. <i>Erase</i> removes strokes. The two names can be changed; they appear in the results and in the CSV files.</p>
+  <h3>Buttons above the image</h3>
+  <dl>
+    <dt>Move</dt><dd>Drag the image to see another part of it. This is the normal state, in which nothing is drawn.</dd>
+    <dt>Caliper</dt><dd>Drag between two points to measure that distance by hand, for example to check a result. It does not change the analysis. Click without dragging to remove these lines.</dd>
+    <dt>− and +</dt><dd>Zoom out and in. The mouse wheel does the same.</dd>
+    <dt>Fit</dt><dd>Show the whole image again.</dd>
+    <dt>Lines, Interruptions, Phases, Strokes</dt><dd>Show or hide what is drawn over the image. The results stay the same.</dd>
+  </dl>
+  <h3>Keys</h3>
+  <dl>
+    <dt translate="no">A, B, X, E</dt><dd>Paint A, paint B, exclude, erase</dd>
+    <dt translate="no">[ ]</dt><dd>Brush size</dd>
+    <dt translate="no">S, R, C</dt><dd>Scale line, region, caliper</dd>
+    <dt translate="no">Esc</dt><dd>Back to Move</dd>
+    <dt translate="no">Ctrl+Z</dt><dd>Undo the last stroke</dd>
+  </dl>
+</dialog>
+<dialog id="preview" aria-label="Measured image"><form method="dialog"><span id="previewName" translate="no"></span><span class="grow"></span><button id="previewBack" type="button">Previous</button><button id="previewNext" type="button">Next</button><button id="previewCheck" type="button">Check</button><button>Close</button></form><img id="previewImg" alt=""></dialog>
 <div id="tip" hidden></div>
 </body>
 </html>

@@ -96,7 +96,7 @@ async function setImage({ gray, rgba = null, chroma = null, width: w, height: h,
     img: { gray, rgba, chroma, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], calipers: [], scale: null, pixel: null, fromFile: false,
     roi: { x: 0, y: 0, w, h }, angle: 0, result: null, excluded: new Set(), hover: null, drag: null,
   });
-  $('fileName').textContent = `${name} · ${w} × ${h} px`;
+  $('fileName').translate = false; $('fileName').textContent = `${name} · ${w} × ${h} px`;
   $('error').textContent = ''; $('drop').hidden = true; $('toolbar').hidden = false; $('steps').disabled = true; $('saveProject').disabled = false;
   showPanel('results'); $('barLength').value = ''; $('pixelSize').value = ''; $('stretchY').value = 1;
   view.setImage(w, h);
@@ -327,8 +327,9 @@ $('zoomOut').onclick = () => view.zoomAt(1 / 1.4);
 $('fit').onclick = () => view.fit();
 for (const id of ['showLines', 'showGaps', 'showClasses', 'showStrokes']) $(id).onchange = () => view.render();
 
+$('helpOpen').onclick = () => { $('help').showModal(); $('help').scrollTop = 0; };
 addEventListener('keydown', (e) => {
-  if (!S.img || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (!S.img || $('help').open || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.code === 'Space' && e.target === $('view')) { view.space = true; e.preventDefault(); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { undo(); e.preventDefault(); }
   if (e.ctrlKey || e.metaKey || e.altKey) return;

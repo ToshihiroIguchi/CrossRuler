@@ -55,6 +55,9 @@ summary { cursor: pointer; margin-top: 6px; }
 #batchTable th, #batchTable td { padding-right: 8px; } #batchTable td { vertical-align: middle; } #batchTable tbody { border-bottom: 1px solid var(--line); } #batchTable tbody td { border-bottom: 0; }
 #batchTable .name { white-space: normal; overflow-wrap: anywhere; min-width: 130px; } #batchTable .left { text-align: left; }
 #batchTable .note { white-space: normal; padding-right: 12px; min-width: 180px; text-align: left; } #batchTable summary { margin: 0; } #batchTable tbody.off td { color: var(--ink2); }
+#help { width: min(680px, 94vw); max-height: 90vh; padding: 0 18px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); } #help::backdrop { background: #000a; }
+#help form { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; padding: 14px 0 8px; background: var(--surface); } #help h2 { margin: 0; font-size: 16px; }
+#help ol { margin: 6px 0; padding-left: 22px; } #help li { margin: 4px 0; } #help p { margin: 6px 0; } #help dl { display: grid; grid-template-columns: minmax(80px, 150px) 1fr; gap: 6px 14px; margin: 6px 0; } #help dt { font-weight: 600; } #help dd { margin: 0; }
 #preview { max-width: 96vw; max-height: 96vh; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
 #preview::backdrop { background: #000a; } #preview form { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 #preview img { display: block; max-width: 92vw; max-height: 84vh; }
