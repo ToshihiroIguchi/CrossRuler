@@ -6,8 +6,9 @@ import { findDirectionSteps } from './core/direction.js';
 import { findGrainsSteps } from './core/grains.js';
 import { heightAboveLegend } from './core/legend.js';
 import { readModel } from './core/network.js';
+import { findParticlesSteps } from './core/particles.js';
 import { detectScaleBars } from './core/scale.js';
-import { makeGrains } from './core/synthetic-grains.js';
+import { makeGrains, makeParticles } from './core/synthetic-grains.js';
 import { createPool } from './pool.js';
 
 const MAX_WORKERS = 6; // every worker holds a copy of the region
@@ -25,12 +26,12 @@ async function load() {
     return w;
   });
 }
-/** The model of the grains is only fetched when it is needed, and then kept. */
-let model = null;
-const grainModel = () => (model ??= fetch(new URL('./core/grains.model', import.meta.url)).then(async (r) => {
-  if (!r.ok) throw new Error(`grains.model could not be loaded (${r.status}).`);
+/** A model is only fetched when it is needed, and then kept. */
+const models = {};
+const modelOf = (name) => (models[name] ??= fetch(new URL(`./core/${name}.model`, import.meta.url)).then(async (r) => {
+  if (!r.ok) throw new Error(`${name}.model could not be loaded (${r.status}).`);
   return readModel(await r.arrayBuffer());
-}).catch((e) => { model = null; throw e; }));
+}).catch((e) => { delete models[name]; throw e; }));
 const loaded = load();
 loaded.catch(() => {}); // reported with the first request
 
@@ -41,12 +42,12 @@ async function handle({ id, type, payload }) {
     if (type === 'image') img = payload;
     else if (type === 'angle') result = await run(findDirectionSteps(img.gray, img.w, img.h, payload.roi));
     else if (type === 'bars') result = detectScaleBars(img.gray, img.w, img.h);
-    else if (type === 'sample') result = makeGrains(payload);
+    else if (type === 'sample') result = payload.separate ? makeParticles(payload) : makeGrains(payload);
     else if (type === 'height') result = heightAboveLegend(img.gray, img.w, img.h, payload.bars);
     else if (type === 'grains') {
-      const { x, y, w, h } = payload.roi, part = new Float32Array(w * h), net = await grainModel();
+      const { x, y, w, h } = payload.roi, part = new Float32Array(w * h), separate = payload.form === 'separate', net = await modelOf(separate ? 'particles' : 'grains');
       for (let v = 0; v < h; v++) for (let u = 0; u < w; u++) part[v * w + u] = img.gray[(y + v) * img.w + x + u];
-      result = await run(findGrainsSteps(net, part, w, h, {}, (value) => postMessage({ id, progress: value })));
+      result = await run((separate ? findParticlesSteps : findGrainsSteps)(net, part, w, h, {}, (value) => postMessage({ id, progress: value })));
     } else if (type === 'analyze') {
       // An image of a batch keeps what was learned from the reference image.
       const inputs = payload.inBatch ? ownInputs(setup, img.w, payload) : payload;

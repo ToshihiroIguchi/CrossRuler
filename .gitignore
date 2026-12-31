@@ -3,6 +3,7 @@ __pycache__/
 *.npz
 *.pt
 training/real/
+training/realp/
 data/
 *.log
 .DS_Store

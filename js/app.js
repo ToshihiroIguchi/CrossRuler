@@ -228,7 +228,10 @@ async function openSample(v) {
       $('barLength').value = 2; $('unit').value = 'µm'; refresh();
     } else if (v === 'grains') {
       await setImage({ ...await ask('sample', { width: 900, height: 640, size: 46, spread: 0.35, line: -40, stripes: 0.2, relief: 12, noise: 9, blurSigma: 1.2, shade: 60, seed: 3 }), text: '' }, 'synthetic grains');
-      setMode('grains');
+      setMode('grains'); grains.setForm('packed');
+    } else if (v === 'particles') {
+      await setImage({ ...await ask('sample', { separate: true, width: 900, height: 640, size: 44, spread: 0.4, cover: 0.45, seed: 4 }), text: '' }, 'synthetic particles');
+      setMode('grains'); grains.setForm('separate');
     } else if (v === 'synthetic') {
       const s = makeStack({ width: 900, height: 640, layers: 28, thicknessA: 12, thicknessB: 24, angle: 4, shadeX: 90, shadeY: 40, levelA: 150, levelB: 105, noise: 9, blurSigma: 2, gaps: 0.25,
         breaks: [[5, -210, 28], [9, 60, 45], [13, -90, 16], [17, 190, 34], [21, -30, 22]].map(([layer, from, size]) => ({ layer, from, to: from + size, level: 15 })) });
@@ -282,12 +285,12 @@ $('autoAngle').onclick = async () => { S.angle = await ask('angle', { roi: S.roi
 
 // ---------- tools ----------
 const HELP = {
-  pan: '', scale: 'Drag from one end of the scale bar to the other. Hold Shift for a horizontal line.', roi: 'Drag a rectangle around the layers.',
+  pan: '', scale: 'Drag from one end of the scale bar to the other. Hold Shift for a horizontal line.', roi: 'Drag a rectangle around the area to measure.',
   direction: 'Drag a line along one layer.', A: 'Paint inside a few layers of phase A.', B: 'Paint inside a few layers of phase B.',
   ignore: 'Paint over defects or areas to leave out.', erase: 'Erase strokes.',
   distance: 'Click two points, or drag.', perpendicular: 'Drag along a line or click two points of it, then click the point to measure.', path: 'Click along the path. Double-click or press Enter to finish.',
   angle: 'Click a point on one line, the corner, then a point on the other line.', circle: 'Click three points on the circle.',
-  ellipse: 'Click the two ends of the longest diameter, then the two ends of the shortest one, or drag along each.', join: 'Drag from one grain into the next to make them one.', split: 'Drag a line across a grain to cut it in two.', omit: 'Click grains to leave them out, or to count them again.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
+  ellipse: 'Click the two ends of the longest diameter, then the two ends of the shortest one, or drag along each.', join: 'Drag from one grain or particle into the next to make them one.', split: 'Drag a line across a grain or particle to cut it in two.', omit: 'Click grains or particles to leave them out, or to count them again.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
 };
 function setTool(t) {
   if (t !== S.tool) dims.leave();

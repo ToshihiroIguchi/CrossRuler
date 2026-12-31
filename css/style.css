@@ -29,7 +29,7 @@ body:not(.dims) .dim-only, body:not(.grains) .grain-only, body:is(.dims, .grains
 #saveProject { white-space: nowrap; flex: none; }
 #modes button { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 20px; border: 0; border-bottom: 4px solid transparent; border-radius: 0; color: var(--ink2); font-size: 16px; font-weight: 600; }
 #modes button:hover:not(:disabled) { background: var(--bg); color: var(--ink); } #modes button.on { border-bottom-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); color: var(--ink); } #modes button:focus-visible { outline-offset: -3px; }
-.kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; } .kinds button { display: flex; align-items: center; gap: 7px; } .kinds svg { fill: none; stroke: currentColor; stroke-width: 1.5; flex: none; }
+.kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; } .kinds button { display: flex; align-items: center; gap: 7px; } .kinds svg { fill: none; stroke: currentColor; stroke-width: 1.5; flex: none; } .kinds [data-form] { justify-content: center; padding: 4px; }
 #dimList { list-style: none; margin: 8px 0; padding: 0; } #dimList li { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-bottom: 1px solid var(--grid); border-left: 3px solid transparent; cursor: pointer; } #dimList li:hover { background: var(--bg); } #dimList li.on { border-left-color: var(--accent); background: var(--bg); }
 #dimList input { flex: 1; width: 40px; min-width: 0; border-color: transparent; background: none; padding: 2px 4px; } #dimList span { font-variant-numeric: tabular-nums; white-space: nowrap; } #dimList button { padding: 0 6px; }
 #left #angle { width: 66px; }

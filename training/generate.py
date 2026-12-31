@@ -1,7 +1,9 @@
-"""generate.py out.npz count seed : a set of synthetic samples, made in parallel. Sets of up to 1000 also hold the grain labels."""
+"""generate.py out.npz count seed [particles] : a set of synthetic samples, made in parallel. Sets of up to 1000 also hold the grain labels."""
 import sys, warnings, numpy as np
 from multiprocessing import Pool
-from synth import sample, normalise
+from synth import normalise
+if sys.argv[4:] == ['particles']: from synthp import sample
+else: from synth import sample
 def one(s):
     warnings.simplefilter('ignore'); r = np.random.default_rng(s);
     for _ in range(5):

@@ -1,4 +1,4 @@
-// Synthetic images of densely packed grains whose outlines are known, for tests.
+// Synthetic images of densely packed grains and of separate particles whose outlines are known, for tests and as samples.
 import { rng } from './forest.js';
 import { blur } from './image.js';
 
@@ -52,6 +52,40 @@ export function makeGrains({
     if (pores && (c - a) / 2 < pores) v = 30;
     gray[i] = v;
   }
+  const out = blur(gray, width, height, blurSigma);
+  for (let i = 0; i < n; i++) out[i] = Math.min(255, Math.max(0, out[i] + noise * normal()));
+  return { gray: out, width, height, labels, grains };
+}
+
+/**
+ * Round particles on a background, laid down one after the other, so that later ones cover earlier ones. Lengths are in
+ * pixels, levels in grey values. `cover` is the area of all particles as a share of the image, `overlap` how far two may cover
+ * each other, as a share of their joint radii, `level` the brightness above the background (negative: darker), `rim` that of
+ * the outline above the particle, `rough` the strength of a pattern on the surface.
+ * @returns the same as makeGrains; the label of the background is -1
+ */
+export function makeParticles({
+  width = 500, height = 400, size = 40, spread = 0.3, cover = 0.35, overlap = 0.1, level = 70, rim = 40, tone = 10, rough = 0,
+  stretch = 1, noise = 6, blurSigma = 1, shade = 0, seed = 1,
+} = {}) {
+  const rand = rng(seed), normal = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand()), n = width * height;
+  const labels = new Int32Array(n).fill(-1), gray = new Float32Array(n), placed = [], pattern = blur(Float32Array.from({ length: n }, normal), width, height, 2);
+  for (let i = 0; i < n; i++) gray[i] = (level < 0 ? 170 : 60) + shade * ((i % width) / width - 0.5);
+  let area = 0;
+  for (let tries = 0; tries < 20000 && area < cover * n; tries++) {
+    const r = 0.5 * size * Math.exp(Math.max(-2, Math.min(2, normal())) * spread), x = rand() * width, y = rand() * height, long = r * Math.sqrt(stretch), reach = Math.ceil(long) + 1;
+    if (placed.some((p) => Math.hypot(p.x - x, p.y - y) < (1 - overlap) * (p.long + long))) continue;
+    const own = tone * normal(), turn = rand() * Math.PI, c = Math.cos(turn), s = Math.sin(turn);
+    for (let v = Math.max(0, Math.floor(y - reach)); v <= Math.min(height - 1, y + reach); v++) for (let u = Math.max(0, Math.floor(x - reach)); u <= Math.min(width - 1, x + reach); u++) {
+      const from = Math.hypot(((u - x) * c + (v - y) * s) / Math.sqrt(stretch), ((v - y) * c - (u - x) * s) * Math.sqrt(stretch)), i = v * width + u;
+      if (from >= r) continue;
+      labels[i] = placed.length;
+      gray[i] = (level < 0 ? 170 : 60) + level + own + rim * Math.exp(-(r - from) / Math.max(1.5, 0.12 * r)) + rough * 6 * pattern[i] + shade * (u / width - 0.5);
+    }
+    placed.push({ x, y, long }); area += Math.PI * r * r;
+  }
+  const grains = placed.map(() => ({ area: 0, border: false }));
+  for (let i = 0; i < n; i++) if (labels[i] >= 0) { const g = grains[labels[i]], x = i % width; g.area++; if (!x || x === width - 1 || i < width || i >= n - width) g.border = true; }
   const out = blur(gray, width, height, blurSigma);
   for (let i = 0; i < n; i++) out[i] = Math.min(255, Math.max(0, out[i] + noise * normal()));
   return { gray: out, width, height, labels, grains };

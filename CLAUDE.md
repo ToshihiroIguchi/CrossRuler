@@ -10,7 +10,7 @@
 
 ## Technical constraints
 - Served as plain static files: no backend, no runtime dependencies, no CDN, no special HTTP headers (so no `SharedArrayBuffer`).
-- A build step is allowed in development only. Built files are committed, and the browser downloads them ready to use. At present this is `js/core/kernels.wasm`, built from the Rust crate in `wasm/`; the JavaScript itself is not built. The network `js/core/grains.model` is trained offline with the scripts in `training/` (Python, development only) and committed as well.
+- A build step is allowed in development only. Built files are committed, and the browser downloads them ready to use. At present this is `js/core/kernels.wasm`, built from the Rust crate in `wasm/`; the JavaScript itself is not built. The networks `js/core/grains.model` and `js/core/particles.model` are trained offline with the scripts in `training/` (Python, development only) and committed as well.
 - Images never leave the browser.
 - `js/core/` holds pure functions with no DOM access, so that Node can test them. UI code lives in `js/`.
 - Heavy work runs in `js/worker.js`, which hands independent parts to a pool of `js/helper.js` workers (`js/pool.js`). Such calculations are generators (`js/core/steps.js`), so the same code also runs in one thread.

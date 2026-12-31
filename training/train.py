@@ -1,30 +1,34 @@
-"""train.py out.pt minutes [train.npz] [start.pt] : trains for a given time and writes a checkpoint at every report.
+"""train.py out.pt minutes [train.npz] [start.pt] [--particles] : trains for a given time and writes a checkpoint at every report.
 
-Needs val.npz. Photographs in real/ are used too if there are any: NAME.pgm with NAME.lab, the grain number of every pixel as int32, plus 65536 under lettering."""
+Needs val.npz. Photographs in real/ are used too if there are any: NAME.pgm with NAME.lab, the grain number of every pixel as int32, plus 65536 under lettering.
+For separate particles these are valp.npz and realp/, where 0 is the background."""
 import sys, time, math, glob, numpy as np, torch, torch.nn.functional as F
 from scipy import ndimage as nd
 from net import Net
 from synth import normalise
+particles = '--particles' in sys.argv
+if particles: sys.argv.remove('--particles')
 out, minutes = sys.argv[1], float(sys.argv[2]); data = sys.argv[3] if len(sys.argv) > 3 else 'train.npz'; start = sys.argv[4] if len(sys.argv) > 4 else None
 torch.manual_seed(0); torch.set_num_threads(10); r = np.random.default_rng(int(time.time()) if start else 0)
-Z = np.load(data); X, T = Z['x'], Z['t']; V = np.load('val.npz'); VX = torch.tensor(V['x'][:96, None] / 25., dtype=torch.float32); VT = torch.tensor(V['t'][:96])
+Z = np.load(data); X, T = Z['x'], Z['t']; V = np.load('valp.npz' if particles else 'val.npz'); VX = torch.tensor(V['x'][:96, None] / 25., dtype=torch.float32); VT = torch.tensor(V['t'][:96])
 def pgm(f):
     b = open(f, 'rb').read(); h = b.split(b'\n', 3)[:3]; w, k = map(int, h[1].split()); return np.frombuffer(b[-w * k:], np.uint8).reshape(k, w).astype(np.float32)
-REAL = [(g := pgm(f[:-3] + 'pgm'), np.fromfile(f, '<i4').reshape(g.shape)) for f in sorted(glob.glob('real/*.lab'))]
+REAL = [(g := pgm(f[:-3] + 'pgm'), np.fromfile(f, '<i4').reshape(g.shape)) for f in sorted(glob.glob('realp/*.lab' if particles else 'real/*.lab'))]
 def edges(l):
     e = np.zeros(l.shape, bool); a = l[:, 1:] != l[:, :-1]; e[:, 1:] |= a; e[:, :-1] |= a; a = l[1:] != l[:-1]; e[1:] |= a; e[:-1] |= a; return e
 def real(n=256):
-    g, l = REAL[r.integers(len(REAL))]; z = np.exp(r.uniform(np.log(.6), np.log(1.8))); y, x = np.mgrid[:n, :n] / z; H, W = g.shape
+    g, l = REAL[r.integers(len(REAL))]; z = np.exp(r.uniform(np.log(.6), np.log(3 if particles else 1.8))); y, x = np.mgrid[:n, :n] / z; H, W = g.shape
     y = y + r.uniform(0, max(0, H - n / z)); x = x + r.uniform(0, max(0, W - n / z)); per = lambda q, m: np.abs((q + m - 1) % (2 * m - 2) - (m - 1)) if m > 1 else q * 0
     y, x = (H - 1) - per(y, H), (W - 1) - per(x, W)
     q = nd.map_coordinates(nd.gaussian_filter(g, .4 / z) if z < 1 else g, [y, x], order=1); t = l[np.rint(y).astype(int), np.rint(x).astype(int)]
     q = normalise(q); q = nd.gaussian_filter(q, r.uniform(0, 1.2)); u = nd.gaussian_filter(r.standard_normal((n, n)), r.uniform(.3, .9)); q = q + np.exp(r.uniform(np.log(.03), np.log(.8))) * u / u.std()
     if r.random() < .3: q = q + r.uniform(.5, 2) * nd.gaussian_filter(r.standard_normal((n, n)), 40) * 100
+    if particles: return normalise(q), np.uint8(edges(t) + 2 * (t == 0))
     return normalise(q), np.uint8(edges(t & 0xffff) * (t < 65536) + 8 + 4 * (t >= 65536))
 def batch(n=8):
     xs, ts = [], []
     for _ in range(n):
-        if REAL and r.random() < .2: x, t = real()
+        if REAL and r.random() < (.25 if particles else .2): x, t = real()
         else: k = r.integers(len(X)); x, t = X[k] / 25., T[k]
         k = r.integers(4); x, t = np.rot90(x, k), np.rot90(t, k)
         if r.random() < .5: x, t = x[:, ::-1], t[:, ::-1]

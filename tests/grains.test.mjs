@@ -1,31 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import './kernels.mjs';
+import { compareGrains as compare, loadModel as load } from './grain-helpers.mjs';
 import { makeGrains } from '../js/core/synthetic-grains.js';
 import { GRAIN, LETTERING, PORE, cutAt, findGrainsSteps, mergeOrder, setApart, sizesFor, watershed } from '../js/core/grains.js';
-import { equivalentDiameter, joinRegions, measureRegions, outlinesOf, splitRegion } from '../js/core/grain-edit.js';
-import { networkTiles, readModel, resample } from '../js/core/network.js';
+import { joinRegions, measureRegions, outlinesOf, splitRegion } from '../js/core/grain-edit.js';
+import { networkTiles, resample } from '../js/core/network.js';
+import { findParticlesSteps } from '../js/core/particles.js';
 import { JOBS } from '../js/core/jobs.js';
 import { runSteps } from '../js/core/steps.js';
 
-const file = readFileSync(new URL('../js/core/grains.model', import.meta.url));
-const net = readModel(file.buffer.slice(file.byteOffset, file.byteOffset + file.length));
-const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
+const net = load('grains'), particleNet = load('particles');
 
-/** Share of true and of found grains with a partner that covers the same pixels by more than half, and the error of the mean diameter. */
-function compare(s) {
-  const { labels, kind } = runSteps(findGrainsSteps(net, s.gray, s.width, s.height)), found = new Map(measureRegions(labels, s.width, s.height, kind).map((r) => [r.id, r])), common = new Map();
-  labels.forEach((l, i) => { const k = `${l} ${s.labels[i]}`; common.set(k, (common.get(k) ?? 0) + 1); });
-  const truth = s.grains.filter((g) => g.area && !g.border), inner = [...found.values()].filter((r) => r.kind === GRAIN && !r.cut);
-  let hitTruth = 0, hitFound = 0;
-  common.forEach((n, k) => {
-    const [a, b] = k.split(' ').map(Number), r = found.get(a), g = s.grains[b];
-    if (r.kind === GRAIN && n / (r.area + g.area - n) > 0.5) { hitTruth += !g.border; hitFound += !r.cut; }
-  });
-  return { recall: hitTruth / truth.length, precision: hitFound / inner.length, size: mean(inner.map((r) => equivalentDiameter(r.area))) / mean(truth.map((g) => equivalentDiameter(g.area))) - 1 };
-}
-
+const outline = (s) => compare(s, runSteps(findGrainsSteps(net, s.gray, s.width, s.height)));
 const base = { width: 360, height: 300, size: 32, seed: 5 };
 const cases = {
   'dark lines': { line: -50 },
@@ -40,23 +27,23 @@ const cases = {
   'blurred image': { line: -70, blurSigma: 2.5 },
 };
 for (const [name, spec] of Object.entries(cases)) test(`grains are outlined: ${name}`, () => {
-  const r = compare(makeGrains({ ...base, ...spec }));
+  const r = outline(makeGrains({ ...base, ...spec }));
   assert.ok(r.recall > 0.9 && r.precision > 0.9, JSON.stringify(r));
   assert.ok(Math.abs(r.size) < 0.07, JSON.stringify(r));
 });
 
 test('grains are mostly outlined where they differ in brightness only, and where a fifth of the boundaries is invisible', () => {
   for (const spec of [{ tone: 25, line: 0 }, { line: -45, gaps: 0.2 }]) {
-    const r = compare(makeGrains({ ...base, ...spec }));
+    const r = outline(makeGrains({ ...base, ...spec }));
     assert.ok(r.recall > 0.75 && r.precision > 0.75 && Math.abs(r.size) < 0.12, JSON.stringify(r));
   }
 });
 
-test('everything the calculation hands out can be run by a worker', () => {
-  const s = makeGrains({ ...base, width: 90, height: 60, line: -50 }), steps = findGrainsSteps(net, s.gray, 90, 60);
+for (const [name, own, find] of [['grains', net, findGrainsSteps], ['particles', particleNet, findParticlesSteps]]) test(`everything the calculation of ${name} hands out can be run by a worker`, () => {
+  const s = makeGrains({ ...base, width: 90, height: 60, line: -50 }), steps = find(own, s.gray, 90, 60);
   for (let at = steps.next(); !at.done; at = steps.next(Array.isArray(at.value) ? undefined : at.value.run())) for (const j of [at.value].flat()) {
     assert.ok(JOBS[j.type]);
-    assert.equal(j.shared, net, 'a worker keeps the network and is not sent anything empty');
+    assert.equal(j.shared, own, 'a worker keeps the network and is not sent anything empty');
   }
 });
 

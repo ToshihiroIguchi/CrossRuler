@@ -52,11 +52,30 @@ Coloured lines along the interfaces of a grey image replace steps 2, 3, 5 and 6.
 5. **Pores and lettering.** Pores that lie inside one grain are part of it. Others, and lettering, are regions of their own and not counted.
 6. **Diameters.** Grains cut by the edge of the region or by lettering are not counted. The diameter is that of the circle with the same area, in the plane of the image. It is not corrected to the size in three dimensions.
 
+### Separate particles
+
+The first two steps are the same, with a network of its own (`js/core/particles.model`), which marks boundary, background and lettering. The rest differs:
+
+1. **Averaging.** The probabilities found at all sizes of the image are averaged instead of choosing one size. Sizes in which the particles are less than some 12 px wide blur the outlines. They are left out in a second pass, once the typical diameter is known (half of the area belongs to larger particles).
+2. **Background.** Its probability is averaged over small regions without a boundary inside; those of 0.6 and more are background.
+3. **Outlines.** What is not background is split by a watershed of the boundary probabilities, and parts are merged across their weakest boundary up to a probability of 0.6. The limit rises to 0.8 for particles between 25 and 80 px, because large ones show the structure of their surface.
+4. **Lettering.** Small bright particles can look like lettering to the network. Regions count as lettering only if most of those that look like it are not round. Regions below 28 px in area are dropped.
+
 ## Verification
 
 `tests/` compares results with synthetic images of exactly known thickness, covering tilt, shading, waviness, blur, low contrast, interrupted layers, voids, pores, a granular phase, patchy brightness and reduced resolution. Typical conditions must stay within 0.2 px mean bias. With drawn lines the mean bias must stay within 0.1 px, or 0.2 px with colour spread as by compression. Interruptions of 12 to 30 px must be found completely, with their total length per layer within 3 px of 62 px and the void share within 0.03.
 
 Grains were compared with drawn outlines in three photographs from one article, which were also looked at during development: about 70 % of the grains agree (more than half of their joint area in common), and the mean diameter is 7 to 11 % too small. In seven photographs that had not been used before and have no drawn outlines, the result looked right in three; the other four, with very faint, bright or wide boundaries, all gave the warning of low reliability.
+
+Separate particles were compared with outlines drawn by others in 39 photographs that the network was not trained on. The settings of the steps above were chosen with these photographs, so new ones may give somewhat lower values. Agreement is the harmonic mean of the shares of drawn and of found particles that have a partner (more than half of their joint area in common):
+
+| Photographs | Agreement | Typical error of the mean diameter |
+|---|---|---|
+| Round particles with a structured surface, touching and overlapping (5) | 0.81 | 3 % |
+| Particles of various shapes, some tiny, spread or in clusters (24) | 0.89 | 7 % |
+| Irregular fragments on a filter with holes (10) | 0.50 | 21 % |
+
+Some small fragments of the last group were not drawn, so that it cannot reach 1. Seven of its ten photographs give the warning of low reliability.
 
 ## Limits
 
@@ -79,4 +98,5 @@ Grains were compared with drawn outlines in three photographs from one article, 
 - Local measurements along one layer are correlated, so their number overstates the statistical certainty.
 - Grains: thin plates that lie close together, clusters of very fine grains and very rough surfaces are outlined less reliably. Dark grains can be taken for pores. Small spurious regions between grains pull the mean diameter down, so look at the median and the histogram too.
 - Large black grains between bright boundaries can be taken for pores, and wide bright boundaries for lettering.
+- Separate particles: a grainy background can give small false particles, and the rear ones in dense clusters are missed. Outlines tend to lie up to 1 px too far out in sharp images and further in blurred ones, which matters for small particles; below 20 px a warning appears. An image printed with lettering among round particles may have the lettering counted.
 - Grains cut by the edge are not counted. Large grains are cut more often, so the mean is slightly too small if the region is only a few grains wide.

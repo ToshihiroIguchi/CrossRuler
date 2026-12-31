@@ -104,8 +104,8 @@ export function explained(cue, labels, w, h, reach) {
   return all ? close / all - area / (w * h) : 0;
 }
 
-/** What a region is. Pores and lettering are not grains. */
-export const GRAIN = 0, PORE = 1, LETTERING = 2;
+/** What a region is. Only grains are counted; separate particles count as grains. */
+export const GRAIN = 0, PORE = 1, LETTERING = 2, BACKGROUND = 3;
 
 /** Pixels in which the network is sure of a pore or of lettering. */
 const otherAt = (planes, n, i) => (planes[n + i] > 0.5 ? PORE : planes[2 * n + i] > 0.5 ? LETTERING : GRAIN);

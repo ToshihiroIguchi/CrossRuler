@@ -1,5 +1,5 @@
-// Grain sizes: finding the outlines, correcting them, the results beside and below the image, and output.
-import { GRAIN, LETTERING, PORE } from './core/grains.js';
+// Sizes of densely packed grains and of separate particles: finding the outlines, correcting them, the results beside and below the image, and output.
+import { BACKGROUND, GRAIN, LETTERING, PORE } from './core/grains.js';
 import { equivalentDiameter, joinRegions, measureRegions, outlinesOf, splitRegion } from './core/grain-edit.js';
 import { summarize } from './core/stats.js';
 import { distributionCharts, el, fmt } from './charts.js';
@@ -8,11 +8,12 @@ import { csv, download } from './export.js';
 const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const OUTLINE = '#ff5a1f', TOOLS = ['join', 'split', 'omit'];
 const FILL = { pore: [40, 110, 255, 130], lettering: [60, 200, 90, 130], cut: [0, 0, 0, 110], omitted: [0, 0, 0, 190] };
-const UNSURE = 0.8; // clarity below which outlines were often wrong in the images used for development
+const UNSURE = { packed: 0.8, separate: 0.75 }; // clarity below which outlines were often wrong in the images used for development
+const NOUN = { packed: 'grain', separate: 'particle' };
 
 /** The state is kept in `S.grains`, null until grains were found, so that it goes with its image. */
 export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, base, tick, token }) {
-  let hover = -1;
+  let hover = -1, form = 'packed';
   const scale = (g) => [g.roi.w / g.w, g.roi.h / g.h];
   const toLabels = (g, [x, y]) => { const [fx, fy] = scale(g); return [(x + 0.5 - g.roi.x) / fx - 0.5, (y + 0.5 - g.roi.y) / fy - 0.5]; };
   function regionAt(p) {
@@ -38,12 +39,12 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
 
   async function find() {
     if (S.busy) return;
-    const now = token(), bar = $('grainProgress'), roi = { ...S.roi };
+    const now = token(), wanted = form, bar = $('grainProgress'), roi = { ...S.roi };
     setBusy(true); $('error').textContent = ''; bar.hidden = false; bar.firstElementChild.value = 0;
     try {
-      const r = await ask('grains', { roi }, (v) => { bar.firstElementChild.value = v; bar.lastElementChild.textContent = `${Math.round(100 * v)} %`; });
+      const r = await ask('grains', { roi, form: wanted }, (v) => { bar.firstElementChild.value = v; bar.lastElementChild.textContent = `${Math.round(100 * v)} %`; });
       if (now !== token()) return;
-      S.grains = { roi, w: r.w, h: r.h, labels: r.labels, kind: r.kind, clarity: r.clarity, omitted: new Set(), undo: [], edits: 0 };
+      S.grains = { roi, form: wanted, w: r.w, h: r.h, labels: r.labels, kind: r.kind, clarity: r.clarity, omitted: new Set(), undo: [], edits: 0 };
       update(); show();
     } catch (e) { fail(e); } finally { setBusy(false); bar.hidden = true; }
   }
@@ -64,7 +65,8 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
   function drag(a, b) {
     if (!TOOLS.includes(S.tool)) return false;
     if (!S.grains || !b) return true;
-    const from = regionAt(a), to = regionAt(b);
+    const from = regionAt(a), to = regionAt(b), middle = regionAt([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), { kind } = S.grains;
+    if ((S.tool === 'split' ? [middle] : [from, to]).some((id) => kind[id] === BACKGROUND)) { $('status').textContent = 'That is background.'; return true; }
     if (S.tool === 'omit' && to >= 0) change((g) => { if (!g.omitted.delete(to)) g.omitted.add(to); return true; });
     if (S.tool === 'join' && from >= 0 && to >= 0 && from !== to) change((g) => { Object.assign(g, joinRegions(g, from, to)); g.omitted.delete(to); return true; });
     if (S.tool === 'split') change((g) => { const s = splitRegion(g, g.w, g.h, toLabels(g, a), toLabels(g, b)); if (s) Object.assign(g, s); return !!s; });
@@ -94,29 +96,34 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     const g = S.grains, p = pixelSize(), [fx, fy] = scale(g), unit = p.unit, area = fx * fy * p.sx * p.sy;
     const grains = g.regions.filter((r) => r.kind === GRAIN).map((r) => ({ ...r, area: r.area * area, diameter: equivalentDiameter(r.area * area), used: !r.cut && !g.omitted.has(r.id) }));
     const used = grains.filter((r) => r.used), of = (k) => g.regions.reduce((s, r) => s + (r.kind === k ? r.area : 0), 0);
-    return { grains, used, unit, stats: summarize(used.map((r) => r.diameter)), porosity: of(PORE) / (of(PORE) + of(GRAIN) || 1) };
+    return { grains, used, unit, stats: summarize(used.map((r) => r.diameter)), porosity: of(PORE) / (of(PORE) + of(GRAIN) || 1), cover: of(GRAIN) / (of(GRAIN) + of(BACKGROUND) || 1) };
   }
   function show() {
     const g = S.grains;
     $('grainResult').hidden = $('grainEdit').hidden = $('grainLayers').hidden = $('grainPanels').hidden = !g;
-    $('grainNote').textContent = g ? '' : 'No results yet. Press Find grains.';
+    $('grainNote').textContent = g ? '' : `No results yet. Press Find ${NOUN[form]}s.`;
     if (g) {
-      const { grains, used, unit, stats, porosity } = results(), cut = grains.filter((r) => r.cut).length, left = grains.length - used.length - cut;
+      const p = pixelSize(), [fx, fy] = scale(g), { grains, used, unit, stats, porosity, cover } = results(), noun = NOUN[g.form], cut = grains.filter((r) => r.cut).length, left = grains.length - used.length - cut;
       const card = (name, value, note) => el('div', { class: 'card' }, el('span', {}, name), el('b', { translate: 'no' }, value), el('span', { class: 'hint' }, note));
       $('grainCards').replaceChildren(
-        card('Grain diameter', used.length ? `${fmt(stats.mean)} ± ${fmt(stats.sd, 3)} ${unit}` : '–', `Mean ± SD of ${many(used.length, 'grain')}`),
+        card(`${g.form === 'packed' ? 'Grain' : 'Particle'} diameter`, used.length ? `${fmt(stats.mean)} ± ${fmt(stats.sd, 3)} ${unit}` : '–', `Mean ± SD of ${many(used.length, noun)}`),
         card('Median', used.length ? `${fmt(stats.median)} ${unit}` : '–', used.length ? `90 % lie between ${fmt(stats.p5)} and ${fmt(stats.p95)} ${unit}` : ''));
       const notes = [];
-      if (JSON.stringify(g.roi) !== JSON.stringify(S.roi)) notes.push('⚠ The region changed since the grains were found. Find them again to update.');
+      if (JSON.stringify(g.roi) !== JSON.stringify(S.roi)) notes.push(`⚠ The region changed since the ${noun}s were found. Find them again to update.`);
+      if (g.form !== form) notes.push(`⚠ These are the results for ${g.form === 'packed' ? 'densely packed grains' : 'separate particles'}. Press Find ${NOUN[form]}s to update.`);
       if (unit === 'px') notes.push('⚠ No scale is set, so lengths are in pixels.');
-      if (g.clarity < UNSURE) notes.push('⚠ Low reliability: many boundaries are hard to see in this image. Compare the outlines with the image before you use the numbers.');
-      if (used.length < 50) notes.push(`⚠ Only ${many(used.length, 'whole grain')}. Mean and distribution are uncertain; measure a larger area if you can.`);
-      if (cut) notes.push(`Not counted: ${many(cut, 'grain')} cut by the edge of the region or by lettering.`);
-      if (left) notes.push(`Left out by hand: ${many(left, 'grain')}.`);
+      if (grains.length && g.clarity < UNSURE[g.form]) notes.push(`⚠ Low reliability: many ${noun === 'grain' ? 'boundaries are hard to see in this image' : 'particles are hard to tell from the background or from each other'}. Compare the outlines with the image before you use the numbers.`);
+      if (!grains.length) notes.push(`⚠ No ${noun}s were found.`);
+      if (g.form === 'separate' && used.length && stats.median / Math.sqrt(p.sx * p.sy * fx * fy) < 20) notes.push('⚠ The particles are only a few pixels wide, so their size is uncertain by one or two pixels. A higher magnification helps.');
+      else if (used.length < 50) notes.push(`⚠ Only ${many(used.length, `whole ${noun}`)}. Mean and distribution are uncertain; measure a larger area if you can.`);
+      if (cut) notes.push(`Not counted: ${many(cut, noun)} cut by the edge of the region or by lettering.`);
+      if (left) notes.push(`Left out by hand: ${many(left, noun)}.`);
       if (porosity > 0.001) notes.push(`Pores cover ${(100 * porosity).toFixed(1)} % of the area.`);
+      if (g.form === 'separate' && grains.length) notes.push(`Particles cover ${(100 * cover).toFixed(1)} % of the area.`);
       if (g.edits > 0) notes.push(`${many(g.edits, 'correction')} by hand.`);
       $('grainWarnings').replaceChildren(...notes.map((n) => el('li', {}, n)));
-      $('grainChart').replaceChildren(...(used.length ? [distributionCharts(used.map((r) => r.diameter), 'Grains', 'fa', unit, stats, { quantity: 'diameter', of: 'grains' })] : []));
+      $('grainChart').replaceChildren(...(used.length ? [distributionCharts(used.map((r) => r.diameter), g.form === 'packed' ? 'Grains' : 'Particles', 'fa', unit, stats, { quantity: 'diameter', of: `${noun}s` })] : []));
+      $('grainPores').hidden = g.form !== 'packed';
       $('grainUndo').disabled = !g.undo.length;
     }
     view.render();
@@ -129,26 +136,33 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     const r = id >= 0 && g.regions.find((x) => x.id === id);
     if (!r) { $('status').textContent = ''; return; }
     const { grains, unit } = results(), grain = grains.find((x) => x.id === id);
-    $('status').textContent = grain ? `Diameter ${fmt(grain.diameter)} ${unit}${r.cut ? ', cut and not counted' : g.omitted.has(id) ? ', left out' : ''}` : r.kind === PORE ? 'Pore' : 'Lettering or margin';
+    $('status').textContent = grain ? `Diameter ${fmt(grain.diameter)} ${unit}${r.cut ? ', cut and not counted' : g.omitted.has(id) ? ', left out' : ''}` : r.kind === PORE ? 'Pore' : r.kind === BACKGROUND ? 'Background' : 'Lettering or margin';
   }
 
+  function setForm(f) {
+    form = f;
+    document.querySelectorAll('[data-form]').forEach((b) => { b.classList.toggle('on', b.dataset.form === f); b.setAttribute('aria-pressed', b.dataset.form === f); });
+    $('grainRun').textContent = `Find ${NOUN[f]}s`;
+    if (S.img) show();
+  }
+  document.querySelectorAll('[data-form]').forEach((b) => { b.onclick = () => setForm(b.dataset.form); });
   $('grainRun').onclick = find;
   $('grainUndo').onclick = undo;
   for (const id of ['showOutlines', 'showFill']) $(id).onchange = () => view.render();
   const number = (x) => (Number.isFinite(x) ? String(+x.toPrecision(6)) : '');
   $('grainCopy').onclick = () => {
     const { stats: s, unit } = results();
-    copy($('grainCopy'), [['Grains', `Mean diameter (${unit})`, `SD (${unit})`, `Median (${unit})`, `5 % (${unit})`, `95 % (${unit})`], [s.n, ...[s.mean, s.sd, s.median, s.p5, s.p95].map(number)]]);
+    copy($('grainCopy'), [[S.grains.form === 'packed' ? 'Grains' : 'Particles', `Mean diameter (${unit})`, `SD (${unit})`, `Median (${unit})`, `5 % (${unit})`, `95 % (${unit})`], [s.n, ...[s.mean, s.sd, s.median, s.p5, s.p95].map(number)]]);
   };
   $('grainCsv').onclick = () => {
     const g = S.grains, { grains, unit } = results(), [fx, fy] = scale(g);
-    download(`${base()}_grains.csv`, csv([['grain', 'counted', `diameter_${unit}`, `area_${unit}2`, 'x_px', 'y_px', 'cut'],
+    download(`${base()}_${NOUN[g.form]}s.csv`, csv([[NOUN[g.form], 'counted', `diameter_${unit}`, `area_${unit}2`, 'x_px', 'y_px', 'cut'],
       ...grains.map((r, i) => [i + 1, r.used ? 'yes' : 'no', r.diameter, r.area, g.roi.x + (r.x + 0.5) * fx - 0.5, g.roi.y + (r.y + 0.5) * fy - 0.5, r.cut ? 'yes' : 'no'])]), 'text/csv');
   };
   $('grainPng').onclick = async () => {
     const c = new OffscreenCanvas(S.img.w, S.img.h), t = c.getContext('2d');
     t.translate(0.5, 0.5); t.drawImage(S.img.canvas, -0.5, -0.5); draw(t, Math.max(0.6, S.img.w / 1600), true);
-    download(`${base()}_grains.png`, await c.convertToBlob({ type: 'image/png' }));
+    download(`${base()}_${NOUN[S.grains.form]}s.png`, await c.convertToBlob({ type: 'image/png' }));
   };
-  return { show, draw, drag, undo, point };
+  return { show, setForm, draw, drag, undo, point };
 }
