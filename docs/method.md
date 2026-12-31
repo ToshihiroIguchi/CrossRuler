@@ -49,7 +49,7 @@ Coloured lines along the interfaces of a grey image replace steps 2, 3, 5 and 6.
 
 1. **Sizes.** The region is reduced to at most 1600 px along its longer side. The network then looks at it in up to six sizes, from 1.5 times enlarged down to about 250 px, because grains are recognised best when they are some 10 to 100 px wide. At every size, the local mean and contrast are evened out first.
 2. **Boundaries.** A small convolutional network (U shape, about 0.9 million weights) gives every pixel a probability of being a boundary, a pore, or lettering. It was trained mostly on synthetic images with known boundaries; see [training/README.md](../training/README.md). Every part of the image is seen twice, upright and turned by 180°, and the two answers are averaged. Large images are processed in overlapping tiles.
-3. **Outlines.** A watershed of the boundary probabilities splits the region into many small parts. Parts are merged across their weakest boundary, on average along its length, until no boundary is below a probability of 0.4. Regions in which the probability nowhere falls to 0.05 are slivers inside a broad boundary; they join the neighbour behind their weakest boundary. Their size does not matter, because small grains do have such an interior.
+3. **Outlines.** A watershed of the boundary probabilities splits the region into many small parts. Parts are merged across their weakest boundary, on average along its length, until no boundary is below a probability of 0.5. Regions in which the probability nowhere falls to 0.05 are slivers inside a broad boundary; they join the neighbour behind their weakest boundary. Their size does not matter, because small grains do have such an interior.
 4. **Choice of size.** For every size, the share of the boundary probability that lies on the outlines is compared with the share of the area there, before slivers are joined. The size with the largest difference is used.
 5. **Pores and lettering.** Pores that lie inside one grain are part of it. Others, and lettering, are regions of their own and not counted.
 6. **Diameters.** Grains cut by the edge of the region or by lettering are not counted. The diameter is that of the circle with the same area, in the plane of the image. It is not corrected to the size in three dimensions.
@@ -89,7 +89,19 @@ Snapping to edges must stay within 0.05 px mean bias and 0.15 px scatter (RMS) u
 
 Areas are compared with synthetic images of three colours whose areas are known, also with strong noise, low contrast, hues of nearly equal brightness and shading. Shares must stay within 1 percentage point, and more than 97.5 % of the pixels must agree. They have not been compared with drawn areas in photographs.
 
-Grains were compared with drawn outlines in three photographs from one article, which were also looked at during development: about 70 % of the grains agree (more than half of their joint area in common), and the mean diameter is 1 to 8 % too small. In seven photographs that had not been used before and have no drawn outlines, the result looked right in three; the other four, with very faint, bright or wide boundaries, all gave the warning of low reliability.
+Grains were compared with drawn outlines in three photographs from one article, which were also looked at during development: about 75 % of the grains agree (more than half of their joint area in common), and the error of the mean diameter is between -4 and +4 %. In seven photographs that had not been used before and have no drawn outlines, the result looked right in three; the other four, with very faint, bright or wide boundaries, all gave the warning of low reliability.
+
+Other kinds of images can be much worse. Parts of five more photographs, not used for training, were compared with outlines corrected by eye. An AI assistant corrected them, not a person, and started from an answer of the same network, so boundaries that the network misses altogether may be missing there too. Places that could not be judged were left out. Found is the share of the grains with a partner, right the share of the outlines with one:
+
+| Photograph | Found | Right | Error of the mean diameter |
+|---|---|---|---|
+| Fine grains, dark boundaries | 0.98 | 0.98 | 0 % |
+| Polished, wide dark boundaries, striped grains | 0.87 | 0.88 | -1 % |
+| Two phases, low contrast, pores | 0.97 | 0.73 | -21 % |
+| Free surface with gaps between the grains | 0.95 | 0.70 | -26 % |
+| Rough surface, cracks and debris | 0.97 | 0.49 | -40 % |
+
+Hardly any grain is missed, but pores, gaps and debris are split into small false grains. None of these five photographs gives the warning of low reliability.
 
 Separate particles were compared with outlines drawn by others in 39 photographs that the network was not trained on. The settings of the steps above were chosen with these photographs, so new ones may give somewhat lower values. Agreement is the harmonic mean of the shares of drawn and of found particles that have a partner (more than half of their joint area in common):
 
@@ -122,7 +134,7 @@ Some small fragments of the last group were not drawn, so that it cannot reach 1
 - Snapping to edges does not correct for blur. A layer thinner than about 4 times the blur width (as standard deviation) comes out too thick: by 0.4 px for 5 px with a blur of 1.2 px, and by 0.8 px for 10 px with a blur of 3 px. In grainy or blotchy areas it can take the edge of a grain or a blotch, so check the blue square. In very noisy images, such as the layered sample image, it finds an edge only here and there, and most points stay where they are set.
 - One layer direction per region. Strongly curved stacks should be split into regions.
 - Local measurements along one layer are correlated, so their number overstates the statistical certainty.
-- Grains: thin plates that lie close together, clusters of very fine grains and very rough surfaces are outlined less reliably. Dark grains can be taken for pores. Small spurious regions between grains can still pull the mean diameter down. Where boundaries are hardly visible or grains are only some 10 px wide, a few of the smallest grains are joined to a neighbour, which makes it larger. Look at the median and the histogram too.
+- Grains: thin plates that lie close together, clusters of very fine grains and very rough surfaces are outlined less reliably. Dark grains can be taken for pores. Small spurious regions in pores, gaps and debris between the grains can pull the mean diameter down by a quarter or more, without a warning; remove them by hand or select a region without them. Neighbours that differ only slightly in brightness can be taken for one grain. Where boundaries are hardly visible or grains are only some 10 px wide, a few of the smallest grains are joined to a neighbour, which makes it larger. Look at the median and the histogram too.
 - Large black grains between bright boundaries can be taken for pores, and wide bright boundaries for lettering.
 - Separate particles: a grainy background can give small false particles, and the rear ones in dense clusters are missed. Outlines tend to lie up to 1 px too far out in sharp images and further in blurred ones, which matters for small particles; below 20 px a warning appears. An image printed with lettering among round particles may have the lettering counted.
 - Grains cut by the edge are not counted. Large grains are cut more often, so the mean is slightly too small if the region is only a few grains wide.

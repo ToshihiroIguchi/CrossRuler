@@ -10,7 +10,7 @@ import { dot, legend, table } from './report.js';
 const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const OUTLINE = '#ff5a1f', TOOLS = ['join', 'split', 'omit'];
 const FILL = { pore: [40, 110, 255, 130], lettering: [60, 200, 90, 130], cut: [0, 0, 0, 110], omitted: [0, 0, 0, 190] };
-const UNSURE = { packed: 0.8, separate: 0.75 }; // clarity below which outlines were often wrong in the images used for development
+const UNSURE = { packed: 0.82, separate: 0.75 }; // clarity below which outlines were often wrong in the images used for development
 const NOUN = { packed: 'grain', separate: 'particle' };
 
 /** The state is kept in `S.grains`, null until grains were found, so that it goes with its image. */
