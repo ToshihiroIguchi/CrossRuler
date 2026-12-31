@@ -144,6 +144,24 @@ export const GRAIN = 0, PORE = 1, LETTERING = 2, BACKGROUND = 3;
 /** Pixels in which the network is sure of a pore or of lettering. */
 const otherAt = (planes, n, i) => (planes[n + i] > 0.5 ? PORE : planes[2 * n + i] > 0.5 ? LETTERING : GRAIN);
 
+/**
+ * Large dark lettering looks like pores close by, and like lettering only from further away. Pores that are mostly lettering
+ * in the planes of one smaller size of the image become lettering; `planes` are changed. Specks are left as they are.
+ */
+export function pickLettering(planes, smaller, w, h, { share = 0.8, least = 30 } = {}) {
+  const n = w * h, seen = new Uint8Array(n), stack = new Int32Array(n), pore = Uint8Array.from({ length: n }, (_, i) => +(planes[n + i] > 0.5));
+  for (let s = 0; s < n; s++) {
+    if (!pore[s] || seen[s]) continue;
+    let size = 1; stack[0] = s; seen[s] = 1;
+    for (let k = 0; k < size; k++) {
+      const i = stack[k], x = i % w;
+      for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w < n ? i + w : -1]) if (j >= 0 && pore[j] && !seen[j]) { seen[j] = 1; stack[size++] = j; }
+    }
+    if (size < least || !smaller.some((p) => { let c = 0; for (let k = 0; k < size; k++) { const v = p[2 * n + stack[k]]; if (v > 0.5 && v > p[n + stack[k]]) c++; } return c >= share * size; })) continue;
+    for (let k = 0; k < size; k++) { const i = stack[k]; planes[2 * n + i] = Math.max(planes[2 * n + i], planes[n + i]); planes[n + i] = 0; }
+  }
+}
+
 /** Split and merge at the given planes: probabilities of boundary, pore and lettering. A limit on the strength of the boundaries that are given up. */
 export function outlineJob(_net, { planes, w, h, limit }) {
   const n = w * h, cue = new Float32Array(n);
@@ -202,7 +220,8 @@ export function sizesFor(w, h, most = 2.4e6) {
 export function* findGrainsSteps(net, gray, width, height, { limit = 0.5, longest = 1600 } = {}, onProgress = () => {}) {
   const f = Math.min(1, longest / Math.max(width, height)), w = Math.max(1, Math.round(width * f)), h = Math.max(1, Math.round(height * f));
   const img = resample(gray, width, height, w, h);
-  const runs = sizesFor(w, h).map(([W, H]) => ({ W, H, ...networkTiles(net, flattenLocal(resample(img, w, h, W, H), W, H, Math.max(W, H) / 8), W, H) }));
+  // The smallest size comes first, because the larger ones need its lettering.
+  const runs = sizesFor(w, h).reverse().map(([W, H]) => ({ W, H, ...networkTiles(net, flattenLocal(resample(img, w, h, W, H), W, H, Math.max(W, H) / 8), W, H) }));
   const all = runs.reduce((s, r) => s + r.jobs.length, 0); let done = 0, best = null;
   yield runs.flatMap((r) => r.jobs);
   const outlines = [];
@@ -211,6 +230,7 @@ export function* findGrainsSteps(net, gray, width, height, { limit = 0.5, longes
     for (const j of jobs) { tiles.push(yield j); onProgress(0.9 * ++done / all); }
     const small = join(tiles), planes = new Float32Array(3 * w * h);
     for (let p = 0; p < 3; p++) planes.set(resample(small.subarray(p * W * H, (p + 1) * W * H), W, H, w, h, true), p * w * h);
+    pickLettering(planes, outlines.map((o) => o.args.planes), w, h);
     const next = job('outline', outlineJob, net, { planes, w, h, limit });
     outlines.push(next); yield [next];
   }
