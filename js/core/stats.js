@@ -79,6 +79,17 @@ export function geometric(values) {
   return { mean: Math.exp(mean), sd: Math.exp(sd) };
 }
 
+/**
+ * Mean diameter in which every grain counts by its area, so that many tiny ones, real or false, hardly change it. `small` is the
+ * share of the number, and `smallArea` that of the area, of those narrower than a quarter of this mean.
+ */
+export function areaWeighted(diameters) {
+  let area = 0, sum = 0; for (const d of diameters) { area += d * d; sum += d ** 3; }
+  const mean = sum / area; let few = 0, covered = 0;
+  for (const d of diameters) if (d < mean / 4) { few++; covered += d * d; }
+  return { mean, small: few / diameters.length, smallArea: covered / area };
+}
+
 /** Histogram with round bin edges, width from the Freedman-Diaconis rule. */
 export function histogram(values, maxBins = 40) {
   if (!values.length) return { start: 0, step: 1, counts: [] };

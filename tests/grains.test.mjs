@@ -105,6 +105,15 @@ test('sizes, joining and splitting', () => {
   assert.equal(outlinesOf(Int32Array.from([0, 0, 1, 1]), 2, 2).length, 4);
 });
 
+test('lettering cuts a grain only if it can hide much of it', () => {
+  const w = 40, h = 24, labels = new Int32Array(w * h), box = (id, x0, x1, y0, y1) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) labels[y * w + x] = id; };
+  box(1, 2, 22, 2, 22); box(2, 22, 25, 10, 13); box(3, 25, 30, 9, 14); // a grain of 400 px, debris of 9 px and a grain of 25 px
+  const cut = () => measureRegions(labels, w, h, [GRAIN, GRAIN, LETTERING, GRAIN]).map((r) => r.cut);
+  assert.deepEqual(cut(), [true, false, false, true]);
+  box(2, 22, 25, 2, 22);
+  assert.deepEqual(cut(), [true, true, false, true]);
+});
+
 test('a landscape with one wall is split along it, and merged again above its height', () => {
   const w = 9, h = 5, wall = Float32Array.from({ length: w * h }, (_, i) => (i % w === 4 ? 1 : 0)), { labels, count } = watershed(wall, w, h);
   assert.equal(count, 2);

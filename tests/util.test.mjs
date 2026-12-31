@@ -2,7 +2,7 @@ import './kernels.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
-import { geometric, logTicks, summarize, histogram, normalPlot, normalQuantile } from '../js/core/stats.js';
+import { areaWeighted, geometric, logTicks, summarize, histogram, normalPlot, normalQuantile } from '../js/core/stats.js';
 import { detectScaleBars, acrossScale, pixelSizeFromText } from '../js/core/scale.js';
 import { makeFrame } from '../js/core/image.js';
 import { decodeTiff } from '../js/core/tiff.js';
@@ -27,6 +27,14 @@ test('normal quantiles match known values', () => {
   for (const [p, z] of [[0.5, 0], [0.975, 1.959963985], [0.99, 2.326347874], [0.001, -3.090232306], [0.02, -2.053748911]]) {
     assert.ok(Math.abs(normalQuantile(p) - z) < 1e-7, `${p}`);
   }
+});
+
+test('the area-weighted mean hardly changes with many tiny values, which are counted', () => {
+  assert.equal(areaWeighted([5, 5]).mean, 5);
+  assert.ok(Math.abs(areaWeighted([1, 3]).mean - 2.8) < 1e-12);
+  const all = areaWeighted([...Array(60).fill(40), ...Array(40).fill(5)]);
+  assert.ok(all.mean > 39.5 && all.small === 0.4 && Math.abs(all.smallArea - 1000 / 97000) < 1e-12);
+  assert.equal(areaWeighted([20, 30, 40]).small, 0);
 });
 
 test('the logarithms of log-normal values are straight in the probability plot, with the geometric mean and SD as line', () => {
