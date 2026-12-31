@@ -7,7 +7,7 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 ## What it does
 
 - Reads PNG, JPEG and TIFF (8/16/32 bit). The pixel size is taken from TIFF metadata when the instrument stored it in a supported form.
-- Converts pixels to real lengths from the printed scale bar, which is found automatically (a solid bar, also one interrupted by its printed length, or a row of 11 ticks) or drawn by hand.
+- Converts pixels to real lengths from the printed scale bar, which is found automatically (a solid bar, also one interrupted by its printed length, or a row of 11 ticks) or drawn by hand. The length printed beside it is read as well, and used once you confirm it.
 - Copes with tilted layers, uneven brightness, blur and low contrast.
 - Separates two phases by brightness, or learns them from a few brush strokes when brightness is not enough.
 - Measures between coloured lines, if somebody drew them along the interfaces of a grey image.
@@ -62,7 +62,7 @@ Any other static web server works as well, as long as it sends `.js` files as Ja
 First open an image and set its scale with the buttons at the top. Then choose what to measure there: **Layers** (thickness of stacked layers, automatically), **Grains** (size of densely packed grains or of separate particles, automatically), **Areas** (area and share of differently coloured parts, from a few strokes) or **Dimensions** (by hand). All keep their results when you switch.
 
 - **Open.** Press *Open*, or drop the file on the page or paste it. The **▾** beside *Open* has sample images.
-- **Scale.** The button shows *⚠ Set scale* until the scale is known, then the size of one pixel. Press it and check that the green line covers the scale bar (for a row of ticks, from the first tick to the last), then enter the length and unit printed next to it. If the wrong bar was found, press *Find scale bar* again or *Draw scale line* yourself. If the file states the pixel size, no length is needed; the page then says how long the green line would be. If you enter the printed length, it is only compared with this. If the two differ clearly, either the green line marks something else or the file states a wrong size. To use the scale bar instead of the file, clear *Pixel size* under *Pixel size and tilt*, or draw the scale line yourself.
+- **Scale.** The button shows *⚠ Set scale* until the scale is known, then the size of one pixel. Press it and check that the green line covers the scale bar (for a row of ticks, from the first tick to the last), then enter the length and unit printed next to it. If the text could be read, the button shows *⚠ Confirm scale* with the length: compare it with the picture of the text in the menu, above all the decimal point and the unit, and press *Use*. Nothing is measured with a length that was only read. If the wrong bar was found, press *Find scale bar* again or *Draw scale line* yourself. If the file states the pixel size, no length is needed; the page then says how long the green line would be. A printed length that you enter, or that was read, is only compared with this. If the two differ clearly, either the green line marks something else or the file states a wrong size. To use the scale bar instead of the file, clear *Pixel size* under *Pixel size and tilt*, or draw the scale line yourself.
 
 ### Layers
 
@@ -86,9 +86,9 @@ If a grey image has coloured lines drawn along the interfaces, the layers are me
 3. **Start.** Press *Measure … chosen images* under *4. More images*. A window shows the setup and possible problems before anything starts. The image used for the setup counts only if it is among the chosen ones.
 4. **Check.** *Details* shows every image. Its heading tells how many images may have been measured wrongly; *Show only images to check* lists just these. Click a picture to see the measurement lines, and use the arrow keys to go through the images. *Check* opens an image, so that you can correct its region, angle, scale, strokes or layers and analyze it again. *Use this result* puts it into the list, and the other images stay as they are.
 
-- **Scale.** *Same as the current image* suits images taken at one magnification. With *read from each image*, the pixel size comes from the file or from its scale bar, which must stand for the length entered for the scale.
+- **Scale.** *Same as the current image* suits images taken at one magnification. With *read from each image*, the pixel size comes from the file or from its scale bar. The length printed there is read from each image. If it cannot be read, the scale bar has to stand for the length entered under *Scale*.
 - **Notes.** Those marked ⚠ say that the result may be wrong, with the most serious one first; the others only explain it.
-- **Left out at first.** Images of low reliability, and images whose file or scale bar contradicts the scale used, do not count until you tick their box or correct them with *Check*.
+- **Left out at first.** Images of low reliability, images whose file or scale bar contradicts the scale used, and images whose scale bar was read as a length other than the one entered, do not count until you tick their box or correct them with *Check*.
 - **Layers.** Thick outermost layers and surroundings of the stack are left out unless you clear the box in *Details*. In images checked by hand, the layers chosen there count instead.
 - **Output.** In *Details*, *Images CSV* has one row per image and phase, *Layers CSV* one row per layer, and *All measurements CSV* every single value.
 

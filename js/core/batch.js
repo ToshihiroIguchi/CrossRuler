@@ -4,6 +4,7 @@ import { runSteps } from './steps.js';
 import { findDirectionSteps } from './direction.js';
 import { analyze, analyzeSteps, clampRoi } from './analyze.js';
 import { LABEL } from './segment.js';
+import { readLabelSteps } from './labels.js';
 import { findLegend } from './legend.js';
 import { UNITS, acrossScale, alongScale, detectScaleBars, pixelSizeFromText } from './scale.js';
 import { addGaps, gapStats } from './gaps.js';
@@ -66,8 +67,8 @@ function checkBar(bars, roi, { barLength, refPixel, unit }, warnings) {
   if (next && next.score > 0.6 * bar.score && Math.abs(next.length / bar.length - 1) > 0.02) warnings.push('Several lines could be the scale bar');
 }
 
-/** Pixel size of one image in the unit of the setup, following the chosen scaling mode. */
-function itemPixel(img, roi, scaling, warnings) {
+/** Pixel size of one image in the unit of the setup, following the chosen scaling mode. `net` reads the length printed at the scale bar. */
+function* itemPixel(img, roi, scaling, warnings, net) {
   let scaleDoubt = false;
   const { mode, pixel, unit, barLength } = scaling;
   const meta = pixelSizeFromText(img.text), fromFile = meta && UNITS[unit] ? meta / UNITS[unit] : null;
@@ -86,11 +87,20 @@ function itemPixel(img, roi, scaling, warnings) {
     return { pixel, bar: null, scaleDoubt };
   }
   if (fromFile) return { pixel: fromFile, bar: null };
-  if (!(barLength > 0)) throw new Error('No pixel size in the file, and no scale bar length was entered.');
+  if (!(barLength > 0) && !net) throw new Error('No pixel size in the file, and no scale bar length was entered.');
   const bars = detectScaleBars(img.gray, img.w, img.h);
   if (!bars.length) throw new Error('No scale bar was found.');
-  checkBar(bars, roi, scaling, warnings);
-  return { pixel: barLength / bars[0].length, bar: bars[0] };
+  // A length that was read but does not agree with the one entered has to be confirmed by somebody.
+  const read = net && UNITS[unit] ? yield* readLabelSteps(net, img.gray, img.w, img.h, bars[0]) : null;
+  const printed = read ? +((read.value * UNITS[read.unit]) / UNITS[unit]).toPrecision(6) : null;
+  if (!(barLength > 0) && !printed) throw new Error('No pixel size in the file, and the length at the scale bar could not be read. Enter it under Scale.');
+  const length = printed ?? barLength, confirmed = barLength > 0 && Math.abs(length / barLength - 1) < 1e-3;
+  if (!confirmed) {
+    warnings.push(`The length at the scale bar was read as ${read.value} ${read.unit}${barLength > 0 ? `, not ${barLength} ${unit} as entered` : ''}. Compare it with the image`);
+    scaleDoubt = true;
+  }
+  checkBar(bars, roi, { ...scaling, barLength: length }, warnings);
+  return { pixel: length / bars[0].length, bar: bars[0], scaleDoubt };
 }
 
 /** Note on a printed information bar inside the region. */
@@ -103,9 +113,10 @@ export function legendNotes({ gray, w, h }, roi) {
  * @param img { gray, w, h, text }
  * @param setup { ref: {w, h, gray}, roi, angle (null = estimate), refAngle, labels, forest, workScale, options,
  *                scaling: { mode: 'same' | 'each', pixel, refPixel, unit, barLength, stretchY, refBar } }
+ * @param net the network that reads printed lengths (core/labels.js); without it they have to be entered
  * The reference image itself keeps its own strokes, angle and scale.
  */
-export function* analyzeItemSteps(img, setup) {
+export function* analyzeItemSteps(img, setup, net = null) {
   const warnings = [], minor = [], { ref, scaling } = setup;
   const whole = setup.roi.w === ref.w && setup.roi.h === ref.h;
   if (img.w !== ref.w || img.h !== ref.h) minor.push(`Image size differs (${img.w} × ${img.h} px)`);
@@ -113,7 +124,7 @@ export function* analyzeItemSteps(img, setup) {
   if (!whole && roi.w * roi.h < 0.5 * setup.roi.w * setup.roi.h) throw new Error('The region does not fit this image.');
   warnings.push(...legendNotes(img, roi));
   const own = isReference(img, ref);
-  const { pixel, bar, scaleDoubt = false } = own && scaling.refPixel ? { pixel: scaling.refPixel, bar: null } : itemPixel(img, roi, scaling, warnings);
+  const { pixel, bar, scaleDoubt = false } = own && scaling.refPixel ? { pixel: scaling.refPixel, bar: null } : yield* itemPixel(img, roi, scaling, warnings, net);
   const angle = own ? setup.refAngle : setup.angle ?? (yield* findDirectionSteps(img.gray, img.w, img.h, roi));
   if (Number.isFinite(setup.refAngle) && Math.abs(normalizeAngle(angle - setup.refAngle)) > 10) {
     warnings.push(`The estimated angle ${+angle.toFixed(2)}° is far from ${+setup.refAngle.toFixed(2)}° in the reference image. If it is wrong, set Angle to "same as the current image"`);
@@ -165,7 +176,7 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
   return { roi, angle, pixel, bar, layers, open, outer, odd, frame: r.frame, drawn: r.drawn === 'used', blurSigma: r.blurSigma, fragments: r.fragments, warnings: [...serious, ...notes], serious: serious.length, doubtful: poor || scaleDoubt };
 }
 
-export const analyzeItem = (img, setup) => runSteps(analyzeItemSteps(img, setup));
+export const analyzeItem = (img, setup, net = null) => runSteps(analyzeItemSteps(img, setup, net));
 
 /** Statistics of one phase over a set of layers. */
 export function phaseStats(layers, phase) {

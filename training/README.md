@@ -23,3 +23,15 @@ python export.py modelp.pt ../js/core/particles.model
 ```
 
 The third command trains for 570 minutes; a graphics card is not needed. Training by time does not give the same weights twice, so compare a new network with the present one before you replace it, and run the tests.
+
+`js/core/labels.model` reads the length printed at a scale bar. It learns from synthetic pictures only (`labels.py`): numbers with units and other lettering in 40 fonts of Windows, also coarse, outlined, blurred or compressed, with bars, ticks and frames on plain, noisy or grainy backgrounds.
+
+```
+python labels.py labels1 96
+python train_labels.py labels1 first.pt 25
+python labels.py labels2 144 1000
+python train_labels.py labels2 labels.pt 60 first.pt
+python export.py labels.pt ../js/core/labels.model
+```
+
+A few images with known labels do not show whether a new network is better. Above all, compare how many labels it reads wrongly.
