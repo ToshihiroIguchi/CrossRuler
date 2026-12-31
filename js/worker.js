@@ -60,7 +60,8 @@ async function handle({ id, type, payload }) {
       delete result.forest;
     } else if (type === 'prepare') {
       setup = prepareSetup(img, payload); // stays here for all batch items
-      result = { trained: !!setup.forest };
+      const { mode, unit, barLength, refBar } = setup.scaling;
+      result = { trained: !!setup.forest, unchecked: mode === 'same' && unit !== 'px' && barLength > 0 && !refBar };
     } else if (type === 'item') {
       // Without the network, lengths have to be entered.
       const net = setup.scaling.mode === 'each' ? await modelOf('labels').catch(() => null) : null;

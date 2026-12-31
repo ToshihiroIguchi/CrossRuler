@@ -209,7 +209,7 @@ function joinHalves(gray, w, h, bars) {
     const left = first - from, right = to - last;
     if (left < 1 || right < 1 || Math.max(left, right) > Math.max(4, MARGIN * gap) || Math.abs(left - right) > Math.max(3, gap / 10)) continue;
     const length = q.x2 - p.x1;
-    out.push({ ...p, x2: q.x2, length, score: Math.min(p.score, q.score) * Math.sqrt(length / Math.min(p.length, q.length)) });
+    out.push({ ...p, x2: q.x2, length, outer: length, unsure: p.unsure || q.unsure, score: Math.min(p.score, q.score) * Math.sqrt(length / Math.min(p.length, q.length)) });
     for (const o of [p, q]) out.splice(out.indexOf(o), out.includes(o) ? 1 : 0);
   }
   return out;
@@ -243,6 +243,7 @@ const FAINT = 50, EVEN = 20; // least difference of a grey line from its backgro
 const PLAIN_SIDE = 0.95, OTHER_SIDE = 0.8; // least even part of the background on the plainer side of the line and on the other, where text may stand
 
 const BLUR = 3; // px
+const MARK_REACH = 40; // px an end mark may reach up or down in any image; its printed size does not depend on the height of the image
 
 /**
  * Thin horizontal lines of any grey level. A printed line has one grey level and stands on an even background. [{ a, b, y0, y1, bright, level }]
@@ -287,7 +288,7 @@ function greyLines(gray, w, h, x0, y0, x1, y1, minLen) {
  * { left, right } of the marks, or null. `back` is the level of the background.
  */
 function endMarks(gray, w, h, { a, b, y0, y1 }, level, back) {
-  const same = (x, y) => y >= 0 && y < h && Math.abs(gray[y * w + x] - level) <= EVEN, limit = Math.min((b - a) / 2, 0.05 * h);
+  const same = (x, y) => y >= 0 && y < h && Math.abs(gray[y * w + x] - level) <= EVEN, limit = Math.min((b - a) / 2, Math.max(MARK_REACH, 0.05 * h));
   const reach = (from, dir) => {
     let best = { up: 0, down: 0 };
     for (let k = 0; k < 4; k++) {
@@ -304,10 +305,11 @@ function endMarks(gray, w, h, { a, b, y0, y1 }, level, back) {
   const off = Math.max(2, Math.ceil(least / 2)), widest = (b - a) / 6;
   const width = (from, dir) => {
     let sum = 0;
-    for (const y of [y0 - off, y1 + off]) for (let k = -3; k <= widest; k++) {
-      const x = from + dir * k, ink = x < 0 || x >= w ? 0 : (gray[y * w + x] - back) / (level - back);
-      if (k > 3 && ink < 0.2) break;
-      sum += Math.max(0, Math.min(1, ink)) / 2;
+    for (const y of [y0 - off, y1 + off]) {
+      const ink = (k) => { const x = from + dir * k; return x < 0 || x >= w ? 0 : (gray[y * w + x] - back) / (level - back); };
+      const add = (k) => { sum += Math.max(0, Math.min(1, ink(k))) / 2; };
+      for (let k = 0; k <= widest && (k <= 3 || ink(k) >= 0.2); k++) add(k);
+      for (let k = -1; k >= -3 && ink(k) >= 0.2; k--) add(k); // only the blur of the mark, not a border beyond the background
     }
     return sum;
   };
@@ -315,7 +317,11 @@ function endMarks(gray, w, h, { a, b, y0, y1 }, level, back) {
   return Math.max(left, right) < widest && Math.abs(left - right) <= Math.max(1.5, 0.3 * left) ? { left, right } : null;
 }
 
-/** Scan the image for horizontal solid bars and rows of ticks, as printed in instrument legends. Best candidate first. */
+/**
+ * Scan the image for horizontal solid bars and rows of ticks, as printed in instrument legends. Best candidate first:
+ * [{ x1, y1, x2, y2, length, outer, score, unsure }]. `outer` is the length including end marks. `unsure` is a grey line
+ * without end marks, which may as well separate printed text; such lines come last.
+ */
 export function detectScaleBars(gray, w, h, rect = null) {
   const x0 = Math.max(0, Math.floor(rect?.x ?? 0)), y0 = Math.max(0, Math.floor(rect?.y ?? 0));
   const x1 = Math.min(w, Math.ceil(rect ? rect.x + rect.w : w)), y1 = Math.min(h, Math.ceil(rect ? rect.y + rect.h : h));
@@ -382,11 +388,11 @@ export function detectScaleBars(gray, w, h, rect = null) {
       return x + dir / 2;
     };
     // Between end marks the printed length runs from centre to centre.
-    const a = edge(c.a, -1) + (marks?.left ?? 0) / 2, b = edge(c.b, 1) - (marks?.right ?? 0) / 2, y = (c.y0 + c.y1) / 2;
-    out.push({ x1: a, y1: y, x2: b, y2: y, length: b - a, score: contrast * Math.sqrt(len) * (0.5 + y / h), bright: c.bright, thick: th, level: lvl, back: lvl - sg * contrast });
+    const from = edge(c.a, -1), to = edge(c.b, 1), a = from + (marks?.left ?? 0) / 2, b = to - (marks?.right ?? 0) / 2, y = (c.y0 + c.y1) / 2;
+    out.push({ x1: a, y1: y, x2: b, y2: y, length: b - a, outer: to - from, unsure: c.level !== undefined && !marks, score: contrast * Math.sqrt(len) * (0.5 + y / h), bright: c.bright, thick: th, level: lvl, back: lvl - sg * contrast });
   }
-  const bars = joinHalves(gray, w, h, out).map(({ x1: xa, y1: ya, x2: xb, y2: yb, length, score }) => ({ x1: xa, y1: ya, x2: xb, y2: yb, length, score }));
-  return [...ticks, ...bars].sort((p, q) => q.score - p.score).slice(0, 5);
+  const bars = joinHalves(gray, w, h, out).map(({ x1: xa, y1: ya, x2: xb, y2: yb, length, outer, score, unsure }) => ({ x1: xa, y1: ya, x2: xb, y2: yb, length, outer, score, unsure }));
+  return [...ticks, ...bars].sort((p, q) => !!p.unsure - !!q.unsure || q.score - p.score).slice(0, 5);
 }
 
 /** Find a pixel size in instrument metadata text. Returns metres per pixel or null. */

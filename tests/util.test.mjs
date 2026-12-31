@@ -237,8 +237,8 @@ test('TIFF decoding keeps the colours of a colour image', async () => {
 });
 
 /** An image with noise above and below a printed band, and a line |---| in the band from centre to centre of its end marks. */
-function markedBar({ level = 150, back = 255, from = 40, to = 140, mark = 2, ends = true, band = [400, 460], border = null, blur = null }) {
-  const w = 800, h = 600, gray = Float32Array.from({ length: w * h }, (_, i) => 100 + ((i * 7919) % 41));
+function markedBar({ level = 150, back = 255, from = 40, to = 140, mark = 2, ends = true, band = [400, 460], border = null, blur = null, h = 600 }) {
+  const w = 800, gray = Float32Array.from({ length: w * h }, (_, i) => 100 + ((i * 7919) % 41));
   gray.fill(back, band[0] * w, band[1] * w);
   const y = (band[0] + band[1]) / 2, box = (xa, xb, ya, yb) => { for (let v = ya; v < yb; v++) gray.fill(level, v * w + xa, v * w + xb); };
   box(from, to, y, y + 2);
@@ -271,7 +271,7 @@ test('a bar with end marks is measured from centre to centre, whatever its grey 
 });
 
 test('a grey bar is found next to the border of its band', () => {
-  for (const border of [33, 34, 35]) {
+  for (const border of [33, 34, 35, 36, 37]) {
     const [bar] = markedBar({ border });
     assert.ok(bar && Math.abs(bar.x1 - 39.5) < 0.3 && Math.abs(bar.length - 100) < 0.3, `border at ${border}: ${JSON.stringify(bar)}`);
   }
@@ -281,5 +281,12 @@ test('a short grey bar with blurred end marks is found', () => {
   for (const length of [30, 38]) {
     const [bar] = markedBar({ to: 40 + length, blur: 229 });
     assert.ok(bar && Math.abs(bar.length - length) < 0.4, `${length} px: ${JSON.stringify(bar)}`);
+  }
+});
+
+test('end marks count in an image of small height', () => {
+  for (const [level, back] of [[150, 255], [0, 255]]) {
+    const [bar] = markedBar({ level, back, mark: 4, h: 160, band: [90, 150] });
+    assert.ok(bar && Math.abs(bar.length - 100) < 0.3 && Math.abs(bar.outer - 104) < 0.3, JSON.stringify(bar));
   }
 });

@@ -80,14 +80,15 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
     const s = setup();
     busy.set(true); running = true; stop = false; totalCost = 0; // redraw the totals at once
     try {
-      const { trained } = await ask('prepare', s);
+      const { trained, unchecked } = await ask('prepare', s);
       clear();
       unit = s.scaling.unit;
       used = s;
       items = files.map((f) => ({ file: f, name: f.name, on: true, state: 'Waiting' }));
       $('batchSetup').textContent = [`Setup from ${s.reference}`, trained ? 'phases learned from its strokes' : 'phases split by brightness',
         s.scaling.mode === 'each' ? 'scale read from each image' : unit === 'px' ? 'no scale, lengths in pixels' : `1 px = ${fmt(s.scaling.pixel)} ${unit}`,
-        s.angle === null ? 'angle estimated for each image' : `angle ${s.angle}°`].join(' · ');
+        s.angle === null ? 'angle estimated for each image' : `angle ${s.angle}°`,
+        unchecked && '⚠ magnification of the images not compared, because no scale bar of the length set under Scale was found in the current image'].filter(Boolean).join(' · ');
       show(); showPanel(); $('panels').scrollTop = 0;
       for (let i = 0; i < files.length && !stop; i++) {
         const it = items[i];

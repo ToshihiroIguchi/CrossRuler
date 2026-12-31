@@ -12,10 +12,14 @@ import { doubtfulOuterLayers, outerLayers, summarize, unusualLayers } from './st
 
 const matchingBar = (bars, length) => bars.find((b) => Math.abs(b.length / length - 1) < 0.02);
 
-/** Length in pixels of the reference scale bar, if detection finds it. Only then can other images be compared. */
+/**
+ * Length in pixels of the reference scale bar, if detection finds it. Only then can other images be compared. The scale may
+ * have been set from the outer edges of the end marks, by hand or in a project saved by an earlier version.
+ */
 export function referenceBar(img, { barLength, pixel, unit }) {
   if (!(barLength > 0) || !UNITS[unit]) return null;
-  return matchingBar(detectScaleBars(img.gray, img.w, img.h), barLength / pixel)?.length ?? null;
+  const bars = detectScaleBars(img.gray, img.w, img.h), length = barLength / pixel;
+  return (matchingBar(bars, length) ?? bars.find((b) => Math.abs(b.outer / length - 1) < 0.02))?.length ?? null;
 }
 
 /** Train on the reference image once. `payload` holds roi, refAngle, angle, labels, options and scaling. */
@@ -59,12 +63,14 @@ export function ownInputs(setup, w, { roi, angle, labels, options }) {
 const isReference = (img, ref) => !!ref.gray && img.w === ref.w && img.h === ref.h && img.gray.every((v, i) => v === ref.gray[i]);
 
 /** Notes on a detected scale bar that may be another line in the image. */
-function checkBar(bars, roi, { barLength, refPixel, unit }, warnings) {
+function checkBar(bars, roi, { barLength, refPixel, unit }, warnings) { // returns whether the scale is doubtful
   const [bar, next] = bars, pixel = barLength / bar.length;
-  if (refPixel && Math.abs(pixel / refPixel - 1) < 0.02) return; // confirmed by the reference
+  if (refPixel && Math.abs(pixel / refPixel - 1) < 0.02) return false; // confirmed by the reference
   if (refPixel) warnings.push(`The scale bar gives ${+pixel.toPrecision(4)} ${unit} per px, but the reference image has ${+refPixel.toPrecision(4)}: check in the picture that the green line marks the scale bar`);
   if (bar.y1 >= roi.y && bar.y1 < roi.y + roi.h && bar.x2 > roi.x && bar.x1 < roi.x + roi.w) warnings.push('The line taken as the scale bar lies inside the measured region');
   if (next && next.score > 0.6 * bar.score && Math.abs(next.length / bar.length - 1) > 0.02) warnings.push('Several lines could be the scale bar');
+  if (bar.unsure) warnings.push('The line taken as the scale bar is a grey line without end marks, which may be a separator: check the green line in the picture');
+  return !!bar.unsure;
 }
 
 /** Pixel size of one image in the unit of the setup, following the chosen scaling mode. `net` reads the length printed at the scale bar. */
@@ -99,7 +105,7 @@ function* itemPixel(img, roi, scaling, warnings, net) {
     warnings.push(`The length at the scale bar was read as ${read.value} ${read.unit}${barLength > 0 ? `, not ${barLength} ${unit} as entered` : ''}. Compare it with the image`);
     scaleDoubt = true;
   }
-  checkBar(bars, roi, { ...scaling, barLength: length }, warnings);
+  if (checkBar(bars, roi, { ...scaling, barLength: length }, warnings)) scaleDoubt = true;
   return { pixel: length / bars[0].length, bar: bars[0], scaleDoubt };
 }
 
