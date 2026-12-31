@@ -90,14 +90,23 @@ export function cutAt(labels, count, merges, limit) {
 /**
  * Join regions without an interior to their neighbours, across their weakest boundary: where the cue nowhere falls to `clear`,
  * a region is a sliver inside a broad boundary and not a grain. Small grains do have an interior, so size does not matter here.
+ * `clear` is higher where the network is unsure in most of the area, so that grains stay apart there.
+ * Slivers at the edge join only regions that reach the edge, because a whole grain would count as cut with them.
+ * Regions that are mostly pore or lettering, pixels for which `other` is not 0, never join another one; slivers may join them.
  */
-export function joinSlivers(cue, labels, w, h, clear = 0.05) {
+export function joinSlivers(cue, labels, w, h, other = () => 0) {
   const n = w * h, count = labels.reduce((a, b) => Math.max(a, b), -1) + 1;
-  let out = labels;
+  let out = labels, clear = 0;
   for (;;) {
-    const low = new Float32Array(count).fill(Infinity), near = new Map();
-    for (let i = 0; i < n; i++) low[out[i]] = Math.min(low[out[i]], cue[i]);
-    const add = (a, b, v) => { if (low[a] <= clear) return; if (!near.has(a)) near.set(a, new Map()); const e = near.get(a).get(b); if (e) { e.sum += v; e.length++; } else near.get(a).set(b, { sum: v, length: 1 }); };
+    const low = new Float32Array(count).fill(Infinity), edge = new Uint8Array(count), area = new Float64Array(count), hidden = new Float64Array(count), near = new Map();
+    for (let i = 0; i < n; i++) { const r = out[i], x = i % w; area[r]++; if (other(i)) hidden[r]++; low[r] = Math.min(low[r], cue[i]); if (!x || x === w - 1 || i < w || i >= n - w) edge[r] = 1; }
+    const apart = hidden.map((v, r) => +(v > 0.5 * area[r]));
+    if (!clear) {
+      const order = [...low.keys()].filter((r) => area[r] && !apart[r]).sort((a, b) => low[a] - low[b]), half = order.reduce((s, r) => s + area[r], 0) / 2;
+      let sum = 0; const middle = order.find((r) => (sum += area[r]) >= half);
+      clear = Math.min(0.25, Math.max(0.05, 2 * (low[middle] ?? 0)));
+    }
+    const add = (a, b, v) => { if (low[a] <= clear || apart[a] || (edge[a] && !edge[b])) return; if (!near.has(a)) near.set(a, new Map()); const e = near.get(a).get(b); if (e) { e.sum += v; e.length++; } else near.get(a).set(b, { sum: v, length: 1 }); };
     for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) for (const j of [x < w - 1 ? i + 1 : i, y < h - 1 ? i + w : i]) if (out[i] !== out[j]) {
       const v = Math.max(cue[i], cue[j]); add(out[i], out[j], v); add(out[j], out[i], v);
     }
@@ -141,7 +150,7 @@ export function outlineJob(_net, { planes, w, h, limit }) {
   // A pore is a wall: the grains around it share it out, which keeps them apart.
   for (let i = 0; i < n; i++) cue[i] = planes[n + i] > 0.5 ? Math.max(planes[i], planes[n + i]) : planes[i];
   const { labels: parts, count } = watershed(cue, w, h), merges = mergeOrder(cue, parts, count, w, h, { minArea: 20 });
-  const split = cutAt(parts, count, merges, limit), labels = joinSlivers(cue, split, w, h);
+  const split = cutAt(parts, count, merges, limit), labels = joinSlivers(cue, split, w, h, (i) => otherAt(planes, n, i));
   // How sure the network is of the boundaries that were drawn.
   let sum = 0, length = 0;
   for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) for (const j of [x < w - 1 ? i + 1 : i, y < h - 1 ? i + w : i]) if (labels[i] !== labels[j]) { sum += Math.max(cue[i], cue[j]); length++; }

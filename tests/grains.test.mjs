@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import './kernels.mjs';
 import { compareGrains as compare, loadModel as load } from './grain-helpers.mjs';
 import { makeGrains } from '../js/core/synthetic-grains.js';
-import { GRAIN, LETTERING, PORE, cutAt, findGrainsSteps, joinSlivers, mergeOrder, setApart, sizesFor, watershed } from '../js/core/grains.js';
+import { GRAIN, LETTERING, PORE, cutAt, findGrainsSteps, joinSlivers, mergeOrder, outlineJob, setApart, sizesFor, watershed } from '../js/core/grains.js';
 import { joinRegions, measureRegions, outlinesOf, splitRegion } from '../js/core/grain-edit.js';
 import { networkTiles, resample } from '../js/core/network.js';
 import { findParticlesSteps } from '../js/core/particles.js';
@@ -134,4 +134,42 @@ test('regions without an interior join the neighbour behind the weakest boundary
   assert.equal(out[6], out[0], 'slivers that join each other join a grain next');
   assert.equal(new Set([out[0], out[13], out[3 * w + 11]]).size, 3);
   assert.equal(new Set(joinSlivers(new Float32Array(w * h).fill(0.5), labels, w, h)).size, 1, 'ends without any interior');
+});
+
+test('a grain at a margin along the edge is cut, however narrow the margin is', () => {
+  const w = 40, h = 30, labels = new Int32Array(w * h).fill(1);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) labels[y * w + x] = y < 1 ? 0 : y < 25 && x > 4 && x < 35 ? 1 : 2;
+  const [margin, grain] = measureRegions(labels, w, h, [LETTERING, GRAIN, GRAIN]);
+  assert.ok(margin.area < 0.1 * grain.area && grain.cut);
+});
+
+test('a sliver at the edge does not join a whole grain, which would then count as cut', () => {
+  // Rows: a sliver at the edge, a whole grain below it, other grains around.
+  const w = 20, h = 16, labels = new Int32Array(w * h), cue = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, inside = x > 3 && x < 16;
+    labels[i] = !inside ? (x < 10 ? 2 : 3) : y < 2 ? 0 : y < 12 ? 1 : 3;
+    cue[i] = inside && y < 2 ? 0.4 : x === 3 || x === 16 || y === 12 ? 0.9 : 0;
+  }
+  const out = joinSlivers(cue, labels, w, h), whole = measureRegions(out, w, h, [GRAIN, GRAIN, GRAIN, GRAIN]).find((r) => r.id === out[6 * w + 10]);
+  assert.deepEqual([whole.area, whole.cut], [120, false]);
+});
+
+test('a pore between grains is not taken for a part of one of them', () => {
+  // Three grains meet at a round pore with a clear boundary around it.
+  const w = 60, h = 60, n = w * h, planes = new Float32Array(3 * n);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, r = Math.hypot(x - 30, y - 30), line = Math.min(y < 30 ? Math.abs(x - 30) : 99, Math.abs(y - 30));
+    planes[i] = r < 8 ? 0.3 : r < 12 ? 0.95 - 0.1 * Math.abs(r - 10) : line < 1.5 ? 0.9 : 0.01;
+    planes[n + i] = r < 8 ? 0.7 : 0.02;
+  }
+  const { labels, kind } = outlineJob(null, { planes, w, h, limit: 0.5 }), regions = measureRegions(labels, w, h, kind);
+  assert.equal(regions.filter((r) => r.kind === GRAIN).length, 3);
+  assert.ok(regions.filter((r) => r.kind === PORE).reduce((s, r) => s + r.area, 0) >= 190, JSON.stringify(regions));
+});
+
+test('grains stay apart where the network is nowhere sure of an interior', () => {
+  const w = 60, h = 40, labels = new Int32Array(w * h), cue = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; labels[i] = Math.floor(x / 20) + 3 * Math.floor(y / 20); cue[i] = x % 20 === 0 || y % 20 === 0 ? 0.8 : 0.06 + 0.02 * labels[i]; }
+  assert.equal(new Set(joinSlivers(cue, labels, w, h)).size, 6);
 });
