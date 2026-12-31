@@ -1,6 +1,6 @@
 # CrossRuler
 
-CrossRuler measures layer thickness in cross-section images of stacked structures such as coatings, films, laminates and natural layered materials, and the size of densely packed grains and of separate particles. It runs entirely in the browser: there is nothing to install and images are never uploaded.
+CrossRuler measures layer thickness in cross-section images of stacked structures such as coatings, films, laminates and natural layered materials, the size of densely packed grains and of separate particles, and the area of differently coloured parts. It runs entirely in the browser: there is nothing to install and images are never uploaded.
 
 **Open the app: https://toshihiroiguchi.github.io/CrossRuler/**
 
@@ -15,6 +15,7 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 - Measures how much of each layer is interrupted, and how much of that is void or filled by something else.
 - Measures several images in one go and combines the results.
 - Outlines densely packed grains, or separate particles on a background, with small neural networks that run in the browser, and reports the distribution of their diameters.
+- Measures the area and share of differently coloured parts: paint a few strokes with each colour, and the rest is coloured automatically.
 - Measures distances, angles, circle diameters, ellipse axes and areas by hand.
 - Makes reports to print or save as PDF, with values, warnings, the measured image, distributions and settings.
 - Exports CSV tables, annotated images and a project file that can be reopened later.
@@ -58,7 +59,7 @@ Any other static web server works as well, as long as it sends `.js` files as Ja
 
 *Help* in the app shows a short version of this section. Pointing at a **?** explains the part beside it.
 
-First open an image and set its scale with the buttons at the top. Then choose what to measure there: **Layers** (thickness of stacked layers, automatically), **Grains** (size of densely packed grains or of separate particles, automatically) or **Dimensions** (by hand). All keep their results when you switch.
+First open an image and set its scale with the buttons at the top. Then choose what to measure there: **Layers** (thickness of stacked layers, automatically), **Grains** (size of densely packed grains or of separate particles, automatically), **Areas** (area and share of differently coloured parts, from a few strokes) or **Dimensions** (by hand). All keep their results when you switch.
 
 - **Open.** Press *Open*, or drop the file on the page or paste it. The **▾** beside *Open* has sample images.
 - **Scale.** The button shows *⚠ Set scale* until the scale is known, then the size of one pixel. Press it and check that the green line covers the scale bar (for a row of ticks, from the first tick to the last), then enter the length and unit printed next to it. If the wrong bar was found, press *Find scale bar* again or *Draw scale line* yourself. If the file states the pixel size, no length is needed; the page then says how long the green line would be. If you enter the printed length, it is only compared with this. If the two differ clearly, either the green line marks something else or the file states a wrong size. To use the scale bar instead of the file, clear *Pixel size* under *Pixel size and tilt*, or draw the scale line yourself.
@@ -103,6 +104,16 @@ The summary has the mean ± SD, the median and the range of the diameters, and w
 
 Of particles that overlap, only the visible part is measured. Particles that were missed cannot be added by hand. Outlines and corrections are not kept in a project file, so save the CSV file before you close the page. Several images are measured with *Layers* only.
 
+### Areas
+
+1. **Region.** Shares are given of the area inside the yellow frame, so keep margins and information bars outside it.
+2. **Paint.** Choose a colour and draw a few short strokes well inside areas of that kind. Do this for every colour, the background included. *+ Add colour* gives up to eight; the names can be changed. *Outline* fills what you drag around, *Leave out* covers defects or lettering that should not count, and *Erase* takes away what was painted.
+3. **Colour the rest.** Everything not painted gets the colour it resembles most in brightness and colour. Compare the result with the image. Paint over mistakes, and press the button again if there are many: it then learns from the corrections too. What you paint always counts exactly as painted. You can also paint everything by hand and leave out this step.
+
+The summary has the share, the area and the patches of every colour. A patch is a connected part of one colour. Patches cut by the edge of the region, or by something left out, count for the area and its share, but not for the number and size of patches. Every pixel has one colour, so nothing is counted twice; a warning tells how much has no colour yet.
+
+*Settings* has the size below which automatic patches are given to their surroundings (20 px at first), *Smoothing* for noisy images, and *Remove shading* for uneven brightness. *Areas CSV* has one row per colour, *Patches CSV* one row per patch. Colours are kept in a project file. Several images are measured with *Layers* only.
+
 ### Dimensions
 
 Choose a tool on the left. Click from point to point, or drag. A magnifier beside the pointer helps to hit an edge.
@@ -126,7 +137,7 @@ Values use the *Vertical stretch* too. Without a scale, lengths are in pixels. T
 
 ### PDF report
 
-*PDF report* at the top opens the print window of the browser with a report on the results shown now; choose *Save as PDF* there. Nothing is uploaded. *Layers*, *Grains*, *Dimensions* and *Several images* each have a report of their own:
+*PDF report* at the top opens the print window of the browser with a report on the results shown now; choose *Save as PDF* there. Nothing is uploaded. *Layers*, *Grains*, *Areas*, *Dimensions* and *Several images* each have a report of their own:
 
 | Report | Contents |
 |---|---|
@@ -134,6 +145,7 @@ Values use the *Vertical stretch* too. Without a scale, lengths are in pixels. T
 | Layers | Interruptions, distributions of both phases, a table of all layers. |
 | Several images | All images together, a table with both phases of each image, the picture and notes of each image. |
 | Grains | Number of grains or particles counted, cut and left out, distribution. The single ones are only in the CSV file. |
+| Areas | Share, area and patches of every colour. The single patches are only in the CSV file. |
 | Dimensions | Every measurement, with its name in the image. |
 
 What is hidden with the buttons above the image is still drawn in the report. If the settings changed since an analysis, analyze again first, so that the report states the settings that belong to its values. The report is not a replacement for the CSV files or the project file.
@@ -143,16 +155,17 @@ What is hidden with the buttons above the image is still drawn in the report. If
 | Key | Action |
 |---|---|
 | A, B, X, E | *Layers:* paint A, paint B, exclude, erase |
-| [ and ] | *Layers:* brush size |
+| [ and ] | *Layers, Areas:* brush size |
 | S, C | Scale line, distance (caliper) |
 | R | *Layers:* region |
 | J, X, O | *Grains:* join, split, leave out |
+| 1 to 8, X, B, O, E | *Areas:* choose a colour, leave out, brush, outline, erase |
 | D, P, L, A, O, E, G | *Dimensions:* distance, from line, path, angle, circle, ellipse, area |
 | N | *Dimensions:* snap to edges on or off |
 | Arrows, Delete | Move the highlighted point (Shift: a tenth of a pixel), delete the measurement |
 | Esc | Cancel or deselect, then back to *Move* |
 | Space + drag, wheel | Move, zoom |
-| Ctrl+Z | Undo the last change: in *Dimensions* of a measurement, in *Layers* of a stroke or a measurement |
+| Ctrl+Z | Undo the last change: in *Dimensions* of a measurement, in *Layers* of a stroke or a measurement, in *Areas* of the colours |
 
 ## Accuracy
 

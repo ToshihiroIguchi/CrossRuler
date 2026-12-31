@@ -132,7 +132,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   }
 
   // ---------- correcting ----------
-  const shown = () => document.body.classList.contains('dims') || (!document.body.classList.contains('grains') && $('showDims').checked);
+  const shown = () => document.body.classList.contains('dims') || (!document.body.matches('.grains, .areas') && $('showDims').checked);
   /** Take hold of a point of the selected measurement. */
   function grab(p) {
     const m = shown() && selected(), i = m ? m.points.findIndex((q) => near(p, q, HANDLE)) : -1;

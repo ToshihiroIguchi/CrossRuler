@@ -62,6 +62,15 @@ The first two steps are the same, with a network of its own (`js/core/particles.
 3. **Outlines.** What is not background is split by a watershed of the boundary probabilities, and parts are merged across their weakest boundary up to a probability of 0.6. The limit rises to 0.8 for particles between 25 and 80 px, because large ones show the structure of their surface.
 4. **Lettering.** Small bright particles can look like lettering to the network. Regions count as lettering only if most of those that look like it are not round. Regions below 28 px in area are dropped.
 
+## Areas
+
+1. **Strokes.** Painted pixels are certain: they keep their colour, and up to 2000 of each colour, spread evenly over its strokes, serve as examples.
+2. **Features.** Every pixel is described by its brightness, or by red, green and blue in a coloured image, averaged over three sizes (half, once and twice the *Smoothing*), and by the variation of the brightness nearby. No direction is preferred. *Remove shading* first subtracts a quadratic surface fitted to the region.
+3. **Colouring.** A random forest of 24 trees learns the colours from the examples; each colour is drawn equally often, however much of it was painted. Its probabilities are smoothed slightly, and the most probable colour is taken. The region is worked on in tiles that overlap far enough to leave no seams.
+4. **Small patches.** Automatic patches below the size limit go to the neighbour with the longest common border, the smallest first. Patches with painted pixels are never changed.
+5. **Values.** The area is the number of pixels times the area of a pixel, with the *Vertical stretch*. The share refers to the region without what is left out. Patches are connected across the sides of pixels, not across corners. Those that touch the edge of the region or something left out are cut, so their size is unknown and only their area counts.
+6. **Reliability.** A pixel is unsure if the most probable colour leads the next one by less than 0.2. A warning appears if this holds for more than 15 % of the pixels.
+
 ## Dimensions
 
 With *Snap to edges*, a point of *Distance* or *From line* that is set by hand moves onto an edge beside it (`js/core/snap.js`):
@@ -75,6 +84,8 @@ With *Snap to edges*, a point of *Distance* or *From line* that is set by hand m
 `tests/` compares results with synthetic images of exactly known thickness, covering tilt, shading, waviness, blur, low contrast, interrupted layers, voids, pores, a granular phase, patchy brightness and reduced resolution. Typical conditions must stay within 0.2 px mean bias. With drawn lines the mean bias must stay within 0.1 px, or 0.2 px with colour spread as by compression. Interruptions of 12 to 30 px must be found completely, with their total length per layer within 3 px of 62 px and the void share within 0.03.
 
 Snapping to edges must stay within 0.05 px mean bias and 0.15 px scatter (RMS) under typical conditions, and must leave points alone in plain noise.
+
+Areas are compared with synthetic images of three colours whose areas are known, also with strong noise, low contrast, hues of nearly equal brightness and shading. Shares must stay within 1 percentage point, and more than 97.5 % of the pixels must agree. They have not been compared with drawn areas in photographs.
 
 Grains were compared with drawn outlines in three photographs from one article, which were also looked at during development: about 70 % of the grains agree (more than half of their joint area in common), and the mean diameter is 7 to 11 % too small. In seven photographs that had not been used before and have no drawn outlines, the result looked right in three; the other four, with very faint, bright or wide boundaries, all gave the warning of low reliability.
 
@@ -90,6 +101,7 @@ Some small fragments of the last group were not drawn, so that it cannot reach 1
 
 ## Limits
 
+- Areas: the values hold for the plane of the image. They are neither volumes nor amounts of a substance. Colours are told apart by brightness and colour, so parts that look alike have to be painted by hand. Where two colours meet, blur can produce a thin rim that looks like a third colour of medium brightness.
 - An information bar is not recognised if it is dithered or strongly compressed, does not span the full width, lies at another edge, or if the image just above it is saturated at the same grey level over part of the width or down from more than a quarter of the image height. A thinner saturated layer that runs into the bar without a visible edge is not measured, nor is the layer above it if the saturated one is hardly thicker than the bar. Text printed directly on the image is not recognised either. Select the region by hand then.
 - Drawn lines are taken as they are, so an error in drawing is an error in the result. In compressed images, lines of 1 px can be off by about 1 px and pale lines by more than half a pixel, because compression stores colour at half the resolution. A line at which the brightness does not change is not used, nor are the lines of a layer that is brighter or darker than both phases. If both lines of a layer were forgotten, its neighbours are measured as one layer.
 - Pores with bright rims that touch a layer are partly counted as that layer, which can make thin layers look thicker (0.6 px on 8 px layers in a synthetic example).

@@ -1,6 +1,6 @@
 // Synthetic images of densely packed grains and of separate particles whose outlines are known, for tests and as samples.
 import { rng } from './forest.js';
-import { blur } from './image.js';
+import { blur, rgbaToGray } from './image.js';
 
 /**
  * Discs of random size are packed at random and grown until they touch. Lengths are in pixels, levels in grey values.
@@ -89,4 +89,29 @@ export function makeParticles({
   const out = blur(gray, width, height, blurSigma);
   for (let i = 0; i < n; i++) out[i] = Math.min(255, Math.max(0, out[i] + noise * normal()));
   return { gray: out, width, height, labels, grains };
+}
+
+/**
+ * Irregular patches of further classes in a matrix. `classes` lists the matrix first, each with its `level`, or its `rgb`,
+ * and all but the matrix with their `share` of the image; where two would overlap, the earlier one covers the later one.
+ * @returns gray, rgba (null without colours) and labels (number of the class at every pixel, from 1)
+ */
+export function makeAreas({
+  width = 500, height = 400, size = 14, noise = 8, blurSigma = 1, shade = 0, seed = 1,
+  classes = [{ level: 110 }, { level: 170, share: 0.15 }, { level: 60, share: 0.08 }],
+} = {}) {
+  const rand = rng(seed), normal = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand()), n = width * height;
+  const labels = new Uint8Array(n).fill(1), colour = classes.some((c) => c.rgb);
+  classes.slice(1).forEach(({ share }, k) => {
+    const field = blur(Float32Array.from({ length: n }, normal), width, height, size), limit = Float32Array.from(field).sort()[Math.floor((1 - share) * n)];
+    for (let i = 0; i < n; i++) if (field[i] >= limit && labels[i] === 1) labels[i] = k + 2;
+  });
+  const plane = (c) => {
+    const flat = blur(Float32Array.from(labels, (l) => (classes[l - 1].rgb ? classes[l - 1].rgb[c] : classes[l - 1].level)), width, height, blurSigma);
+    return flat.map((v, i) => Math.min(255, Math.max(0, v + shade * ((i % width) / width - 0.5) + noise * normal())));
+  };
+  if (!colour) return { gray: plane(0), rgba: null, width, height, labels };
+  const rgba = new Uint8ClampedArray(4 * n).fill(255);
+  for (let c = 0; c < 3; c++) plane(c).forEach((v, i) => { rgba[4 * i + c] = v; });
+  return { gray: rgbaToGray(rgba, width, height), rgba, width, height, labels };
 }

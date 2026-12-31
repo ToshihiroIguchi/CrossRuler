@@ -19,12 +19,12 @@ main { flex: 1; min-height: 0; display: flex; }
 aside { flex: none; overflow-y: auto; background: var(--surface); }
 #left { width: 290px; border-right: 1px solid var(--line); }
 #side { width: 270px; padding: 10px 14px; border-left: 1px solid var(--line); overflow-wrap: anywhere; } #side.folded { width: auto; padding: 10px 4px; } #side.folded h2, #side.folded .grow { display: none; } #sideToggle { padding: 1px 7px; }
-#side #tabs { display: flex; gap: 6px; margin: 8px 0; } #tabs button { flex: 1; padding: 4px; } #copySummary { margin: 4px 0; } #warnings, #grainWarnings { list-style: none; padding: 0; } :is(#warnings, #grainWarnings) li { margin: 8px 0; }
+#side #tabs { display: flex; gap: 6px; margin: 8px 0; } #tabs button { flex: 1; padding: 4px; } #copySummary { margin: 4px 0; } #warnings, #grainWarnings, #areaWarnings { list-style: none; padding: 0; } :is(#warnings, #grainWarnings, #areaWarnings) li { margin: 8px 0; }
 .card { display: flex; flex-direction: column; padding: 8px 0; border-top: 1px solid var(--grid); } .card b { font-size: 19px; font-variant-numeric: tabular-nums; } .card .hint { margin: 0; } .card .interrupted { align-self: flex-start; }
 .pop { position: relative; flex: none; } .popup { position: absolute; top: calc(100% + 6px); left: 0; z-index: 5; width: 300px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0006; }
 .menu { display: grid; gap: 4px; } .menu button { text-align: left; } .split { display: flex; } .split > button:first-child { border-radius: 6px 0 0 6px; } .split > button + button { border-radius: 0 6px 6px 0; border-left-color: #fff6; padding: 4px 7px; }
 .q { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--line); border-radius: 50%; color: var(--ink2); font-size: 11px; font-weight: 400; cursor: help; flex: none; }
-body:not(.dims) .dim-only, body:not(.grains) .grain-only, body:is(.dims, .grains) .layer-only { display: none !important; }
+body:not(.dims) .dim-only, body:not(.grains) .grain-only, body:not(.areas) .area-only, body:is(.dims, .grains, .areas) .layer-only { display: none !important; }
 #modes { display: flex; flex: none; align-self: stretch; gap: 4px; margin: -8px auto; } #modes svg { fill: none; stroke: currentColor; stroke-width: 1.8; flex: none; }
 #saveProject, #reportOpen { white-space: nowrap; flex: none; }
 #modes button { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 20px; border: 0; border-bottom: 4px solid transparent; border-radius: 0; color: var(--ink2); font-size: 16px; font-weight: 600; }
@@ -32,6 +32,7 @@ body:not(.dims) .dim-only, body:not(.grains) .grain-only, body:is(.dims, .grains
 .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; } .kinds button { display: flex; align-items: center; gap: 7px; } .kinds svg { fill: none; stroke: currentColor; stroke-width: 1.5; flex: none; } .kinds [data-form] { justify-content: center; padding: 4px; }
 #dimList { list-style: none; margin: 8px 0; padding: 0; } #dimList li { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-bottom: 1px solid var(--grid); border-left: 3px solid transparent; cursor: pointer; } #dimList li:hover { background: var(--bg); } #dimList li.on { border-left-color: var(--accent); background: var(--bg); }
 #dimList input { flex: 1; width: 40px; min-width: 0; border-color: transparent; background: none; padding: 2px 4px; } #dimList span { font-variant-numeric: tabular-nums; white-space: nowrap; } #dimList button { padding: 0 6px; }
+#areaClasses { list-style: none; margin: 0; padding: 0; } #areaClasses li { display: flex; gap: 6px; margin: 4px 0; } #areaClasses input { flex: 1; min-width: 0; } #areaClasses .dot { margin: 0; vertical-align: -1px; } #areaClasses .on { background: var(--surface); outline: 2px solid var(--ink); }
 #left #angle { width: 66px; }
 #left section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; } fieldset:disabled { opacity: .5; }
@@ -47,7 +48,7 @@ summary { cursor: pointer; margin-top: 6px; }
 .info { margin: 6px 0; font-size: 13px; } .error { color: var(--bad); margin: 6px 0; } .stale { color: var(--warn); }
 .dot { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; flex: none; }
 .dot.a { background: var(--a); } .dot.b { background: var(--b); } .dot.x { background: #888; } .dot.void { background: #ff3df2; } .dot.filled { background: #ffe600; } .dot.pore { background: #286eff; } .dot.lettering { background: #3cc85a; } .dot.unclear { background: #fff; border: 1px solid #888; } .row > .dot { margin-right: 0; }
-:is(#progress, #grainProgress) { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 12px; } progress { flex: 1; }
+:is(#progress, #grainProgress, #areaProgress) { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 12px; } progress { flex: 1; }
 #error { margin: 0; padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--line); } #error:empty { display: none; }
 #work { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #stage { position: relative; flex: 1 1 60%; min-height: 220px; background: #2a2a2a; overflow: hidden; }
@@ -94,7 +95,10 @@ svg .median { stroke: var(--ink); stroke-dasharray: 3 3; } svg .normal { stroke:
 .legend { display: flex; gap: 16px; font-size: 12px; color: var(--ink2); }
 #tip { position: fixed; z-index: 9; background: var(--ink); color: var(--surface); padding: 5px 9px; border-radius: 6px; font-size: 12px; pointer-events: none; white-space: pre-line; max-width: 320px; }
 @media (max-width: 1150px) { #modes button { padding: 4px 12px; } }
-@media (min-width: 801px) and (max-width: 1030px) { #modes svg { display: none; } }
+@media (min-width: 801px) and (max-width: 1200px) { #modes svg { display: none; } }
+@media (min-width: 801px) and (max-width: 1030px) { #modes button { padding: 4px 8px; font-size: 14px; } header { gap: 7px; } }
+@media (min-width: 801px) and (max-width: 930px) { h1 { display: none; } header { gap: 4px; } }
+@media (max-width: 500px) { #modes svg { display: none; } #modes button { padding: 4px; font-size: 14px; } }
 @media (max-width: 800px) {
   body { height: auto; } header { flex-wrap: wrap; } main { flex-direction: column; } main > aside { width: auto; border: 0; } #work { display: block; order: -2; } #side { order: -1; }
   #modes { order: 1; flex: 1 0 100%; margin: 0 0 -8px; } #modes button { flex: 1; justify-content: center; }

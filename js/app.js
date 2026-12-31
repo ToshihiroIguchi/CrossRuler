@@ -12,6 +12,8 @@ import { el, fmt, hint, distributionCharts, layerChart } from './charts.js';
 import { initBatch } from './batch-ui.js';
 import { initDimensions } from './dimensions.js';
 import { initGrains } from './grains.js';
+import { initAreas } from './areas.js';
+import { brushPixels } from './core/areas.js';
 import { layerSettings, regionText, scaleText } from './core/report.js';
 import { copyOf, dot, legend, printReport } from './report.js';
 import { csv, gapCells, gapColumns, encodeLabels, decodeLabels, download } from './export.js';
@@ -58,7 +60,7 @@ function fail(e) { $('error').textContent = e?.message || String(e); $('error').
 let editing = null;
 function gate() {
   const checking = !!editing, stale = !S.result || signature() !== S.result.signature;
-  $('run').disabled = $('grainRun').disabled = S.busy;
+  $('run').disabled = $('grainRun').disabled = $('areaRun').disabled = S.busy;
   document.querySelectorAll('[data-mode]').forEach((b) => { b.disabled = checking && b.dataset.mode !== 'layers'; });
   for (const id of ['open', 'samples']) $(id).disabled = checking;
   for (const id of ['batchOpen', 'batchStart']) $(id).disabled = S.busy || checking;
@@ -90,7 +92,7 @@ function foldSide(folded) {
 }
 /** The button that folds the summary. While it is folded, a sign tells that there are warnings in it. */
 function labelSide() {
-  const folded = $('sideBody').hidden, warn = folded && !document.body.matches('.dims, .grains') && (!$('stale').hidden || $('warnings').textContent.includes('⚠'));
+  const folded = $('sideBody').hidden, warn = folded && !document.body.matches('.dims, .grains, .areas') && (!$('stale').hidden || $('warnings').textContent.includes('⚠'));
   const text = folded ? `Show the summary${warn ? ', which has warnings' : ''}` : 'Hide the summary';
   $('sideToggle').textContent = folded ? `«${warn ? ' ⚠' : ''}` : '»'; $('sideToggle').title = text; $('sideToggle').classList.toggle('stale', warn);
   $('sideToggle').setAttribute('aria-label', text); $('sideToggle').setAttribute('aria-expanded', !folded);
@@ -108,7 +110,7 @@ function popup(id = null) {
 document.querySelectorAll('[data-popup]').forEach((b) => { b.onclick = () => popup($(b.dataset.popup).hidden ? b.dataset.popup : null); });
 addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.pop')) popup(); }, true);
 /** The scale and the steps can be used once an image is loaded completely. */
-function ready(v) { $('steps').disabled = $('tools').disabled = $('grainSteps').disabled = $('scaleOpen').disabled = !v; if (!v) popup(); }
+function ready(v) { $('steps').disabled = $('tools').disabled = $('grainSteps').disabled = $('areaSteps').disabled = $('scaleOpen').disabled = !v; if (!v) popup(); }
 document.querySelectorAll('[data-hint]').forEach((n) => hint(n, n.dataset.hint));
 
 /** Read a file. `rgba` and `chroma`, the colours and how strong they are, are null for grey images. */
@@ -135,7 +137,7 @@ async function setImage({ gray, rgba = null, chroma = null, width: w, height: h,
   canvas.getContext('2d').putImageData(new ImageData(toRgba({ gray, rgba }), w, h), 0, 0);
   const layer = new OffscreenCanvas(w, h);
   Object.assign(S, {
-    img: { gray, rgba, chroma, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], dims: dims.fresh(), grains: null, scale: null, pixel: null, fromFile: false, entered: false,
+    img: { gray, rgba, chroma, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], dims: dims.fresh(), grains: null, areas: areas.fresh(w * h), scale: null, pixel: null, fromFile: false, entered: false,
     roi: { x: 0, y: 0, w, h }, angle: 0, result: null, excluded: new Set(), hover: null, drag: null,
   });
   $('fileName').translate = false; $('fileName').textContent = `${name} · ${w} × ${h} px`;
@@ -194,7 +196,7 @@ function applyProject(p) {
   setFields(p.options);
   $('voidLevel').value = p.options?.voidLevel ?? ''; // missing in older files
   if (Array.isArray(p.labels)) { S.labels = decodeLabels(p.labels, S.img.w * S.img.h); paintLabels(0, 0, S.img.w, S.img.h); }
-  dims.load(p);
+  dims.load(p); areas.load(p);
 }
 
 $('saveProject').onclick = async () => {
@@ -202,7 +204,7 @@ $('saveProject').onclick = async () => {
   const image = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
   download(`${base()}.crossruler.json`, JSON.stringify({
     app: 'CrossRuler', version: 1, name: S.img.name, scale: S.scale, pixel: S.pixel, pixelFrom: S.pixel ? (S.fromFile ? 'file' : S.entered ? 'hand' : undefined) : undefined, roi: S.roi, angle: S.angle, options: fieldValues(),
-    measurements: dims.save(), labels: encodeLabels(S.labels), image,
+    measurements: dims.save(), areas: areas.save(), labels: encodeLabels(S.labels), image,
   }), 'application/json');
 };
 const base = () => S.img.name.replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'image';
@@ -234,6 +236,10 @@ async function openSample(v) {
     } else if (v === 'particles') {
       await setImage({ ...await ask('sample', { separate: true, width: 900, height: 640, size: 44, spread: 0.4, cover: 0.45, seed: 4 }), text: '' }, 'synthetic particles');
       setMode('grains'); grains.setForm('separate');
+    } else if (v === 'areas') {
+      const s = await ask('sample', { width: 900, height: 640, size: 15, noise: 12, seed: 6, classes: [{ rgb: [128, 126, 122] }, { rgb: [178, 160, 120], share: 0.14 }, { rgb: [78, 92, 118], share: 0.08 }] });
+      await setImage({ ...s, chroma: chromaOf(s.rgba), text: '' }, 'synthetic areas');
+      setMode('areas');
     } else if (v === 'synthetic') {
       const s = makeStack({ width: 900, height: 640, layers: 28, thicknessA: 12, thicknessB: 24, angle: 4, shadeX: 90, shadeY: 40, levelA: 150, levelB: 105, noise: 9, blurSigma: 2, gaps: 0.25,
         breaks: [[5, -210, 28], [9, 60, 45], [13, -90, 16], [17, 190, 34], [21, -30, 22]].map(([layer, from, size]) => ({ layer, from, to: from + size, level: 15 })) });
@@ -281,7 +287,7 @@ for (const id of ['barLength', 'pixelSize']) $(id).addEventListener('keydown', (
 $('pixelSize').onchange = () => { S.pixel = +$('pixelSize').value > 0 ? +$('pixelSize').value : null; S.fromFile = false; S.entered = !!S.pixel; refresh(); };
 
 // ---------- region and angle ----------
-for (const id of ['fullRoi', 'grainFullRoi']) $(id).onclick = () => { S.roi = { x: 0, y: 0, w: S.img.w, h: S.img.h }; refresh(); };
+for (const id of ['fullRoi', 'grainFullRoi', 'areaFullRoi']) $(id).onclick = () => { S.roi = { x: 0, y: 0, w: S.img.w, h: S.img.h }; refresh(); };
 $('angle').onchange = () => { S.angle = normalizeAngle(+$('angle').value || 0); refresh(); };
 $('autoAngle').onclick = async () => { S.angle = await ask('angle', { roi: S.roi }); refresh(); };
 
@@ -289,6 +295,7 @@ $('autoAngle').onclick = async () => { S.angle = await ask('angle', { roi: S.roi
 const HELP = {
   pan: '', scale: 'Drag from one end of the scale bar to the other. Hold Shift for a horizontal line.', roi: 'Drag a rectangle around the area to measure.',
   direction: 'Drag a line along one layer.', A: 'Paint inside a few layers of phase A.', B: 'Paint inside a few layers of phase B.',
+  areaBrush: 'Paint inside an area with the chosen colour.', areaOutline: 'Drag around an area to fill it with the chosen colour.', areaErase: 'Take away what was painted.',
   ignore: 'Paint over defects or areas to leave out.', erase: 'Erase strokes.',
   distance: 'Click two points, or drag.', perpendicular: 'Drag along a line or click two points of it, then click the point to measure.', path: 'Click along the path. Double-click or press Enter to finish.',
   angle: 'Click a point on one line, the corner, then a point on the other line.', circle: 'Click three points on the circle.',
@@ -320,16 +327,9 @@ function paintLabels(x0, y0, w, h) {
   g.putImageData(d, x0, y0);
 }
 
-function stamp([xa, ya], [xb, yb]) {
-  const r = +$('brush').value / 2, { w, h } = S.img, v = VALUE[S.tool];
-  const x0 = Math.max(0, Math.ceil(Math.min(xa, xb) - r)), x1 = Math.min(w - 1, Math.floor(Math.max(xa, xb) + r));
-  const y0 = Math.max(0, Math.ceil(Math.min(ya, yb) - r)), y1 = Math.min(h - 1, Math.floor(Math.max(ya, yb) + r));
-  const dx = xb - xa, dy = yb - ya, l2 = dx * dx + dy * dy || 1;
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    const t = Math.min(1, Math.max(0, ((x - xa) * dx + (y - ya) * dy) / l2));
-    if ((x - xa - t * dx) ** 2 + (y - ya - t * dy) ** 2 <= r * r) S.labels[y * w + x] = v;
-  }
-  paintLabels(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+function stamp(a, b) {
+  const box = brushPixels(a, b, +$('brush').value / 2, S.img.w, S.img.h, (i) => { S.labels[i] = VALUE[S.tool]; });
+  paintLabels(box.x, box.y, box.w, box.h);
 }
 
 const line = (a, b) => ({ x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
@@ -338,7 +338,7 @@ const view = new Viewer($('view'), {
   draw,
   grab: (p) => dims.grab(p), click: (p) => dims.click(p), overlay: (ctx) => dims.loupe(ctx),
   down(p, e) {
-    if (dims.down(p, e)) return;
+    if (dims.down(p, e) || areas.down(p)) return;
     S.drag = { a: p, b: p };
     if (isBrush()) {
       S.undo.push({ at: tick(), labels: encodeLabels(S.labels) });
@@ -348,7 +348,7 @@ const view = new Viewer($('view'), {
     view.render();
   },
   move(p, e) {
-    if (dims.move(p, e)) return;
+    if (dims.move(p, e) || areas.move(p)) return;
     if (!S.drag) return;
     if (isBrush()) { stamp(S.drag.b, p); S.drag.b = p; } else {
       S.drag.b = e.shiftKey && S.tool !== 'roi' ? (Math.abs(p[0] - S.drag.a[0]) > Math.abs(p[1] - S.drag.a[1]) ? [p[0], S.drag.a[1]] : [S.drag.a[0], p[1]]) : p;
@@ -356,7 +356,7 @@ const view = new Viewer($('view'), {
     view.render();
   },
   up(p, e) {
-    if (dims.up(p, e)) return;
+    if (dims.up(p, e) || areas.up(p)) return;
     const d = S.drag;
     S.drag = null;
     if (!d) return;
@@ -372,19 +372,21 @@ const view = new Viewer($('view'), {
     }
     refresh();
   },
-  hover(p, e) { S.cursor = p; dims.hover(p, e); if (mode === 'grains') grains.point(p); if (isBrush()) view.render(); },
+  hover(p, e) { S.cursor = p; dims.hover(p, e); if (mode === 'grains') grains.point(p); if (mode === 'areas') { areas.point(p); view.render(); } if (isBrush()) view.render(); },
 });
 const dims = initDimensions({ $, S, view, pixelSize, segment, tag, copy, base, tick });
 const grains = initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, base, tick, token: () => loading });
+const areas = initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, base, tick, token: () => loading });
 
 // ---------- what to measure ----------
 let mode = 'layers';
 function setMode(m) {
   mode = m;
-  for (const c of ['dims', 'grains']) document.body.classList.toggle(c, m === c);
+  for (const c of ['dims', 'grains', 'areas']) document.body.classList.toggle(c, m === c);
   document.querySelectorAll('[data-mode]').forEach((b) => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-pressed', b.dataset.mode === m); });
   setTool('pan'); labelSide();
   if (S.img && m === 'grains') grains.show();
+  if (S.img && m === 'areas') areas.show();
   if (S.img && m === 'dims') $('status').textContent = 'Choose on the left what to measure.';
 }
 document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
@@ -406,6 +408,7 @@ for (const id of ['showLines', 'showGaps', 'showClasses', 'showStrokes']) $(id).
 const KEYS = {
   layers: { a: 'A', b: 'B', x: 'ignore', e: 'erase', r: 'roi' },
   grains: { r: 'roi', j: 'join', x: 'split', o: 'omit' },
+  areas: { r: 'roi', b: 'areaBrush', o: 'areaOutline', e: 'areaErase' },
   dims: { d: 'distance', p: 'perpendicular', l: 'path', a: 'angle', o: 'circle', e: 'ellipse', g: 'area' },
 };
 $('helpOpen').onclick = () => { $('help').showModal(); $('help').scrollTop = 0; };
@@ -413,11 +416,12 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.querySelector('.popup:not([hidden])')) { popup(); return; }
   if (!S.img || document.querySelector('dialog[open]') || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   if (e.code === 'Space' && e.target === $('view')) { view.space = true; e.preventDefault(); }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { if (mode === 'grains') grains.undo(); else if (mode === 'dims' || dims.changed() > (S.undo.at(-1)?.at ?? 0)) dims.undo(); else undo(); e.preventDefault(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { if (mode === 'grains') grains.undo(); else if (mode === 'areas') areas.undo(); else if (mode === 'dims' || dims.changed() > (S.undo.at(-1)?.at ?? 0)) dims.undo(); else undo(); e.preventDefault(); }
   if (e.ctrlKey || e.metaKey || e.altKey || $('steps').disabled) return;
   if (dims.key(e)) { e.preventDefault(); return; }
+  if (mode === 'areas' && areas.key(e)) return;
   if (mode === 'dims' && e.key === 'n') { $('snap').click(); return; }
-  const t = { ...KEYS[mode], ...(mode === 'grains' ? {} : { c: 'distance' }), s: 'scale', Escape: 'pan' }[e.key];
+  const t = { ...KEYS[mode], ...(['grains', 'areas'].includes(mode) ? {} : { c: 'distance' }), s: 'scale', Escape: 'pan' }[e.key];
   if (t) setTool(t);
   if (mode !== 'layers') return;
   if (e.key === '[' || e.key === ']') { $('brush').value = +$('brush').value + (e.key === ']' ? 2 : -2); $('brush').oninput(); view.render(); }
@@ -512,7 +516,7 @@ function draw(ctx, px) {
   if (!img) return;
   ctx.imageSmoothingEnabled = px > 0.5;
   ctx.drawImage(img.canvas, -0.5, -0.5);
-  if (mode === 'layers') drawSetup(ctx, px); else if (mode === 'grains') grains.draw(ctx, px);
+  if (mode === 'layers') drawSetup(ctx, px); else if (mode === 'grains') grains.draw(ctx, px); else if (mode === 'areas') areas.draw(ctx, px);
   drawScale(ctx, px);
   dims.draw(ctx, px);
   if (S.drag && ['scale', 'direction'].includes(S.tool)) segment(ctx, line(S.drag.a, S.drag.b), S.tool === 'scale' ? '#7dff9b' : '#ffd34d', px);
@@ -765,7 +769,7 @@ $('reportOpen').onclick = async () => {
   try {
     if (S.busy) throw new Error('Wait until the measurement has finished.');
     if (mode === 'layers' && !$('batch').hidden) { await printReport(batch.report(layerKey(), TERMS)); return; }
-    const r = mode === 'grains' ? grains.report() : mode === 'dims' ? dims.report() : reportLayers(), { w, h, name } = S.img;
+    const r = mode === 'grains' ? grains.report() : mode === 'areas' ? areas.report() : mode === 'dims' ? dims.report() : reportLayers(), { w, h, name } = S.img;
     const scale = scaleText(pixelSize(), { fromFile: S.pixel && S.fromFile, entered: S.pixel && S.entered, bar: !S.pixel && S.scale && Math.hypot(S.scale.x2 - S.scale.x1, S.scale.y2 - S.scale.y1), barLength: $('barLength').value });
     await printReport({ ...r, file: `${base()}_${r.kind}_report`, facts: [['Image', `${name}, ${w} × ${h} px`], ['Scale', scale]], picture: await reportPicture(r.paint) });
   } catch (e) { fail(e); } finally { reporting = false; }
@@ -857,7 +861,7 @@ function refresh() {
   batch.rename(); gate();
   $('scaleOpen').textContent = p.unit === 'px' ? '⚠ Set scale' : `1 px = ${fmt(p.sx)} ${p.unit}`; $('scaleOpen').classList.toggle('stale', p.unit === 'px');
   if (S.result) showResults(); else showSummary();
-  dims.show(); grains.show();
+  dims.show(); grains.show(); areas.show();
   view.render();
 }
 for (const id of [...OPTION_IDS.filter((i) => !['barLength', 'unit', 'stretchY'].includes(i)), ...CHECK_IDS]) $(id).addEventListener('change', refresh);

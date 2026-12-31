@@ -20,12 +20,12 @@ export function encodeLabels(a) {
   for (let i = 0; i < a.length;) { let j = i; while (j < a.length && a[j] === a[i]) j++; out.push(a[i], j - i); i = j; }
   return out;
 }
-export function decodeLabels(runs, n) {
+export function decodeLabels(runs, n, most = 3) {
   const out = new Uint8Array(n);
   let p = 0;
   for (let i = 0; i + 1 < runs.length && p < n; i += 2) {
     const v = runs[i], c = runs[i + 1];
-    if (!(v >= 0 && v <= 3) || !(c > 0)) throw new Error('Damaged label data in project file');
+    if (!(v >= 0 && v <= most) || !(c > 0)) throw new Error('Damaged label data in project file');
     out.fill(v, p, p + c); p += c;
   }
   return out;

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Measure layer thickness, grain and particle size distributions in images. Runs entirely in your browser.">
+<meta name="description" content="Measure layer thickness, grain and particle size distributions, and areas in images. Runs entirely in your browser.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'">
 <title>CrossRuler</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -22,6 +22,7 @@
       <button data-sample="synthetic">Synthetic stack, tilted and shaded</button>
       <button data-sample="grains">Synthetic grains</button>
       <button data-sample="particles">Synthetic particles</button>
+      <button data-sample="areas">Synthetic areas in three colours</button>
     </div>
   </div>
   <input id="file" type="file" accept="image/*,.tif,.tiff,.json" multiple hidden>
@@ -46,7 +47,7 @@
       </details>
     </div>
   </div>
-  <div id="modes" role="group" aria-label="What to measure"><button data-mode="layers" data-hint="Thickness of the layers of a stack, measured automatically"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 4h16M2 8h16M2 12h16M2 16h16"/></svg>Layers</button><button data-mode="grains" data-hint="Size of densely packed grains or of separate particles, outlined automatically"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 3h16v14H2zM2 9l5-1 3-5M7 8l4 4 7-3M11 12l-3 5"/></svg>Grains</button><button data-mode="dims" data-hint="Distances, angles, circles, ellipses and areas, measured by hand"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 4v12M17 4v12M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3"/></svg>Dimensions</button></div>
+  <div id="modes" role="group" aria-label="What to measure"><button data-mode="layers" data-hint="Thickness of the layers of a stack, measured automatically"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 4h16M2 8h16M2 12h16M2 16h16"/></svg>Layers</button><button data-mode="grains" data-hint="Size of densely packed grains or of separate particles, outlined automatically"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 3h16v14H2zM2 9l5-1 3-5M7 8l4 4 7-3M11 12l-3 5"/></svg>Grains</button><button data-mode="areas" data-hint="Area and share of differently coloured parts: paint a few strokes, the rest is coloured automatically"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 3h16v14H2zM5 9c0-3 5-4 6-1s-2 5-4 4-2-1-2-3M13 13c1-2 3-1 3 0s-3 2-3 0"/></svg>Areas</button><button data-mode="dims" data-hint="Distances, angles, circles, ellipses and areas, measured by hand"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 4v12M17 4v12M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3"/></svg>Dimensions</button></div>
   <span class="grow"></span>
   <button id="reportOpen" disabled data-hint="Print the results shown now, or save them as a PDF file: choose Save as PDF in the print window.">PDF report</button>
   <button id="saveProject" disabled>Save project</button>
@@ -135,6 +136,35 @@
       </div>
     </section>
     </fieldset>
+    <fieldset id="areaSteps" class="area-only" disabled>
+    <section>
+      <h2>1. Region <span class="q" tabindex="0" role="note" data-hint="Shares are given of the area inside the yellow frame. Keep margins and information bars outside it." aria-label="Shares are given of the area inside the yellow frame. Keep margins and information bars outside it.">?</span></h2>
+      <div class="row"><button data-tool="roi">Select region</button><button id="areaFullRoi">Whole image</button></div>
+    </section>
+    <section>
+      <h2>2. Paint <span class="q" tabindex="0" role="note" data-hint="Draw a few short strokes well inside areas of every colour, the background included. What you paint counts exactly as painted, and also serves as an example for the rest." aria-label="Draw a few short strokes well inside areas of every colour, the background included. What you paint counts exactly as painted, and also serves as an example for the rest.">?</span></h2>
+      <ul id="areaClasses" aria-label="Colours"></ul>
+      <div class="row"><button id="areaAdd">+ Add colour</button><button id="areaExclude" title="Paint over defects or lettering, so that they do not count (X)"><i class="dot x"></i>Leave out</button></div>
+      <div class="kinds">
+        <button id="areaBrushTool" data-tool="areaBrush" title="Paint with a brush (B)">Brush</button>
+        <button data-tool="areaOutline" title="Drag around an area to fill it (O)">Outline</button>
+        <button data-tool="areaErase" title="Take away what was painted (E)">Erase</button>
+        <button id="areaUndo" disabled>Undo</button>
+      </div>
+      <div class="row"><label for="areaSize">Brush</label><input id="areaSize" type="range" min="1" max="80" value="10"><output id="areaSizeOut">10 px</output><button id="areaClear" disabled>Clear all</button></div>
+    </section>
+    <section>
+      <h2>3. Colour the rest <span class="q" tabindex="0" role="note" data-hint="Gives everything not painted the colour it resembles most in brightness and colour. Correct mistakes by painting over them; press the button again to learn from the corrections too." aria-label="Gives everything not painted the colour it resembles most in brightness and colour. Correct mistakes by painting over them; press the button again to learn from the corrections too.">?</span></h2>
+      <button id="areaRun" class="primary wide">Colour the rest</button>
+      <div id="areaProgress" hidden><progress max="1" value="0"></progress><span></span></div>
+      <details>
+        <summary>Settings</summary>
+        <div class="row"><label for="areaLeast">Ignore patches smaller than</label><input id="areaLeast" type="number" min="0" max="1000000" value="20"><span>px</span></div>
+        <div class="row"><label for="areaSmoothing">Smoothing</label><input id="areaSmoothing" type="number" min="0.5" max="20" step="0.5" value="1"><span>px</span></div>
+        <div class="row"><label><input id="areaFlatten" type="checkbox"> Remove shading</label> <span class="q" tabindex="0" role="note" data-hint="Evens out brightness that changes slowly across the image. Leave it off if an area fills a large part of one side of the region." aria-label="Evens out brightness that changes slowly across the image. Leave it off if an area fills a large part of one side of the region.">?</span></div>
+      </details>
+    </section>
+    </fieldset>
     <fieldset id="tools" class="dim-only" disabled>
     <section>
       <h2>Measure <span class="q" tabindex="0" role="note" data-hint="Click from point to point, or drag. A path ends with a double click or Enter, an area also with a click on its first point. Hold Shift for a horizontal or vertical line. Esc cancels." aria-label="Click from point to point, or drag. A path ends with a double click or Enter, an area also with a click on its first point. Hold Shift for a horizontal or vertical line. Esc cancels.">?</span></h2>
@@ -182,6 +212,8 @@
         <span id="grainLayers" class="group grain-only" hidden><span class="sep"></span>
           <label><input id="showOutlines" type="checkbox" checked> Outlines</label>
           <label><input id="showFill" type="checkbox" checked> Not counted</label></span>
+        <span id="areaLayer" class="group area-only" hidden><span class="sep"></span>
+          <label><input id="showAreas" type="checkbox" checked> Colours</label></span>
         <span id="dimLayer" class="group layer-only" hidden><span class="sep"></span>
           <label><input id="showDims" type="checkbox" checked> Dimensions</label></span>
         <span id="strokeLayer" class="group layer-only" hidden><span class="sep"></span>
@@ -241,6 +273,15 @@
           <p class="hint">Dimmed: not counted. <span id="grainPores"><i class="dot pore"></i>Pores</span> <i class="dot lettering"></i>Lettering and margins</p>
         </div>
       </div>
+      <div class="area-only">
+        <p id="areaNote" class="hint"></p>
+        <div id="areaResult" hidden>
+          <p id="areaTotal" class="hint"></p>
+          <div id="areaCards"></div>
+          <div class="row"><button id="areaCopy">Copy as table</button><button id="areaCsv">Areas CSV</button><button id="areaPatches">Patches CSV</button><button id="areaPng">Annotated PNG</button></div>
+          <ul id="areaWarnings" class="info"></ul>
+        </div>
+      </div>
       <div class="dim-only">
         <p id="dimNote" class="info"></p>
         <div class="row"><button id="dimCopy" disabled>Copy as table</button><button id="dimCsv" disabled>CSV</button><button id="dimPng" disabled>Annotated PNG</button></div>
@@ -276,7 +317,7 @@
   <div class="row end"><button value="">Cancel</button><button id="batchStart" class="primary" value="start">Start</button></div>
 </form></dialog>
 <dialog id="help" aria-labelledby="helpTitle"><form method="dialog"><h2 id="helpTitle">How to use CrossRuler</h2><button>Close</button></form>
-  <p>Open an image, set its scale, then choose at the top what to measure: <i>Layers</i> measures the thickness of stacked layers automatically, <i>Grains</i> the size of densely packed grains or separate particles, and <i>Dimensions</i> distances, angles, circles, ellipses and areas by hand. All keep their results when you switch.</p>
+  <p>Open an image, set its scale, then choose at the top what to measure: <i>Layers</i> measures the thickness of stacked layers automatically, <i>Grains</i> the size of densely packed grains or separate particles, <i>Areas</i> the area and share of differently coloured parts, and <i>Dimensions</i> distances, angles, circles, ellipses and areas by hand. All keep their results when you switch.</p>
   <h3>Layers</h3>
   <ol>
     <li><b>Open</b> an image, or drop or paste it. It never leaves your computer.</li>
@@ -301,6 +342,13 @@
     <li><b>Correct, if needed.</b> <i>Join</i>: drag from one into the next. <i>Split</i>: drag a line across one. <i>Leave out</i>: click one. Corrections are not kept in a project file.</li>
   </ol>
   <p>The diameter is that of a circle with the same area. Grains and particles cut by the edge of the region or by lettering are dimmed and not counted; pores are blue. Of particles that overlap, only the visible part is measured. In the probability plot, sizes with a log-normal distribution lie on the line.</p>
+  <h3>Areas</h3>
+  <ol>
+    <li><b>Region.</b> Shares are given of the area inside the yellow frame.</li>
+    <li><b>Paint.</b> Choose a colour and draw a few short strokes well inside areas of that kind. Do this for every colour, the background included. <i>Outline</i> fills what you drag around. <i>Leave out</i> covers defects or lettering that should not count.</li>
+    <li><b>Colour the rest.</b> Everything not painted gets the colour it resembles most. Compare the result with the image, paint over mistakes and, if there are many, press the button again. What you paint always counts exactly as painted. You can also paint everything by hand and leave out this step.</li>
+  </ol>
+  <p>Every pixel has one colour, so nothing is counted twice. A patch is a connected part of one colour. Patches cut by the edge of the region count for the area and its share, but not for the size of patches. The colours are kept in a project file.</p>
   <h3>Dimensions</h3>
   <ol>
     <li>Choose what to measure on the left. Click from point to point, or drag. The magnifier helps to hit an edge exactly.</li>
@@ -311,7 +359,7 @@
     <li>The list on the right shows every value, with mean and standard deviation of each kind. The names can be changed.</li>
   </ol>
   <h3>PDF report</h3>
-  <p><i>PDF report</i> at the top puts the results shown now on paper: values, warnings, the image with what was measured, distributions and settings. Choose <i>Save as PDF</i> in the print window of the browser. <i>Layers</i>, <i>Grains</i>, <i>Dimensions</i> and the results of several images each have a report of their own. Every single value is in the CSV files.</p>
+  <p><i>PDF report</i> at the top puts the results shown now on paper: values, warnings, the image with what was measured, distributions and settings. Choose <i>Save as PDF</i> in the print window of the browser. <i>Layers</i>, <i>Grains</i>, <i>Areas</i>, <i>Dimensions</i> and the results of several images each have a report of their own. Every single value is in the CSV files.</p>
   <h3>Buttons above the image</h3>
   <dl>
     <dt>Move</dt><dd>Drag the image to see another part of it. This is the normal state. Click a measurement made by hand to select it, then drag its points.</dd>
@@ -326,11 +374,12 @@
     <dt translate="no">[ ]</dt><dd>Brush size</dd>
     <dt translate="no">S, R, C</dt><dd>Scale line, region, caliper</dd>
     <dt translate="no">J, X, O</dt><dd>Under <i>Grains</i>: join, split, leave out</dd>
+    <dt translate="no">1 to 8, X, B, O, E</dt><dd>Under <i>Areas</i>: choose a colour, leave out, brush, outline, erase</dd>
     <dt translate="no">D, P, L, A, O, E, G</dt><dd>Under <i>Dimensions</i>: distance, distance from a line, path, angle, circle, ellipse, area</dd>
     <dt translate="no">N</dt><dd>Under <i>Dimensions</i>: snap to edges on or off</dd>
     <dt>Arrows, Delete</dt><dd>Move the highlighted point of the selected measurement (Shift: by a tenth of a pixel), delete the measurement</dd>
     <dt translate="no">Esc</dt><dd>Cancel the measurement being drawn, clear the selection, then back to Move</dd>
-    <dt translate="no">Ctrl+Z</dt><dd>Undo the last change: under <i>Dimensions</i> of a measurement, under <i>Layers</i> of a stroke or a measurement</dd>
+    <dt translate="no">Ctrl+Z</dt><dd>Undo the last change: under <i>Dimensions</i> of a measurement, under <i>Layers</i> of a stroke or a measurement, under <i>Areas</i> of the colours</dd>
   </dl>
 </dialog>
 <dialog id="preview" aria-label="Measured image"><form method="dialog"><span id="previewName" translate="no"></span><span class="grow"></span><button id="previewBack" type="button">Previous</button><button id="previewNext" type="button">Next</button><button id="previewCheck" type="button">Check</button><button>Close</button></form><img id="previewImg" alt=""></dialog>
