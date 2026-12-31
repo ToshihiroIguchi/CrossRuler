@@ -226,6 +226,7 @@
       <div id="status" aria-live="polite"></div>
     </div>
 
+    <div id="sizeBelow" class="sizer" role="separator" aria-orientation="horizontal" aria-label="Height of the results below the image" tabindex="0" title="Drag to change the size. Double-click for the usual size."></div>
     <div id="grainPanels" class="grain-only" hidden><section aria-label="Distribution of grain sizes"><div id="grainChart"></div></section></div>
     <button id="detailBar" class="layer-only" aria-expanded="false" aria-controls="panels" hidden></button>
     <div id="panels" class="layer-only" hidden>
@@ -264,6 +265,7 @@
     </section>
     </div>
   </div>
+  <div id="sizeSide" class="sizer" role="separator" aria-orientation="vertical" aria-label="Width of the summary" tabindex="0" title="Drag to change the size. Double-click for the usual size."></div>
   <aside id="side" aria-label="Summary" hidden>
     <div class="bar"><h2>Summary</h2><span class="grow"></span><button id="sideToggle" aria-controls="sideBody"></button></div>
     <div id="sideBody">
@@ -372,6 +374,8 @@
     <dt>Fit</dt><dd>Show the whole image again.</dd>
     <dt>Lines, Interruptions, Phases, Dimensions, Strokes</dt><dd>Show or hide what is drawn over the image. The results stay the same. Each appears once there is something to show.</dd>
   </dl>
+  <h3>Size of the results</h3>
+  <p>Drag the border above the results below the image, or the one to the left of the summary. A double click brings back the usual size. The sizes are remembered in this browser. On narrow screens everything is stacked, and there is nothing to drag.</p>
   <h3>Keys</h3>
   <dl>
     <dt translate="no">A, B, X, E</dt><dd>Paint A, paint B, exclude, erase</dd>
@@ -382,6 +386,7 @@
     <dt translate="no">D, P, L, A, O, E, G</dt><dd>Under <i>Dimensions</i>: distance, distance from a line, path, angle, circle, ellipse, area</dd>
     <dt translate="no">N</dt><dd>Under <i>Dimensions</i>: snap to edges on or off</dd>
     <dt>Arrows, Delete</dt><dd>Move the highlighted point of the selected measurement (Shift: by a tenth of a pixel), delete the measurement</dd>
+    <dt>Arrows, Home, End, Enter</dt><dd>On a border reached with Tab: change the size, smallest, largest, usual size</dd>
     <dt translate="no">Esc</dt><dd>Cancel the measurement being drawn, clear the selection, then back to Move</dd>
     <dt translate="no">Ctrl+Z</dt><dd>Undo the last change: under <i>Dimensions</i> of a measurement, under <i>Layers</i> of a stroke or a measurement, under <i>Areas</i> of the colours</dd>
   </dl>
