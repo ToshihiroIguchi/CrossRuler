@@ -98,3 +98,14 @@ test('an information bar inside the region of several images raises a warning', 
   assert.match(notes(H), /information bar/);
   assert.doesNotMatch(notes(TOP - 2), /information bar/);
 });
+
+test('a long grey separator in the information bar ranks behind the scale bar', () => {
+  const gray = stack({ layers: 24 }), line = (x, y, w, h, v) => { for (let j = y; j < y + h; j++) gray.fill(v, j * W + x, j * W + x + w); };
+  addLegend(gray, { back: 255, ink: 0, solid: true });
+  line(480, TOP + 24, 120, 10, 255); line(500, TOP + 22, 60, 3, 0); // a scale bar of 60 px
+  line(20, TOP + 36, 540, 2, 150);
+  const bars = detectScaleBars(gray, W, H);
+  assert.ok(Math.abs(bars[0].length - 60) < 0.3 && !bars[0].unsure, JSON.stringify(bars));
+  const separator = bars.find((b) => Math.abs(b.length - 540) < 0.3);
+  assert.ok(separator?.unsure && separator.score > bars[0].score, JSON.stringify(bars));
+});

@@ -88,7 +88,7 @@ If a grey image has coloured lines drawn along the interfaces, the layers are me
 
 - **Scale.** *Same as the current image* suits images taken at one magnification. With *read from each image*, the pixel size comes from the file or from its scale bar. The length printed there is read from each image. If it cannot be read, the scale bar has to stand for the length entered under *Scale*.
 - **Notes.** Those marked ⚠ say that the result may be wrong, with the most serious one first; the others only explain it.
-- **Left out at first.** Images of low reliability, images whose file or scale bar contradicts the scale used, and images whose scale bar was read as a length other than the one entered, do not count until you tick their box or correct them with *Check*.
+- **Left out at first.** Images of low reliability, images whose file or scale bar contradicts the scale used, images whose scale bar may be another line, and images whose scale bar was read as a length other than the one entered, do not count until you tick their box or correct them with *Check*.
 - **Layers.** Thick outermost layers and surroundings of the stack are left out unless you clear the box in *Details*. In images checked by hand, the layers chosen there count instead.
 - **Output.** In *Details*, *Images CSV* has one row per image and phase, *Layers CSV* one row per layer, and *All measurements CSV* every single value.
 

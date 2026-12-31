@@ -203,3 +203,30 @@ test('a region that covers the whole reference image covers other images as well
   assert.deepEqual(itemRoi({ ref, roi: { x: 0, y: 0, w: 640, h: 480 } }, 800, 700), { x: 0, y: 0, w: 800, h: 700 });
   assert.deepEqual(itemRoi({ ref, roi: { x: 20, y: 20, w: 600, h: 440 } }, 400, 300), { x: 20, y: 20, w: 380, h: 280 });
 });
+
+test('a scale set from the outer edges of the end marks still allows the magnification to be compared', () => {
+  const marked = (len) => {
+    const { img } = image({});
+    addBar(img, len);
+    for (let y = 446; y < 474; y++) for (const x of [400, 400 + len - 6]) img.gray.fill(255, y * 640 + x, y * 640 + x + 6);
+    return img;
+  };
+  const roi = { x: 20, y: 20, w: 600, h: 400 };
+  for (const outer of [106, 100]) { // the length between the outer edges, and between the centres
+    const scaling = { mode: 'same', pixel: 10 / outer, unit: 'µm', barLength: 10 }, refBar = referenceBar(marked(106), scaling);
+    assert.ok(Math.abs(refBar - 100) < 0.3, `${outer}: ${refBar}`);
+    const notes = (len) => analyzeItem(marked(len), setup({ roi }, { ...scaling, refBar })).warnings.join();
+    assert.match(notes(156), /magnification/);
+    assert.doesNotMatch(notes(106), /magnification/);
+  }
+});
+
+test('an image whose scale rests on a grey line without end marks does not count at first', () => {
+  const { img } = image({}), roi = { x: 20, y: 20, w: 600, h: 400 };
+  addBar(img, 0);
+  for (let k = 0; k < 26; k++) for (let y = 446; y < 454; y++) img.gray.fill(255, y * 640 + 12 + k * 13, y * 640 + 15 + k * 13); // text
+  for (let y = 464; y < 466; y++) img.gray.fill(130, y * 640 + 50, y * 640 + 450);
+  const r = analyzeItem(img, setup({ roi }, { mode: 'each', unit: 'µm', barLength: 10 }));
+  assert.ok(r.doubtful);
+  assert.match(r.warnings.join(), /without end marks/);
+});
