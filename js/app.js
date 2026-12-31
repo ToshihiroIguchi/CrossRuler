@@ -635,25 +635,33 @@ function showResults() {
   $('notes').textContent = notes.join(' ');
   S.summary = { unit, warnings: notes.filter((n) => n.startsWith('⚠')), phases: ['A', 'B'].map((p) => {
     const all = layers.filter((l) => l.phase === p), ls = all.filter((l) => used.includes(l)), { n, mean, sd } = summarize(ls.flatMap((l) => l.values));
-    return { phase: p, layers: ls.length, left: all.length - ls.length, n, mean, sd };
+    return { phase: p, layers: ls.length, left: all.length - ls.length, n, mean, sd, gaps: addGaps(ls.map((l) => l.gaps)) };
   }) };
   showSummary();
 }
 
-/** Mean and standard deviation beside the image, of the current image or of all images of the batch. */
+/** The interrupted share of a phase, and how much of it is void where that could be judged. */
+function interruptedLine({ gaps: g }) {
+  const line = el('span', { class: 'interrupted' }, 'Interrupted ', el('strong', { translate: 'no' }, pct(g.rate)), g.count && g.unclear < g.gap ? ` · ${pct(g.voidShare)} of it void` : '');
+  hint(line, 'Interrupted length of the layers divided by the length checked, from the first to the last measurement of each layer. Details has the number and kinds of interruptions.');
+  return line;
+}
+
+/** Thickness and interruptions beside the image, of the current image or of all images of the batch. */
 function showSummary() {
   const s = panel === 'batch' ? batch.summary() : S.result && S.summary, nm = names(), many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   $('summaryBox').hidden = !s; $('stale').hidden = $('staleDetails').hidden = panel === 'batch' || !S.result || signature() === S.result.signature;
   $('cards').replaceChildren(...(s ? s.phases.map((c) => el('div', { class: 'card' },
     el('span', {}, el('i', { class: `dot ${c.phase.toLowerCase()}` }), nm[c.phase]),
     el('b', { translate: 'no' }, c.n ? `${fmt(c.mean)} ± ${fmt(c.sd, 3)} ${s.unit}` : '–'),
+    ...(c.n ? [interruptedLine(c)] : []),
     el('span', { class: 'hint' }, `${c.images === undefined ? '' : `${many(c.images, 'image')} · `}${many(c.layers, 'layer')} · ${many(c.n, 'measurement')}${c.left ? ` · ${c.left} left out` : ''}`))) : []));
   $('warnings').replaceChildren(...(s?.warnings ?? []).map((w) => el('li', {}, w)));
   labelSide();
 }
 $('copySummary').onclick = async () => {
   const s = panel === 'batch' ? batch.summary() : S.summary, nm = names(), number = (x) => (Number.isFinite(x) ? String(+x.toPrecision(6)) : '');
-  const rows = [['Phase', `Mean (${s.unit})`, `SD (${s.unit})`, 'Layers', 'Measurements'], ...s.phases.map((c) => [nm[c.phase], number(c.mean), number(c.sd), c.layers, c.n])];
+  const rows = [['Phase', `Mean (${s.unit})`, `SD (${s.unit})`, 'Interrupted (%)', 'Void share (%)', 'Layers', 'Measurements'], ...s.phases.map((c) => [nm[c.phase], number(c.mean), number(c.sd), number(c.gaps.rate * 100), number(c.gaps.voidShare * 100), c.layers, c.n])];
   copy($('copySummary'), rows);
 };
 /** Put a table on the clipboard, in the form that spreadsheets take over as cells. */

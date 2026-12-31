@@ -139,7 +139,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
     $('batchCharts').replaceChildren(); totals = [];
     for (const p of ['A', 'B']) {
       const c = combine(sets, p);
-      totals.push({ phase: p, images: c.images, layers: c.layers, n: c.n, mean: c.mean, sd: c.sd });
+      totals.push({ phase: p, images: c.images, layers: c.layers, n: c.n, mean: c.mean, sd: c.sd, gaps: c.gaps });
       total.append(el('tr', {}, ...[phase(p), c.images, c.layers, c.n, fmt(c.mean), fmt(c.sd), `${fmt(c.cv * 100, 3)} %`, fmt(c.p5), fmt(c.median), fmt(c.p95), fmt(c.meanOfImages), fmt(c.sdBetweenImages), pct(c.gaps.rate), pct(c.gaps.voidShare)].map((x) => el('td', {}, x instanceof Node ? x : String(x)))));
       if (c.n) $('batchCharts').append(distributionCharts(sets.flat().filter((l) => l.phase === p).flatMap((l) => l.values), nm[p], `f${p.toLowerCase()}`, unit, c));
     }
