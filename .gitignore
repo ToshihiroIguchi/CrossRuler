@@ -2,6 +2,7 @@ node_modules/
 __pycache__/
 *.npz
 *.pt
+training/labels[0-9]*/
 training/real/
 training/realp/
 data/
