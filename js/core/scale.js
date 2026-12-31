@@ -242,6 +242,8 @@ function isFrameEdge(on, { a, b, y0, y1 }, h) {
 const FAINT = 50, EVEN = 20; // least difference of a grey line from its background, and how much either may vary; grey levels
 const PLAIN_SIDE = 0.95, OTHER_SIDE = 0.8; // least even part of the background on the plainer side of the line and on the other, where text may stand
 
+const BLUR = 3; // px
+
 /**
  * Thin horizontal lines of any grey level. A printed line has one grey level and stands on an even background. [{ a, b, y0, y1, bright, level }]
  */
@@ -256,8 +258,9 @@ function greyLines(gray, w, h, x0, y0, x1, y1, minLen) {
         if (on && (s < 0 || Math.abs(v - gray[row + s]) <= EVEN)) { if (s < 0) s = x; continue; }
         if (s >= 0 && x - s >= minLen) {
           const a = s, b = x - 1, level = commonLevel(gray.subarray(row + a, row + b + 1), b - a + 1, 0, 1);
-          const even = (from, l) => { let n = 0; for (let i = a; i <= b; i++) if (Math.abs(gray[from + i] - l) <= EVEN) n++; return n / (b - a + 1); };
-          const side = (from) => even(from, commonLevel(gray.subarray(from + a, from + b + 1), b - a + 1, 0, 1)), sides = [side(up), side(down)];
+          const even = (from, l, skip = 0) => { let n = 0; for (let i = a + skip; i <= b - skip; i++) if (Math.abs(gray[from + i] - l) <= EVEN) n++; return n / (b - a + 1 - 2 * skip); };
+          // The blur of end marks reaches a few pixels into the background, which would count for much at a short line.
+          const side = (from) => even(from, commonLevel(gray.subarray(from + a, from + b + 1), b - a + 1, 0, 1), BLUR), sides = [side(up), side(down)];
           if (even(row, level) >= PLAIN_SIDE && Math.max(...sides) >= PLAIN_SIDE && Math.min(...sides) >= OTHER_SIDE) {
             const g = open.find((c) => !c.used && Math.abs(c.a - a) <= 2 && Math.abs(c.b - b) <= 2);
             if (g) { g.used = true; next.push({ ...g, a: Math.min(g.a, a), b: Math.max(g.b, b), y1: y, used: false }); } else next.push({ a, b, y0: y, y1: y, bright: sign > 0, level });
@@ -354,9 +357,15 @@ export function detectScaleBars(gray, w, h, rect = null) {
       return n ? s / n : NaN;
     };
     const lvl = mean(c.a + 2, c.b - 2, c.y0, c.y1), sg = c.bright ? 1 : -1;
+    const beside = (x) => {
+      if (c.level === undefined) return mean(x, x + 3, c.y0, c.y1);
+      // A grey line has little contrast to spare: with the median, the border of an information bar close by does not count.
+      const m = [0, 1, 2, 3].map((k) => mean(x + k, x + k, c.y0, c.y1)).filter((v) => !Number.isNaN(v)).sort((p, q) => p - q);
+      return m.length ? (m[(m.length - 1) >> 1] + m[m.length >> 1]) / 2 : NaN;
+    };
     const gap = 3;
     const around = [
-      mean(c.a - gap - 3, c.a - gap, c.y0, c.y1), mean(c.b + gap, c.b + gap + 3, c.y0, c.y1),
+      beside(c.a - gap - 3), beside(c.b + gap),
       mean(c.a + 4, c.b - 4, c.y0 - gap - 1, c.y0 - gap), mean(c.a + 4, c.b - 4, c.y1 + gap, c.y1 + gap + 1),
     ].map((m) => (lvl - m) * sg).filter((m) => !Number.isNaN(m));
     const contrast = Math.min(...around);
