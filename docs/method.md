@@ -51,6 +51,7 @@ Coloured lines along the interfaces of a grey image replace steps 2, 3, 5 and 6.
 4. **Choice of size.** For every size, the share of the boundary probability that lies on the outlines is compared with the share of the area there. The size with the largest difference is used.
 5. **Pores and lettering.** Pores that lie inside one grain are part of it. Others, and lettering, are regions of their own and not counted.
 6. **Diameters.** Grains cut by the edge of the region or by lettering are not counted. The diameter is that of the circle with the same area, in the plane of the image. It is not corrected to the size in three dimensions.
+7. **Log-normal probability plot.** All diameters that count, sorted, on a logarithmic axis against the share of diameters up to each value on a normal scale. Points on the line follow a log-normal distribution with the same geometric mean and geometric standard deviation, the exponentials of mean and standard deviation of the logarithms.
 
 ### Separate particles
 

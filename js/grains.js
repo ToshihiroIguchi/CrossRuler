@@ -122,7 +122,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       if (g.form === 'separate' && grains.length) notes.push(`Particles cover ${(100 * cover).toFixed(1)} % of the area.`);
       if (g.edits > 0) notes.push(`${many(g.edits, 'correction')} by hand.`);
       $('grainWarnings').replaceChildren(...notes.map((n) => el('li', {}, n)));
-      $('grainChart').replaceChildren(...(used.length ? [distributionCharts(used.map((r) => r.diameter), g.form === 'packed' ? 'Grains' : 'Particles', 'fa', unit, stats, { quantity: 'diameter', of: `${noun}s` })] : []));
+      $('grainChart').replaceChildren(...(used.length ? [distributionCharts(used.map((r) => r.diameter), g.form === 'packed' ? 'Grains' : 'Particles', 'fa', unit, stats, { quantity: 'diameter', of: `${noun}s`, log: true })] : []));
       $('grainPores').hidden = g.form !== 'packed';
       $('grainUndo').disabled = !g.undo.length;
     }

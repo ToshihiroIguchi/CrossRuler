@@ -2,7 +2,7 @@ import './kernels.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
-import { summarize, histogram, normalPlot, normalQuantile } from '../js/core/stats.js';
+import { geometric, logTicks, summarize, histogram, normalPlot, normalQuantile } from '../js/core/stats.js';
 import { detectScaleBars, acrossScale, pixelSizeFromText } from '../js/core/scale.js';
 import { makeFrame } from '../js/core/image.js';
 import { decodeTiff } from '../js/core/tiff.js';
@@ -27,6 +27,18 @@ test('normal quantiles match known values', () => {
   for (const [p, z] of [[0.5, 0], [0.975, 1.959963985], [0.99, 2.326347874], [0.001, -3.090232306], [0.02, -2.053748911]]) {
     assert.ok(Math.abs(normalQuantile(p) - z) < 1e-7, `${p}`);
   }
+});
+
+test('the logarithms of log-normal values are straight in the probability plot, with the geometric mean and SD as line', () => {
+  const values = Array.from({ length: 999 }, (_, i) => 40 * 1.5 ** normalQuantile((i + 0.5) / 999)), g = geometric(values);
+  assert.ok(Math.abs(g.mean - 40) < 1e-6 && Math.abs(g.sd - 1.5) < 0.005, JSON.stringify(g));
+  for (const { value, z } of normalPlot(values)) assert.ok(Math.abs(Math.log(value / g.mean) / Math.log(g.sd) - z) < 0.02);
+});
+
+test('a logarithmic axis has round marks inside its range', () => {
+  assert.deepEqual(logTicks(0.8, 30), [1, 2, 5, 10, 20]);
+  assert.deepEqual(logTicks(0.03, 0.6), [0.05, 0.1, 0.2, 0.5]);
+  for (const [lo, hi] of [[31, 44], [9, 21], [1.01, 1.02], [900, 1100]]) { const t = logTicks(lo, hi); assert.ok(t.length >= 2 && t.length < 9 && t.every((v) => v >= lo * 0.999 && v <= hi * 1.001), `${lo} ${hi}: ${t}`); }
 });
 
 test('normal probability plot is straight for normal values and keeps the tails', () => {

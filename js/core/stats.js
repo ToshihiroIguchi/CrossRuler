@@ -63,6 +63,22 @@ export function niceStep(raw) {
   return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
 }
 
+/** Round values for a logarithmic axis: 1, 2 and 5 times powers of ten, or evenly spaced ones if the range is too short for these. */
+export function logTicks(lo, hi) {
+  const out = [];
+  for (let e = Math.floor(Math.log10(lo)); 10 ** e <= hi; e++) for (const m of [1, 2, 5]) { const v = +(m * 10 ** e).toPrecision(12); if (v >= lo && v <= hi) out.push(v); }
+  if (out.length > 3) return out;
+  const step = niceStep((hi - lo) / 5), even = [];
+  for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi * (1 + 1e-9); k++) even.push(+(k * step).toPrecision(12));
+  return even;
+}
+
+/** Geometric mean and geometric standard deviation (a factor) of positive values. */
+export function geometric(values) {
+  const { mean, sd } = summarize(Array.from(values, Math.log));
+  return { mean: Math.exp(mean), sd: Math.exp(sd) };
+}
+
 /** Histogram with round bin edges, width from the Freedman-Diaconis rule. */
 export function histogram(values, maxBins = 40) {
   if (!values.length) return { start: 0, step: 1, counts: [] };
