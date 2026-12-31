@@ -190,7 +190,7 @@ export function sizesFor(w, h, most = 2.4e6) {
  * Outlines of the grains in an image, from the size of the image whose outlines explain its boundaries best.
  * Returns `labels`, the number of the region at every pixel of an image of w x h pixels, and `kind`, what each region is.
  */
-export function* findGrainsSteps(net, gray, width, height, { limit = 0.4, longest = 1600 } = {}, onProgress = () => {}) {
+export function* findGrainsSteps(net, gray, width, height, { limit = 0.5, longest = 1600 } = {}, onProgress = () => {}) {
   const f = Math.min(1, longest / Math.max(width, height)), w = Math.max(1, Math.round(width * f)), h = Math.max(1, Math.round(height * f));
   const img = resample(gray, width, height, w, h);
   const runs = sizesFor(w, h).map(([W, H]) => ({ W, H, ...networkTiles(net, flattenLocal(resample(img, w, h, W, H), W, H, Math.max(W, H) / 8), W, H) }));
