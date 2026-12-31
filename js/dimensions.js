@@ -2,6 +2,7 @@
 import { KINDS, distanceTo, perimeterOf, readMeasurements, shapeOf, statistics, unitOf, valueNames, valueOf, valuesOf } from './core/dimensions.js';
 import { el, fmt } from './charts.js';
 import { csv, download } from './export.js';
+import { table } from './report.js';
 
 const COLOR = '#ffffff', ACTIVE = '#ffd34d';
 const SAME = 4, HANDLE = 9, LINE = 7; // how close the pointer must be, in pixels of the screen
@@ -149,13 +150,13 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     }
     ctx.setLineDash([]);
   }
-  function drawOne(ctx, m, px, p, active) {
+  function drawOne(ctx, m, px, p, active, named = $('showNames').checked) {
     const { main, guide, label } = shapeOf(m, p), color = active ? ACTIVE : COLOR;
     lines(ctx, guide, color, px, true);
     if (m.kind === 'distance' || m.kind === 'perpendicular') {
       for (const [a, b] of main) if (b) segment(ctx, { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, color, px);
     } else lines(ctx, main, color, px);
-    if (enough(m)) tag(ctx, `${$('showNames').checked && m.name ? `${m.name}: ` : ''}${text(m, p)}`, label[0] + 8 * px, label[1] - 11 * px, px);
+    if (enough(m)) tag(ctx, `${named && m.name ? `${m.name}: ` : ''}${text(m, p)}`, label[0] + 8 * px, label[1] - 11 * px, px);
   }
   function handles(ctx, points, px, point) {
     points.forEach((q, i) => {
@@ -261,8 +262,22 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     download(`${base()}_dimensions.png`, await c.convertToBlob({ type: 'image/png' }));
   };
 
+  /** The parts of a report. The names are drawn in its image, because they link it to the table. */
+  function report() {
+    const { list } = S.dims, p = pixelSize(), areas = list.some((m) => m.kind === 'area');
+    if (!list.length) throw new Error('There is nothing to report yet. Measure something first.');
+    return {
+      title: 'Dimension report', kind: 'dimensions', notes: p.unit === 'px' ? ['⚠ No scale is set, so lengths are in pixels.'] : [],
+      results: [table(['Kind', 'Number', 'Mean', 'SD', 'Min', 'Max', 'Unit'], statistics(list, p).map((s) => [s.name, s.n, fmt(s.mean), fmt(s.sd, 3), fmt(s.min), fmt(s.max), unitOf(s.kind, p.unit)]))],
+      paint(ctx, px) { for (const m of list) drawOne(ctx, m, px, p, false, true); },
+      more: [['Measurements', table(['Name', 'Kind', 'Value', 'Unit', ...(areas ? [`Perimeter (${p.unit})`] : [])],
+        rows(p, (m, kind, v) => [m.name, kind, fmt(v), unitOf(m.kind, p.unit), ...(areas ? [m.kind === 'area' ? fmt(perimeterOf(m, p)) : ''] : [])]), 'names second')]],
+      settings: [['Method', 'points set by hand']],
+    };
+  }
+
   return {
-    fresh, leave, down, move, up, hover, grab, click, key, undo, changed, draw, loupe, show,
+    report, fresh, leave, down, move, up, hover, grab, click, key, undo, changed, draw, loupe, show,
     load(project) { const d = S.dims; d.list = readMeasurements(project).map((m) => ({ id: ++d.id, ...m, name: m.name || `${KINDS[m.kind].name} ${d.id}` })); },
     save: () => S.dims.list.map(({ kind, name, points }) => ({ kind, name, points })),
   };

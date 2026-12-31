@@ -22,9 +22,9 @@ test('the page does not lead to other sites', () => assert.doesNotMatch(page, /(
 test('every element the scripts look up exists once', () => {
   const ids = [...page.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
   assert.equal(new Set(ids).size, ids.length, 'ids are unique');
-  for (const file of ['app.js', 'batch-ui.js', 'dimensions.js', 'grains.js']) {
+  for (const file of ['app.js', 'batch-ui.js', 'dimensions.js', 'grains.js', 'report.js']) {
     const code = readFileSync(new URL(`../js/${file}`, import.meta.url), 'utf8');
-    for (const [, id] of code.matchAll(/\$\('([^']+)'\)/g)) assert.ok(ids.includes(id), `${file}: ${id}`);
+    for (const [, id] of code.matchAll(/(?:\$|getElementById)\('([^']+)'\)/g)) assert.ok(ids.includes(id), `${file}: ${id}`);
   }
   for (const [, id] of page.matchAll(/data-popup="([^"]+)"/g)) assert.ok(ids.includes(id), id);
 });

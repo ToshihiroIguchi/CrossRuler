@@ -1,9 +1,11 @@
 // Sizes of densely packed grains and of separate particles: finding the outlines, correcting them, the results beside and below the image, and output.
 import { BACKGROUND, GRAIN, LETTERING, PORE } from './core/grains.js';
 import { equivalentDiameter, joinRegions, measureRegions, outlinesOf, splitRegion } from './core/grain-edit.js';
-import { summarize } from './core/stats.js';
+import { geometric, summarize } from './core/stats.js';
 import { distributionCharts, el, fmt } from './charts.js';
 import { csv, download } from './export.js';
+import { regionText } from './core/report.js';
+import { dot, legend, table } from './report.js';
 
 const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const OUTLINE = '#ff5a1f', TOOLS = ['join', 'split', 'omit'];
@@ -74,7 +76,8 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
   }
 
   // ---------- drawing ----------
-  function draw(ctx, px, plain = false) {
+  /** `plain` leaves out the region, `all` draws everything whatever is hidden on the screen. */
+  function draw(ctx, px, plain = false, all = false) {
     const g = S.grains, { img, roi } = S;
     if (!plain) {
       ctx.fillStyle = '#0007'; ctx.beginPath(); ctx.rect(-0.5, -0.5, img.w, img.h); ctx.rect(roi.x - 0.5, roi.y - 0.5, roi.w, roi.h); ctx.fill('evenodd');
@@ -84,8 +87,8 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       const [fx, fy] = scale(g);
       ctx.save(); ctx.translate(g.roi.x - 0.5, g.roi.y - 0.5); ctx.scale(fx, fy); ctx.translate(0.5, 0.5);
       ctx.imageSmoothingEnabled = false;
-      if ($('showFill').checked) ctx.drawImage(g.fill, -0.5, -0.5);
-      if ($('showOutlines').checked) { ctx.lineWidth = 1.5 * px / Math.sqrt(fx * fy); ctx.strokeStyle = OUTLINE; ctx.stroke(g.path); }
+      if (all || $('showFill').checked) ctx.drawImage(g.fill, -0.5, -0.5);
+      if (all || $('showOutlines').checked) { ctx.lineWidth = 1.5 * px / Math.sqrt(fx * fy); ctx.strokeStyle = OUTLINE; ctx.stroke(g.path); }
       ctx.restore();
     }
     if (S.drag && (S.tool === 'join' || S.tool === 'split')) { ctx.beginPath(); ctx.moveTo(...S.drag.a); ctx.lineTo(...S.drag.b); ctx.lineWidth = 2 * px; ctx.strokeStyle = '#ffd34d'; ctx.stroke(); }
@@ -98,6 +101,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     const used = grains.filter((r) => r.used), of = (k) => g.regions.reduce((s, r) => s + (r.kind === k ? r.area : 0), 0);
     return { grains, used, unit, stats: summarize(used.map((r) => r.diameter)), porosity: of(PORE) / (of(PORE) + of(GRAIN) || 1), cover: of(GRAIN) / (of(GRAIN) + of(BACKGROUND) || 1) };
   }
+  const moved = (g) => JSON.stringify(g.roi) !== JSON.stringify(S.roi);
   function show() {
     const g = S.grains;
     $('grainResult').hidden = $('grainEdit').hidden = $('grainLayers').hidden = $('grainPanels').hidden = !g;
@@ -109,7 +113,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
         card(`${g.form === 'packed' ? 'Grain' : 'Particle'} diameter`, used.length ? `${fmt(stats.mean)} ± ${fmt(stats.sd, 3)} ${unit}` : '–', `Mean ± SD of ${many(used.length, noun)}`),
         card('Median', used.length ? `${fmt(stats.median)} ${unit}` : '–', used.length ? `90 % lie between ${fmt(stats.p5)} and ${fmt(stats.p95)} ${unit}` : ''));
       const notes = [];
-      if (JSON.stringify(g.roi) !== JSON.stringify(S.roi)) notes.push(`⚠ The region changed since the ${noun}s were found. Find them again to update.`);
+      if (moved(g)) notes.push(`⚠ The region changed since the ${noun}s were found. Find them again to update.`);
       if (g.form !== form) notes.push(`⚠ These are the results for ${g.form === 'packed' ? 'densely packed grains' : 'separate particles'}. Press Find ${NOUN[form]}s to update.`);
       if (unit === 'px') notes.push('⚠ No scale is set, so lengths are in pixels.');
       if (grains.length && g.clarity < UNSURE[g.form]) notes.push(`⚠ Low reliability: many ${noun === 'grain' ? 'boundaries are hard to see in this image' : 'particles are hard to tell from the background or from each other'}. Compare the outlines with the image before you use the numbers.`);
@@ -121,6 +125,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       if (porosity > 0.001) notes.push(`Pores cover ${(100 * porosity).toFixed(1)} % of the area.`);
       if (g.form === 'separate' && grains.length) notes.push(`Particles cover ${(100 * cover).toFixed(1)} % of the area.`);
       if (g.edits > 0) notes.push(`${many(g.edits, 'correction')} by hand.`);
+      g.notes = notes;
       $('grainWarnings').replaceChildren(...notes.map((n) => el('li', {}, n)));
       $('grainChart').replaceChildren(...(used.length ? [distributionCharts(used.map((r) => r.diameter), g.form === 'packed' ? 'Grains' : 'Particles', 'fa', unit, stats, { quantity: 'diameter', of: `${noun}s`, log: true })] : []));
       $('grainPores').hidden = g.form !== 'packed';
@@ -164,5 +169,25 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     t.translate(0.5, 0.5); t.drawImage(S.img.canvas, -0.5, -0.5); draw(t, Math.max(0.6, S.img.w / 1600), true);
     download(`${base()}_${NOUN[S.grains.form]}s.png`, await c.convertToBlob({ type: 'image/png' }));
   };
-  return { show, setForm, draw, drag, undo, point };
+  /** The parts of a report. Results of other inputs than those chosen now have to be updated first. */
+  function report() {
+    const g = S.grains;
+    if (!g) throw new Error(`There is nothing to report yet. Press Find ${NOUN[form]}s first.`);
+    if (moved(g) || g.form !== form) throw new Error(`The region or the kind of image changed. Press Find ${NOUN[form]}s again before you make a report.`);
+    const { grains, used, unit, stats: s, porosity, cover } = results(), noun = NOUN[g.form], packed = g.form === 'packed', geo = geometric(used.map((r) => r.diameter));
+    return {
+      title: packed ? 'Grain size report' : 'Particle size report', kind: `${noun}s`, notes: g.notes,
+      results: [table([`Diameter (${unit})`, 'Mean', 'SD', 'CV', 'Geometric mean', 'Geometric SD', 'Min', '5 %', 'Median', '95 %', 'Max'],
+        [[many(used.length, noun), fmt(s.mean), fmt(s.sd), `${fmt(s.cv * 100, 3)} %`, fmt(geo.mean), fmt(geo.sd, 3), fmt(s.min), fmt(s.p5), fmt(s.median), fmt(s.p95), fmt(s.max)]]),
+      table(['Found', 'Counted', 'Cut', 'Left out by hand', packed ? 'Pores, share of the area' : 'Particles, share of the area'],
+        [[grains.length, used.length, grains.filter((r) => r.cut).length, grains.filter((r) => !r.cut && !r.used).length, `${(100 * (packed ? porosity : cover)).toFixed(1)} %`]])],
+      paint: (ctx, px) => draw(ctx, 0.7 * px, true, true),
+      key: legend('Dimmed: not counted', ...(packed ? [dot('pore', 'Pores')] : []), dot('lettering', 'Lettering and margins')),
+      more: used.length ? [['Distribution', distributionCharts(used.map((r) => r.diameter), packed ? 'Grains' : 'Particles', 'fa', unit, s, { quantity: 'diameter', of: `${noun}s`, log: true })]] : [],
+      settings: [['Kind of image', packed ? 'densely packed grains' : 'separate particles'], ['Region', regionText(g.roi, S.img.w, S.img.h)], ['Outlines', `found automatically${g.edits > 0 ? `, then ${many(g.edits, 'correction')} by hand` : ''}`]],
+      terms: [['Diameter', 'of the circle with the same area, in the plane of the image'], ['Not counted', `${noun}s cut by the edge of the region or by lettering, so large ones are slightly under-represented in small regions`],
+        ['Geometric SD', 'a factor: the standard deviation of the logarithms, converted back']],
+    };
+  }
+  return { report, show, setForm, draw, drag, undo, point };
 }

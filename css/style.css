@@ -26,7 +26,7 @@ aside { flex: none; overflow-y: auto; background: var(--surface); }
 .q { display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--line); border-radius: 50%; color: var(--ink2); font-size: 11px; font-weight: 400; cursor: help; flex: none; }
 body:not(.dims) .dim-only, body:not(.grains) .grain-only, body:is(.dims, .grains) .layer-only { display: none !important; }
 #modes { display: flex; flex: none; align-self: stretch; gap: 4px; margin: -8px auto; } #modes svg { fill: none; stroke: currentColor; stroke-width: 1.8; flex: none; }
-#saveProject { white-space: nowrap; flex: none; }
+#saveProject, #reportOpen { white-space: nowrap; flex: none; }
 #modes button { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 20px; border: 0; border-bottom: 4px solid transparent; border-radius: 0; color: var(--ink2); font-size: 16px; font-weight: 600; }
 #modes button:hover:not(:disabled) { background: var(--bg); color: var(--ink); } #modes button.on { border-bottom-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); color: var(--ink); } #modes button:focus-visible { outline-offset: -3px; }
 .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; } .kinds button { display: flex; align-items: center; gap: 7px; } .kinds svg { fill: none; stroke: currentColor; stroke-width: 1.5; flex: none; } .kinds [data-form] { justify-content: center; padding: 4px; }
@@ -93,9 +93,26 @@ svg .fa { fill: var(--a); } svg .fb { fill: var(--b); } svg .sa { stroke: var(--
 svg .median { stroke: var(--ink); stroke-dasharray: 3 3; } svg .normal { stroke: var(--ink); stroke-width: 1.5; pointer-events: none; } svg .hit { fill: transparent; } svg g:hover > .mark { opacity: .7; }
 .legend { display: flex; gap: 16px; font-size: 12px; color: var(--ink2); }
 #tip { position: fixed; z-index: 9; background: var(--ink); color: var(--surface); padding: 5px 9px; border-radius: 6px; font-size: 12px; pointer-events: none; white-space: pre-line; max-width: 320px; }
-@media (max-width: 1000px) { #modes button { padding: 4px 12px; } }
+@media (max-width: 1150px) { #modes button { padding: 4px 12px; } }
+@media (min-width: 801px) and (max-width: 1030px) { #modes svg { display: none; } }
 @media (max-width: 800px) {
   body { height: auto; } header { flex-wrap: wrap; } main { flex-direction: column; } main > aside { width: auto; border: 0; } #work { display: block; order: -2; } #side { order: -1; }
   #modes { order: 1; flex: 1 0 100%; margin: 0 0 -8px; } #modes button { flex: 1; justify-content: center; }
   #stage { height: 60vh; position: sticky; top: 0; z-index: 2; } :is(#panels, #grainPanels) { overflow: visible; max-height: none; }
+}
+/* Reports exist on paper only, always in light colours. */
+#report { display: none; }
+@page { margin: 14mm; @bottom-right { content: counter(page) " / " counter(pages); font: 8pt system-ui, sans-serif; color: #666; } }
+@media print {
+  body:has(#report > *) { display: block; height: auto; background: none; } body:has(#report > *) > :not(#report) { display: none !important; }
+  #report { display: block; color-scheme: light; --surface: #fff; --ink: #191919; --ink2: #555; --line: #dcdcda; --grid: #e2e2e2; --a: #2a78d6; --b: #eb6834; --warn: #7a4b00;
+    color: var(--ink); font-size: 9pt; overflow-wrap: anywhere; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  #report h1 { font-size: 16pt; margin: 0 0 8px; } #report h2 { font-size: 11pt; margin: 16px 0 6px; padding-bottom: 2px; border-bottom: 1px solid var(--line); break-after: avoid; }
+  #report dl { display: grid; grid-template-columns: 150px 1fr; gap: 2px 12px; margin: 0; } #report dt { color: var(--ink2); } #report dd { margin: 0; }
+  #report ul { margin: 0; padding-left: 16px; } #report li { margin: 2px 0; } #report .warned { color: var(--warn); }
+  #report table { width: 100%; margin: 0 0 10px; font-size: 7.5pt; } #report :is(th, td) { padding: 3px 6px 3px 0; white-space: normal; overflow-wrap: normal; vertical-align: bottom; } #report td { vertical-align: top; white-space: nowrap; }
+  #report .names td:first-child { white-space: normal; overflow-wrap: anywhere; } #report .second :is(th, td):nth-child(2), #report .third :is(th, td):nth-child(3) { text-align: left; } #report :is(tr, figure, img, .pair, .legend) { break-inside: avoid; }
+  #report .main { display: block; max-width: 100%; max-height: 120mm; margin: 0 auto; } #report .legend { flex-wrap: wrap; margin: 6px 0; font-size: 8pt; break-before: avoid; }
+  #report .charts { display: block; margin: 0; } #report .pair { gap: 16px; margin-bottom: 12px; } #report figure { flex: 1 1 40%; max-width: none; } #report .pair figure:only-child { max-width: 50%; }
+  #report .pictures { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; } #report .pictures img { display: block; max-width: 100%; max-height: 80mm; } #report .pictures :is(figcaption, ul) { font-size: 8pt; }
 }

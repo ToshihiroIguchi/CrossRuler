@@ -12,6 +12,8 @@ import { el, fmt, hint, distributionCharts, layerChart } from './charts.js';
 import { initBatch } from './batch-ui.js';
 import { initDimensions } from './dimensions.js';
 import { initGrains } from './grains.js';
+import { layerSettings, regionText, scaleText } from './core/report.js';
+import { copyOf, dot, legend, printReport } from './report.js';
 import { csv, gapCells, gapColumns, encodeLabels, decodeLabels, download } from './export.js';
 
 const $ = (id) => document.getElementById(id);
@@ -137,7 +139,7 @@ async function setImage({ gray, rgba = null, chroma = null, width: w, height: h,
     roi: { x: 0, y: 0, w, h }, angle: 0, result: null, excluded: new Set(), hover: null, drag: null,
   });
   $('fileName').translate = false; $('fileName').textContent = `${name} · ${w} × ${h} px`;
-  $('error').textContent = ''; $('drop').hidden = true; $('toolbar').hidden = false; ready(false); $('saveProject').disabled = false;
+  $('error').textContent = ''; $('drop').hidden = true; $('toolbar').hidden = false; ready(false); $('saveProject').disabled = $('reportOpen').disabled = false;
   showPanel('results'); $('barLength').value = ''; $('pixelSize').value = ''; $('stretchY').value = 1;
   view.setImage(w, h);
   await ask('image', { gray, chroma, w, h });
@@ -497,14 +499,20 @@ function drawSetup(ctx, px) {
   ctx.stroke(); ctx.restore();
 }
 
+function drawScale(ctx, px) {
+  if (!S.scale) return;
+  const p = pixelSize();
+  segment(ctx, S.scale, '#7dff9b', px);
+  if (p.unit !== 'px' && !S.pixel) tag(ctx, `${$('barLength').value} ${p.unit}`, S.scale.x1, Math.min(S.scale.y1, S.scale.y2) - 12 * px, px);
+}
+
 function draw(ctx, px) {
   const { img } = S;
   if (!img) return;
   ctx.imageSmoothingEnabled = px > 0.5;
   ctx.drawImage(img.canvas, -0.5, -0.5);
   if (mode === 'layers') drawSetup(ctx, px); else if (mode === 'grains') grains.draw(ctx, px);
-  const p = pixelSize();
-  if (S.scale) { segment(ctx, S.scale, '#7dff9b', px); if (p.unit !== 'px' && !S.pixel) tag(ctx, `${$('barLength').value} ${p.unit}`, S.scale.x1, Math.min(S.scale.y1, S.scale.y2) - 12 * px, px); }
+  drawScale(ctx, px);
   dims.draw(ctx, px);
   if (S.drag && ['scale', 'direction'].includes(S.tool)) segment(ctx, line(S.drag.a, S.drag.b), S.tool === 'scale' ? '#7dff9b' : '#ffd34d', px);
   if (S.drag && S.tool === 'roi') { const { a, b } = S.drag; ctx.setLineDash([6 * px, 4 * px]); ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 1.5 * px; ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])); ctx.setLineDash([]); }
@@ -633,7 +641,7 @@ function showResults() {
   if (odd.length) notes.push(`⚠ Unusual thickness: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ', …' : ''}. Clear the box in the layer table if this is not part of the stack.`);
   if (r.fragments) notes.push(`${r.fragments} short layer fragments were left out.${r.fragments > layers.length ? ' Try more smoothing along the layers in Settings, or paint strokes.' : ''}`);
   $('notes').textContent = notes.join(' ');
-  S.summary = { unit, warnings: notes.filter((n) => n.startsWith('⚠')), phases: ['A', 'B'].map((p) => {
+  S.summary = { unit, notes, warnings: notes.filter((n) => n.startsWith('⚠')), phases: ['A', 'B'].map((p) => {
     const all = layers.filter((l) => l.phase === p), ls = all.filter((l) => used.includes(l)), { n, mean, sd } = summarize(ls.flatMap((l) => l.values));
     return { phase: p, layers: ls.length, left: all.length - ls.length, n, mean, sd, gaps: addGaps(ls.map((l) => l.gaps)) };
   }) };
@@ -713,6 +721,51 @@ const batch = initBatch({
     };
   },
 });
+
+// ---------- report ----------
+const TERMS = [
+  ['SD', 'standard deviation of all single measurements of a phase, within and between its layers'], ['Continuity', 'share of the measurement lines on which a layer is present, also counting lines beyond its ends'],
+  ['Interrupted', 'interrupted length of the layers divided by the length checked, from the first to the last measurement of each layer'], ['Void share', 'share of the interrupted length that is void'],
+];
+const layerKey = () => { const nm = names(); return legend(dot('a', nm.A), dot('b', nm.B), 'Interruptions:', dot('void', 'Void'), dot('filled', 'Filled'), dot('unclear', 'Unclear')); };
+function reportLayers() {
+  if (!S.result) throw new Error('There is nothing to report yet. Press Analyze first.');
+  if (signature() !== S.result.signature) throw new Error('Settings changed since this analysis. Analyze again before you make a report.');
+  const r = S.result, seen = new Set(S.labels), layers = copyOf($('layers')), left = r.layers.some((l) => S.excluded.has(l.id));
+  layers.className = 'second';
+  return {
+    title: 'Layer thickness report', kind: 'layers', notes: S.summary.notes, results: [copyOf($('summary')), copyOf($('gaps'))],
+    paint(ctx, px) {
+      const used = r.layers.filter((l) => !S.excluded.has(l.id));
+      for (const l of used) drawLines(ctx, r, l, 0.8 * px);
+      for (const l of used) drawGaps(ctx, r, l, 2.5 * px);
+      ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 1.5 * px; ctx.strokeRect(S.roi.x - 0.5, S.roi.y - 0.5, S.roi.w, S.roi.h);
+    },
+    key: layerKey(), more: [['Distributions', copyOf($('charts'))], ['Layers', ...(left ? [el('p', { class: 'hint' }, '✕: left out of the statistics and of the image')] : []), layers]],
+    settings: [['Region', regionText(S.roi, S.img.w, S.img.h)], ['Angle of the layers', `${S.angle}°`], ...layerSettings(options(), { phases: r.trained || r.reused, ignored: seen.has(VALUE.ignore) })],
+    terms: [...TERMS, ['Interface roughness', 'RMS deviation of the interfaces of a layer from a straight line']],
+  };
+}
+/** The image as it is printed: sharp enough for paper, with lines and text of the same size whatever the size of the image. */
+async function reportPicture(paint) {
+  const { w, h, canvas } = S.img, k = 1800 / Math.max(w, h), c = new OffscreenCanvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))), g = c.getContext('2d');
+  const px = 0.8 / Math.min(680 / w, 450 / h); // the space on the page, see the style sheet
+  g.scale(k, k); g.imageSmoothingEnabled = k < 2; g.imageSmoothingQuality = 'high';
+  g.translate(0.5, 0.5); g.drawImage(canvas, -0.5, -0.5);
+  drawScale(g, px); paint(g, px);
+  return c.convertToBlob({ type: 'image/jpeg', quality: 0.92 });
+}
+/** Report what is shown now: one of the ways to measure, or the results of several images. */
+$('reportOpen').onclick = async () => {
+  $('error').textContent = '';
+  try {
+    if (S.busy) throw new Error('Wait until the measurement has finished.');
+    if (mode === 'layers' && !$('batch').hidden) { await printReport(batch.report(layerKey(), TERMS)); return; }
+    const r = mode === 'grains' ? grains.report() : mode === 'dims' ? dims.report() : reportLayers(), { w, h, name } = S.img;
+    const scale = scaleText(pixelSize(), { fromFile: S.fromFile, entered: !!S.pixel, bar: S.scale && Math.hypot(S.scale.x2 - S.scale.x1, S.scale.y2 - S.scale.y1), barLength: $('barLength').value });
+    await printReport({ ...r, file: `${base()}_${r.kind}_report`, facts: [['Image', `${name}, ${w} × ${h} px`], ['Scale', scale]], picture: await reportPicture(r.paint) });
+  } catch (e) { fail(e); }
+};
 
 // ---------- one image of a batch ----------
 /** Open an image of the batch with the inputs it was measured with, to look at it, correct it and measure it again. */

@@ -4,6 +4,8 @@ import { frameToImage, toRgba } from './core/image.js';
 import { outerLayers, unusualLayers } from './core/stats.js';
 import { el, fmt, hint, distributionCharts } from './charts.js';
 import { csv, download, gapCells, gapColumns } from './export.js';
+import { layerSettings, regionText } from './core/report.js';
+import { copyOf, table } from './report.js';
 
 /**
  * `busy` is shared with the analysis of the current image, `gate` updates what can be used, `check(item, setup)` opens an
@@ -228,6 +230,34 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
     }
     download('batch_measurements.csv', csv(rows), 'text/csv');
   };
+  /** The parts of a report: all images together, a table of all of them, and the picture of each with its notes. */
+  function report(key, terms) {
+    if (!done().length) throw new Error('There is nothing to report yet. None of the images could be measured.');
+    const nm = names(), s = used, seen = new Set(s.labels ?? []), own = items.filter((it) => it.own).length, open = items.filter(toCheck).length, out = items.filter((it) => it.result && !it.on).length;
+    const rows = items.flatMap((it) => (it.result ? ['A', 'B'].map((p) => {
+      const t = stats(it, p);
+      return [it.name, it.on ? 'yes' : 'no', nm[p], t.layers, fmt(t.mean), fmt(t.sd), pct(t.continuity), pct(t.gaps.rate), pct(t.gaps.voidShare), `${+it.result.angle.toFixed(2)}°`, ...(unit === 'px' ? [] : [fmt(it.result.pixel)])];
+    }) : [[it.name, 'no', it.failed ? 'failed' : 'not measured', ...new Array(unit === 'px' ? 7 : 8).fill('')]]));
+    const pictures = items.map((it) => {
+      const notes = it.result ? [...(it.on ? [] : ['Not counted']), ...(it.own ? ['Checked by hand'] : []), ...it.result.warnings.map((x, i) => (i < it.result.serious ? `⚠ ${x}` : x))] : [it.state];
+      return el('figure', {}, el('figcaption', {}, it.name), ...(it.url ? [el('img', { src: it.url, alt: '' })] : []), ...(notes.length ? [el('ul', {}, ...notes.map((n) => el('li', {}, n)))] : []));
+    });
+    const left = [$('batchSkipOuter').checked && 'thick outermost layers and surroundings', $('batchSkipOdd').checked && 'all layers of unusual thickness'].filter(Boolean).join('; ');
+    return {
+      title: 'Layer thickness report, several images', file: 'several_images_layers_report',
+      facts: [['Images', `${items.length} chosen, ${done().length} measured, ${counted().length} counted`], ['Setup', $('batchSetup').textContent.replace(/^Setup /, '')]],
+      notes: [...(open ? [`⚠ ${count(open)} to check, because the measurement failed or may be wrong. See the notes at each image.`] : []), ...(out ? [`${count(out)} measured but not counted.`] : []),
+        ...(unit === 'px' ? ['⚠ No scale is set, so lengths are in pixels.'] : [])],
+      results: [copyOf($('batchTotal'))],
+      more: [...(counted().length ? [['Distributions of all images together', copyOf($('batchCharts'))]] : []),
+        ['Each image', table(['Image', 'Counted', 'Phase', 'Layers', `Mean (${unit})`, 'SD', 'Continuity', 'Interrupted', 'Void share', 'Angle', ...(unit === 'px' ? [] : [`${unit} per px`])], rows, 'names third')],
+        ['Measured images', key, el('p', { class: 'hint' }, 'Layers that were left out may be drawn as well.'), el('div', { class: 'pictures' }, ...pictures)]],
+      settings: [['Region', regionText(s.roi, s.ref.w, s.ref.h)], ['Left out', left || 'nothing'], ...layerSettings(s.options, { phases: seen.has(1) || seen.has(2) }),
+        ...(own ? [['Checked by hand', `${count(own)}, which can have a region, layers and settings of their own`]] : [])],
+      terms: [...terms, ['SD between images', 'standard deviation of the means of the images']],
+    };
+  }
+
   // The picker comes first if nothing is chosen yet; the summary follows in any case.
   $('batchOpen').onclick = () => { if (chosen.length) review(); else $('batchFiles').click(); };
   $('batchPick').onclick = () => $('batchFiles').click();
@@ -243,5 +273,5 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
   /** Ids of the layers that the boxes above the list leave out. */
   const leftOut = (layers, aside) => { const outer = outerLayers(layers, aside), odd = unusualLayers(layers, outer); return layers.map((l) => l.id).filter((id) => skipped({ outer, odd }, id)); };
   choose([]);
-  return { summary, choose, review, update, reveal, leftOut, size: () => items.length, rename: () => { if (items.length && JSON.stringify(names()) !== shownNames) show(); } };
+  return { report, summary, choose, review, update, reveal, leftOut, size: () => items.length, rename: () => { if (items.length && JSON.stringify(names()) !== shownNames) show(); } };
 }

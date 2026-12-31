@@ -48,6 +48,7 @@
   </div>
   <div id="modes" role="group" aria-label="What to measure"><button data-mode="layers" data-hint="Thickness of the layers of a stack, measured automatically"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 4h16M2 8h16M2 12h16M2 16h16"/></svg>Layers</button><button data-mode="grains" data-hint="Size of densely packed grains or of separate particles, outlined automatically"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 3h16v14H2zM2 9l5-1 3-5M7 8l4 4 7-3M11 12l-3 5"/></svg>Grains</button><button data-mode="dims" data-hint="Distances, angles, circles, ellipses and areas, measured by hand"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 4v12M17 4v12M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3"/></svg>Dimensions</button></div>
   <span class="grow"></span>
+  <button id="reportOpen" disabled data-hint="Print the results shown now, or save them as a PDF file: choose Save as PDF in the print window.">PDF report</button>
   <button id="saveProject" disabled>Save project</button>
   <button id="helpOpen">Help</button>
 </header>
@@ -307,6 +308,8 @@
     <li>To correct a measurement, choose <i>Move</i>, click it and drag its points, or use the arrow keys.</li>
     <li>The list on the right shows every value, with mean and standard deviation of each kind. The names can be changed.</li>
   </ol>
+  <h3>PDF report</h3>
+  <p><i>PDF report</i> at the top puts the results shown now on paper: values, warnings, the image with what was measured, distributions and settings. Choose <i>Save as PDF</i> in the print window of the browser. <i>Layers</i>, <i>Grains</i>, <i>Dimensions</i> and the results of several images each have a report of their own. Every single value is in the CSV files.</p>
   <h3>Buttons above the image</h3>
   <dl>
     <dt>Move</dt><dd>Drag the image to see another part of it. This is the normal state. Click a measurement made by hand to select it, then drag its points.</dd>
@@ -329,5 +332,6 @@
 </dialog>
 <dialog id="preview" aria-label="Measured image"><form method="dialog"><span id="previewName" translate="no"></span><span class="grow"></span><button id="previewBack" type="button">Previous</button><button id="previewNext" type="button">Next</button><button id="previewCheck" type="button">Check</button><button>Close</button></form><img id="previewImg" alt=""></dialog>
 <div id="tip" hidden></div>
+<div id="report"></div>
 </body>
 </html>

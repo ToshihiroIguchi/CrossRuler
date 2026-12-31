@@ -16,6 +16,7 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 - Measures several images in one go and combines the results.
 - Outlines densely packed grains, or separate particles on a background, with small neural networks that run in the browser, and reports the distribution of their diameters.
 - Measures distances, angles, circle diameters, ellipse axes and areas by hand.
+- Makes reports to print or save as PDF, with values, warnings, the measured image, distributions and settings.
 - Exports CSV tables, annotated images and a project file that can be reopened later.
 
 ## Run it yourself
@@ -121,6 +122,20 @@ Choose a tool on the left. Click from point to point, or drag. A magnifier besid
 - **Results.** The list at the right shows every value; names can be changed. Above it are the mean ± SD of each kind. *Copy as table*, *CSV* and *Annotated PNG* save them, and *Save project* keeps them with the image.
 
 Values use the *Vertical stretch* too. Without a scale, lengths are in pixels. The *Caliper* above the image in *Layers* adds a distance to the same list. Several images are measured with *Layers* only.
+
+### PDF report
+
+*PDF report* at the top opens the print window of the browser with a report on the results shown now; choose *Save as PDF* there. Nothing is uploaded. *Layers*, *Grains*, *Dimensions* and *Several images* each have a report of their own:
+
+| Report | Contents |
+|---|---|
+| All | Image and its scale, warnings and notes, statistics, the image with what was measured, settings, date. |
+| Layers | Interruptions, distributions of both phases, a table of all layers. |
+| Several images | All images together, a table with both phases of each image, the picture and notes of each image. |
+| Grains | Number of grains or particles counted, cut and left out, distribution. The single ones are only in the CSV file. |
+| Dimensions | Every measurement, with its name in the image. |
+
+What is hidden with the buttons above the image is still drawn in the report. If the settings changed since an analysis, analyze again first, so that the report states the settings that belong to its values. The report is not a replacement for the CSV files or the project file.
 
 ### Keys
 
