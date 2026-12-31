@@ -1,7 +1,7 @@
 // Sizes of densely packed grains and of separate particles: finding the outlines, correcting them, the results beside and below the image, and output.
 import { BACKGROUND, GRAIN, LETTERING, PORE } from './core/grains.js';
 import { equivalentDiameter, joinRegions, measureRegions, outlinesOf, splitRegion } from './core/grain-edit.js';
-import { geometric, summarize } from './core/stats.js';
+import { areaWeighted, geometric, summarize } from './core/stats.js';
 import { distributionCharts, el, fmt } from './charts.js';
 import { csv, download } from './export.js';
 import { regionText } from './core/report.js';
@@ -99,7 +99,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     const g = S.grains, p = pixelSize(), [fx, fy] = scale(g), unit = p.unit, area = fx * fy * p.sx * p.sy;
     const grains = g.regions.filter((r) => r.kind === GRAIN).map((r) => ({ ...r, area: r.area * area, diameter: equivalentDiameter(r.area * area), used: !r.cut && !g.omitted.has(r.id) }));
     const used = grains.filter((r) => r.used), of = (k) => g.regions.reduce((s, r) => s + (r.kind === k ? r.area : 0), 0);
-    return { grains, used, unit, stats: summarize(used.map((r) => r.diameter)), porosity: of(PORE) / (of(PORE) + of(GRAIN) || 1), cover: of(GRAIN) / (of(GRAIN) + of(BACKGROUND) || 1) };
+    return { grains, used, unit, stats: summarize(used.map((r) => r.diameter)), byArea: areaWeighted(used.map((r) => r.diameter)), porosity: of(PORE) / (of(PORE) + of(GRAIN) || 1), cover: of(GRAIN) / (of(GRAIN) + of(BACKGROUND) || 1) };
   }
   const moved = (g) => JSON.stringify(g.roi) !== JSON.stringify(S.roi);
   function show() {
@@ -107,16 +107,18 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     $('grainResult').hidden = $('grainEdit').hidden = $('grainLayers').hidden = $('grainPanels').hidden = !g;
     $('grainNote').textContent = g ? '' : `No results yet. Press Find ${NOUN[form]}s.`;
     if (g) {
-      const p = pixelSize(), [fx, fy] = scale(g), { grains, used, unit, stats, porosity, cover } = results(), noun = NOUN[g.form], cut = grains.filter((r) => r.cut).length, left = grains.length - used.length - cut;
+      const p = pixelSize(), [fx, fy] = scale(g), { grains, used, unit, stats, byArea, porosity, cover } = results(), noun = NOUN[g.form], cut = grains.filter((r) => r.cut).length, left = grains.length - used.length - cut;
       const card = (name, value, note) => el('div', { class: 'card' }, el('span', {}, name), el('b', { translate: 'no' }, value), el('span', { class: 'hint' }, note));
       $('grainCards').replaceChildren(
         card(`${g.form === 'packed' ? 'Grain' : 'Particle'} diameter`, used.length ? `${fmt(stats.mean)} ± ${fmt(stats.sd, 3)} ${unit}` : '–', `Mean ± SD of ${many(used.length, noun)}`),
-        card('Median', used.length ? `${fmt(stats.median)} ${unit}` : '–', used.length ? `90 % lie between ${fmt(stats.p5)} and ${fmt(stats.p95)} ${unit}` : ''));
+        card('Median', used.length ? `${fmt(stats.median)} ${unit}` : '–', used.length ? `90 % lie between ${fmt(stats.p5)} and ${fmt(stats.p95)} ${unit}` : ''),
+        card('Area-weighted mean', used.length ? `${fmt(byArea.mean)} ${unit}` : '–', `Each ${noun} counts by its area, so small false ones hardly matter`));
       const notes = [];
       if (moved(g)) notes.push(`⚠ The region changed since the ${noun}s were found. Find them again to update.`);
       if (g.form !== form) notes.push(`⚠ These are the results for ${g.form === 'packed' ? 'densely packed grains' : 'separate particles'}. Press Find ${NOUN[form]}s to update.`);
       if (unit === 'px') notes.push('⚠ No scale is set, so lengths are in pixels.');
       if (grains.length && g.clarity < UNSURE[g.form]) notes.push(`⚠ Low reliability: many ${noun === 'grain' ? 'boundaries are hard to see in this image' : 'particles are hard to tell from the background or from each other'}. Compare the outlines with the image before you use the numbers.`);
+      if (byArea.small >= 0.2) notes.push(`⚠ ${(100 * byArea.small).toFixed(0)} % of the ${noun}s are very small and cover only ${(100 * byArea.smallArea).toFixed(1)} % of the area of all. They pull mean and median down. Check in the image whether they are real; if not, leave them out or use the area-weighted mean.`);
       if (!grains.length) notes.push(`⚠ No ${noun}s were found.`);
       if (g.form === 'separate' && used.length && stats.median / Math.sqrt(p.sx * p.sy * fx * fy) < 20) notes.push('⚠ The particles are only a few pixels wide, so their size is uncertain by one or two pixels. A higher magnification helps.');
       else if (used.length < 50) notes.push(`⚠ Only ${many(used.length, `whole ${noun}`)}. Mean and distribution are uncertain; measure a larger area if you can.`);
@@ -156,8 +158,8 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
   for (const id of ['showOutlines', 'showFill']) $(id).onchange = () => view.render();
   const number = (x) => (Number.isFinite(x) ? String(+x.toPrecision(6)) : '');
   $('grainCopy').onclick = () => {
-    const { stats: s, unit } = results();
-    copy($('grainCopy'), [[S.grains.form === 'packed' ? 'Grains' : 'Particles', `Mean diameter (${unit})`, `SD (${unit})`, `Median (${unit})`, `5 % (${unit})`, `95 % (${unit})`], [s.n, ...[s.mean, s.sd, s.median, s.p5, s.p95].map(number)]]);
+    const { stats: s, byArea, unit } = results();
+    copy($('grainCopy'), [[S.grains.form === 'packed' ? 'Grains' : 'Particles', `Mean diameter (${unit})`, `SD (${unit})`, `Median (${unit})`, `5 % (${unit})`, `95 % (${unit})`, `Area-weighted mean (${unit})`], [s.n, ...[s.mean, s.sd, s.median, s.p5, s.p95, byArea.mean].map(number)]]);
   };
   $('grainCsv').onclick = () => {
     const g = S.grains, { grains, unit } = results(), [fx, fy] = scale(g);
@@ -174,11 +176,11 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     const g = S.grains;
     if (!g) throw new Error(`There is nothing to report yet. Press Find ${NOUN[form]}s first.`);
     if (moved(g) || g.form !== form) throw new Error(`The region or the kind of image changed. Press Find ${NOUN[form]}s again before you make a report.`);
-    const { grains, used, unit, stats: s, porosity, cover } = results(), noun = NOUN[g.form], packed = g.form === 'packed', geo = geometric(used.map((r) => r.diameter));
+    const { grains, used, unit, stats: s, byArea, porosity, cover } = results(), noun = NOUN[g.form], packed = g.form === 'packed', geo = geometric(used.map((r) => r.diameter));
     return {
       title: packed ? 'Grain size report' : 'Particle size report', kind: `${noun}s`, notes: g.notes,
-      results: [table([`Diameter (${unit})`, 'Mean', 'SD', 'CV', 'Geometric mean', 'Geometric SD', 'Min', '5 %', 'Median', '95 %', 'Max'],
-        [[many(used.length, noun), fmt(s.mean), fmt(s.sd), `${fmt(s.cv * 100, 3)} %`, fmt(geo.mean), fmt(geo.sd, 3), fmt(s.min), fmt(s.p5), fmt(s.median), fmt(s.p95), fmt(s.max)]]),
+      results: [table([`Diameter (${unit})`, 'Mean', 'SD', 'CV', 'Geometric mean', 'Geometric SD', 'Area-weighted mean', 'Min', '5 %', 'Median', '95 %', 'Max'],
+        [[many(used.length, noun), fmt(s.mean), fmt(s.sd), `${fmt(s.cv * 100, 3)} %`, fmt(geo.mean), fmt(geo.sd, 3), fmt(byArea.mean), fmt(s.min), fmt(s.p5), fmt(s.median), fmt(s.p95), fmt(s.max)]]),
       table(['Found', 'Counted', 'Cut', 'Left out by hand', packed ? 'Pores, share of the area' : 'Particles, share of the area'],
         [[grains.length, used.length, grains.filter((r) => r.cut).length, grains.filter((r) => !r.cut && !r.used).length, `${(100 * (packed ? porosity : cover)).toFixed(1)} %`]])],
       paint: (ctx, px) => draw(ctx, 0.7 * px, true, true),
@@ -186,6 +188,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       more: used.length ? [['Distribution', distributionCharts(used.map((r) => r.diameter), packed ? 'Grains' : 'Particles', 'fa', unit, s, { quantity: 'diameter', of: `${noun}s`, log: true })]] : [],
       settings: [['Kind of image', packed ? 'densely packed grains' : 'separate particles'], ['Region', regionText(g.roi, S.img.w, S.img.h)], ['Outlines', `found automatically${g.edits > 0 ? `, then ${many(g.edits, 'correction')} by hand` : ''}`]],
       terms: [['Diameter', 'of the circle with the same area, in the plane of the image'], ['Not counted', `${noun}s cut by the edge of the region or by lettering, so large ones are slightly under-represented in small regions`],
+        ['Area-weighted mean', `mean diameter in which every ${noun} counts by its area; it is larger than the mean, and small false ${noun}s hardly change it`],
         ['Geometric SD', 'a factor: the standard deviation of the logarithms, converted back']],
     };
   }

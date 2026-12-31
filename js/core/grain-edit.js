@@ -3,18 +3,21 @@ import { GRAIN, LETTERING } from './grains.js';
 
 /**
  * All regions with area, centre and whether they are cut: by the edge of the image or by lettering, so that their size is unknown.
+ * Lettering beside a region that is small compared with it can hide little of it (often it is only debris) and does not cut it.
  * Lengths are in pixels of the label image.
  */
 export function measureRegions(labels, w, h, kind) {
-  const out = kind.map((k, id) => ({ id, kind: k, area: 0, x: 0, y: 0, cut: false }));
+  const out = kind.map((k, id) => ({ id, kind: k, area: 0, x: 0, y: 0, cut: false })), beside = new Map();
+  const touch = (r, letter) => { if (!beside.has(r)) beside.set(r, new Set()); beside.get(r).add(letter); };
   for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
     const r = out[labels[i]]; r.area++; r.x += x; r.y += y;
     if (!x || !y || x === w - 1 || y === h - 1) r.cut = true;
     for (const j of [x < w - 1 ? i + 1 : i, y < h - 1 ? i + w : i]) {
       const s = out[labels[j]];
-      if (r.kind === LETTERING && s !== r) s.cut = true; else if (s.kind === LETTERING && s !== r) r.cut = true;
+      if (r.kind === LETTERING && s !== r) touch(s, r); else if (s.kind === LETTERING && s !== r) touch(r, s);
     }
   }
+  beside.forEach((letters, r) => { let hidden = 0; for (const l of letters) hidden += l.area; if (hidden > 0.1 * r.area) r.cut = true; });
   for (const r of out) if (r.area) { r.x /= r.area; r.y /= r.area; }
   return out.filter((r) => r.area);
 }
