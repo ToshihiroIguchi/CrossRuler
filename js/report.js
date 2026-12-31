@@ -18,12 +18,16 @@ export function copyOf(node) {
 const facts = (pairs) => el('dl', {}, ...pairs.flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, value)]));
 const section = (title, ...nodes) => el('section', {}, el('h2', {}, title), ...nodes);
 
+let clear = () => {};
 /**
  * Print a report. The parts are, in this order: `facts` about the image, `notes` with warnings first, `results`, `picture`
  * (a blob) with its `key` to the colours, `more` as lists of a heading and nodes, `settings`, and `terms` that explain the values.
  * `file` is the name offered for the PDF file.
+ * The report stays until the page is used again: some browsers go on while the print window is open, and may even tell that
+ * printing is over before they have laid out the pages.
  */
 export async function printReport({ title, file, facts: about, notes = [], results, picture, key, more = [], settings, terms = [] }) {
+  clear();
   const root = document.getElementById('report'), url = picture && URL.createObjectURL(picture), before = document.title;
   const warned = notes.filter((n) => n.startsWith('⚠')), other = notes.filter((n) => !n.startsWith('⚠'));
   root.replaceChildren(
@@ -34,11 +38,15 @@ export async function printReport({ title, file, facts: about, notes = [], resul
     ...more.map(([name, ...nodes]) => section(name, ...nodes)),
     section('Settings', facts(settings)),
     ...(terms.length ? [section('Terms', facts(terms))] : []));
-  const done = () => { root.replaceChildren(); document.title = before; if (url) URL.revokeObjectURL(url); };
+  clear = () => {
+    for (const type of ['pointerdown', 'keydown']) removeEventListener(type, clear, true);
+    root.replaceChildren(); document.title = before; if (url) URL.revokeObjectURL(url);
+    clear = () => {};
+  };
   try {
     await Promise.all([...root.querySelectorAll('img')].map((i) => i.decode()));
-    addEventListener('afterprint', done, { once: true });
     document.title = file; // browsers take the file name from it
     window.print();
-  } catch (e) { removeEventListener('afterprint', done); done(); throw e; }
+    for (const type of ['pointerdown', 'keydown']) addEventListener(type, clear, true);
+  } catch (e) { clear(); throw e; }
 }

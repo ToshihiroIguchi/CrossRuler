@@ -162,7 +162,7 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
     !r.voids && stack.some((l) => l.gaps.count) && 'Voids cannot be told from the darker phase',
     r.fragments > stack.length && `${r.fragments} layer fragments left out`,
   ].filter(Boolean);
-  return { roi, angle, pixel, bar, layers, open, outer, odd, frame: r.frame, blurSigma: r.blurSigma, fragments: r.fragments, warnings: [...serious, ...notes], serious: serious.length, doubtful: poor || scaleDoubt };
+  return { roi, angle, pixel, bar, layers, open, outer, odd, frame: r.frame, drawn: r.drawn === 'used', blurSigma: r.blurSigma, fragments: r.fragments, warnings: [...serious, ...notes], serious: serious.length, doubtful: poor || scaleDoubt };
 }
 
 export const analyzeItem = (img, setup) => runSteps(analyzeItemSteps(img, setup));

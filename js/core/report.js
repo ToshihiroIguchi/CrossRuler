@@ -6,27 +6,38 @@ export function stamp(d) {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
+const size = (x) => +x.toPrecision(5);
+/** Empty if vertical distances are not stretched. */
+export const stretchText = (k) => (Math.abs(k - 1) > 1e-9 ? `vertical distances multiplied by ${size(k)}` : '');
+
 export const regionText = (roi, w, h) => (roi.x === 0 && roi.y === 0 && roi.w === w && roi.h === h ? 'whole image' : `${roi.w} × ${roi.h} px, from x = ${roi.x}, y = ${roi.y}`);
 
-/** The size of a pixel and where it comes from. `p` holds sx, sy and unit; `bar` is the length of the scale line in pixels. */
+/**
+ * The size of a pixel and where it comes from. `p` holds sx, sy and unit; `bar` is the length of the scale line in pixels, null
+ * if the size does not come from one. Nothing is said of a source that is not known, as in older project files.
+ */
 export function scaleText(p, { fromFile, entered, bar, barLength }) {
-  const size = (x) => +x.toPrecision(5), stretch = Math.abs(p.sy / p.sx - 1) > 1e-9 ? `; vertical distances multiplied by ${size(p.sy / p.sx)}` : '';
+  const factor = stretchText(p.sy / p.sx), stretch = factor && `; ${factor}`;
   if (p.unit === 'px') return `not set, lengths are in pixels${stretch}`;
-  const source = fromFile ? 'read from the file' : entered ? 'entered by hand' : `from a scale line of ${size(bar)} px for ${barLength} ${p.unit}`;
-  return `1 px = ${size(p.sx)} ${p.unit}, ${source}${stretch}`;
+  const source = fromFile ? 'read from the file' : entered ? 'entered by hand' : bar ? `from a scale line of ${size(bar)} px for ${barLength} ${p.unit}` : '';
+  return `1 px = ${size(p.sx)} ${p.unit}${source && `, ${source}`}${stretch}`;
 }
 
-/** Settings of a layer analysis as pairs of name and value. `painted` tells which strokes there are. */
-export function layerSettings(o, painted = {}) {
+/** Settings of a layer analysis as pairs of name and value. `painted` tells which strokes there are. With `drawn`,
+ * the layers were measured between coloured lines in the image, where smoothing and the corrections do not apply. */
+export function layerSettings(o, painted = {}, drawn = false) {
   const auto = (v, unit) => (v > 0 ? `${v} ${unit}` : 'automatic');
+  const bright = `phase A is ${o.brightIsA ? 'brighter' : 'darker'}`;
   return [
-    ['Phases', painted.phases ? 'learned from strokes' : `split by brightness, phase A is ${o.brightIsA ? 'brighter' : 'darker'}`],
+    ['Phases', drawn ? `measured between coloured lines, ${painted.phases ? 'named by the strokes' : bright}` : painted.phases ? 'learned from strokes' : `split by brightness, ${bright}`],
     ...(painted.ignored ? [['Defects', 'areas painted over were left out']] : []),
-    ['Measurement lines', `${o.lines}, each ${o.lineWidth} px wide`],
+    ['Measurement lines', drawn ? `${o.lines}` : `${o.lines}, each ${o.lineWidth} px wide`],
     ['Ignore layers thinner than', auto(o.minThickness, 'px')],
-    ['Smoothing along layers', `${o.smoothAlong} px`],
-    ['Remove shading', o.flatten ? `yes, radius ${auto(o.flattenSigma, 'px')}` : 'no'],
-    ['Correct for image blur', o.blurCorrection ? 'yes' : 'no'],
+    ...(drawn ? [['Smoothing and corrections', 'none, the centres of the coloured lines are the interfaces']] : [
+      ['Smoothing along layers', `${o.smoothAlong} px`],
+      ['Remove shading', o.flatten ? `yes, radius ${auto(o.flattenSigma, 'px')}` : 'no'],
+      ['Correct for image blur', o.blurCorrection ? 'yes' : 'no'],
+    ]),
     ['Voids are darker than', auto(o.voidLevel, 'of 255')],
   ];
 }

@@ -135,7 +135,7 @@ async function setImage({ gray, rgba = null, chroma = null, width: w, height: h,
   canvas.getContext('2d').putImageData(new ImageData(toRgba({ gray, rgba }), w, h), 0, 0);
   const layer = new OffscreenCanvas(w, h);
   Object.assign(S, {
-    img: { gray, rgba, chroma, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], dims: dims.fresh(), grains: null, scale: null, pixel: null, fromFile: false,
+    img: { gray, rgba, chroma, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], dims: dims.fresh(), grains: null, scale: null, pixel: null, fromFile: false, entered: false,
     roi: { x: 0, y: 0, w, h }, angle: 0, result: null, excluded: new Set(), hover: null, drag: null,
   });
   $('fileName').translate = false; $('fileName').textContent = `${name} · ${w} × ${h} px`;
@@ -188,7 +188,7 @@ function setFields(v) {
 function applyProject(p) {
   const okLine = (l) => l && ['x1', 'y1', 'x2', 'y2'].every((k) => Number.isFinite(l[k]));
   if (okLine(p.scale)) S.scale = p.scale;
-  if (p.pixel > 0) S.pixel = p.pixel;
+  if (p.pixel > 0) { S.pixel = p.pixel; S.fromFile = p.pixelFrom === 'file'; S.entered = p.pixelFrom === 'hand'; }
   if (p.roi && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(p.roi[k]))) S.roi = clampRoi(p.roi, S.img.w, S.img.h);
   if (Number.isFinite(p.angle)) S.angle = p.angle;
   setFields(p.options);
@@ -201,7 +201,7 @@ $('saveProject').onclick = async () => {
   const blob = await S.img.canvas.convertToBlob({ type: 'image/png' });
   const image = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
   download(`${base()}.crossruler.json`, JSON.stringify({
-    app: 'CrossRuler', version: 1, name: S.img.name, scale: S.scale, pixel: S.pixel, roi: S.roi, angle: S.angle, options: fieldValues(),
+    app: 'CrossRuler', version: 1, name: S.img.name, scale: S.scale, pixel: S.pixel, pixelFrom: S.pixel ? (S.fromFile ? 'file' : S.entered ? 'hand' : undefined) : undefined, roi: S.roi, angle: S.angle, options: fieldValues(),
     measurements: dims.save(), labels: encodeLabels(S.labels), image,
   }), 'application/json');
 };
@@ -278,7 +278,7 @@ for (const id of ['barLength', 'unit', 'stretchY']) {
   };
 }
 for (const id of ['barLength', 'pixelSize']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { $(id).blur(); popup(); } });
-$('pixelSize').onchange = () => { S.pixel = +$('pixelSize').value > 0 ? +$('pixelSize').value : null; S.fromFile = false; refresh(); };
+$('pixelSize').onchange = () => { S.pixel = +$('pixelSize').value > 0 ? +$('pixelSize').value : null; S.fromFile = false; S.entered = !!S.pixel; refresh(); };
 
 // ---------- region and angle ----------
 for (const id of ['fullRoi', 'grainFullRoi']) $(id).onclick = () => { S.roi = { x: 0, y: 0, w: S.img.w, h: S.img.h }; refresh(); };
@@ -742,7 +742,7 @@ function reportLayers() {
       ctx.strokeStyle = '#ffd34d'; ctx.lineWidth = 1.5 * px; ctx.strokeRect(S.roi.x - 0.5, S.roi.y - 0.5, S.roi.w, S.roi.h);
     },
     key: layerKey(), more: [['Distributions', copyOf($('charts'))], ['Layers', ...(left ? [el('p', { class: 'hint' }, '✕: left out of the statistics and of the image')] : []), layers]],
-    settings: [['Region', regionText(S.roi, S.img.w, S.img.h)], ['Angle of the layers', `${S.angle}°`], ...layerSettings(options(), { phases: r.trained || r.reused, ignored: seen.has(VALUE.ignore) })],
+    settings: [['Region', regionText(S.roi, S.img.w, S.img.h)], ['Angle of the layers', `${S.angle}°`], ...layerSettings(options(), { phases: r.drawn === 'used' ? seen.has(VALUE.A) && seen.has(VALUE.B) : r.trained || r.reused, ignored: seen.has(VALUE.ignore) }, r.drawn === 'used')],
     terms: [...TERMS, ['Interface roughness', 'RMS deviation of the interfaces of a layer from a straight line']],
   };
 }
@@ -755,16 +755,19 @@ async function reportPicture(paint) {
   drawScale(g, px); paint(g, px);
   return c.convertToBlob({ type: 'image/jpeg', quality: 0.92 });
 }
-/** Report what is shown now: one of the ways to measure, or the results of several images. */
+/** Report what is shown now: one of the ways to measure, or the results of several images. One report at a time. */
+let reporting = false;
 $('reportOpen').onclick = async () => {
+  if (reporting) return;
+  reporting = true;
   $('error').textContent = '';
   try {
     if (S.busy) throw new Error('Wait until the measurement has finished.');
     if (mode === 'layers' && !$('batch').hidden) { await printReport(batch.report(layerKey(), TERMS)); return; }
     const r = mode === 'grains' ? grains.report() : mode === 'dims' ? dims.report() : reportLayers(), { w, h, name } = S.img;
-    const scale = scaleText(pixelSize(), { fromFile: S.fromFile, entered: !!S.pixel, bar: S.scale && Math.hypot(S.scale.x2 - S.scale.x1, S.scale.y2 - S.scale.y1), barLength: $('barLength').value });
+    const scale = scaleText(pixelSize(), { fromFile: S.pixel && S.fromFile, entered: S.pixel && S.entered, bar: !S.pixel && S.scale && Math.hypot(S.scale.x2 - S.scale.x1, S.scale.y2 - S.scale.y1), barLength: $('barLength').value });
     await printReport({ ...r, file: `${base()}_${r.kind}_report`, facts: [['Image', `${name}, ${w} × ${h} px`], ['Scale', scale]], picture: await reportPicture(r.paint) });
-  } catch (e) { fail(e); }
+  } catch (e) { fail(e); } finally { reporting = false; }
 };
 
 // ---------- one image of a batch ----------

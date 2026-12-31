@@ -16,6 +16,7 @@ test('the scale tells where it comes from', () => {
   assert.equal(scaleText(p, { ...bar }), '1 px = 0.02 µm, from a scale line of 100 px for 2 µm');
   assert.equal(scaleText(p, { ...bar, entered: true, fromFile: true }), '1 px = 0.02 µm, read from the file');
   assert.equal(scaleText(p, { entered: true }), '1 px = 0.02 µm, entered by hand');
+  assert.equal(scaleText(p, { bar: null }), '1 px = 0.02 µm', 'an unknown source is not made up');
   assert.equal(scaleText({ sx: 1, sy: 1, unit: 'px' }, {}), 'not set, lengths are in pixels');
   assert.match(scaleText({ ...p, sy: 0.025 }, { entered: true }), /vertical distances multiplied by 1\.25$/);
 });
@@ -27,6 +28,9 @@ test('settings of the layer analysis are written out', () => {
   assert.equal(get(s, 'Ignore layers thinner than'), 'automatic');
   assert.equal(get(s, 'Remove shading'), 'yes, radius automatic');
   assert.equal(get(s, 'Defects'), undefined);
+  const d = layerSettings(o, {}, true);
+  assert.match(get(d, 'Phases'), /between coloured lines, phase A is darker/);
+  for (const name of ['Smoothing along layers', 'Remove shading', 'Correct for image blur']) assert.equal(get(d, name), undefined, name);
   const t = layerSettings({ ...o, flatten: false, voidLevel: 40, minThickness: 3 }, { phases: true, ignored: true });
   assert.equal(get(t, 'Phases'), 'learned from strokes');
   assert.ok(get(t, 'Defects'));

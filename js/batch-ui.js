@@ -4,7 +4,7 @@ import { frameToImage, toRgba } from './core/image.js';
 import { outerLayers, unusualLayers } from './core/stats.js';
 import { el, fmt, hint, distributionCharts } from './charts.js';
 import { csv, download, gapCells, gapColumns } from './export.js';
-import { layerSettings, regionText } from './core/report.js';
+import { layerSettings, regionText, stretchText } from './core/report.js';
 import { copyOf, table } from './report.js';
 
 /**
@@ -242,6 +242,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
       const notes = it.result ? [...(it.on ? [] : ['Not counted']), ...(it.own ? ['Checked by hand'] : []), ...it.result.warnings.map((x, i) => (i < it.result.serious ? `⚠ ${x}` : x))] : [it.state];
       return el('figure', {}, el('figcaption', {}, it.name), ...(it.url ? [el('img', { src: it.url, alt: '' })] : []), ...(notes.length ? [el('ul', {}, ...notes.map((n) => el('li', {}, n)))] : []));
     });
+    const stretch = stretchText(s.scaling.stretchY), drawn = items.filter((it) => it.result?.drawn).length;
     const left = [$('batchSkipOuter').checked && 'thick outermost layers and surroundings', $('batchSkipOdd').checked && 'all layers of unusual thickness'].filter(Boolean).join('; ');
     return {
       title: 'Layer thickness report, several images', file: 'several_images_layers_report',
@@ -253,6 +254,9 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
         ['Each image', table(['Image', 'Counted', 'Phase', 'Layers', `Mean (${unit})`, 'SD', 'Continuity', 'Interrupted', 'Void share', 'Angle', ...(unit === 'px' ? [] : [`${unit} per px`])], rows, 'names third')],
         ['Measured images', key, el('p', { class: 'hint' }, 'Layers that were left out may be drawn as well.'), el('div', { class: 'pictures' }, ...pictures)]],
       settings: [['Region', regionText(s.roi, s.ref.w, s.ref.h)], ['Left out', left || 'nothing'], ...layerSettings(s.options, { phases: seen.has(1) || seen.has(2) }),
+        ...(stretch ? [['Vertical stretch', stretch]] : []),
+        ...(seen.has(3) && items.some((it) => it.result?.own && !it.own) ? [['Defects', `areas painted over in the reference image, ${s.reference}, were left out there`]] : []),
+        ...(drawn ? [['Coloured lines', `${count(drawn)} measured between coloured lines, without smoothing and corrections`]] : []),
         ...(own ? [['Checked by hand', `${count(own)}, which can have a region, layers and settings of their own`]] : [])],
       terms: [...terms, ['SD between images', 'standard deviation of the means of the images']],
     };
