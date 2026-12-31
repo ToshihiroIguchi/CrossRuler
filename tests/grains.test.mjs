@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import './kernels.mjs';
 import { compareGrains as compare, loadModel as load } from './grain-helpers.mjs';
 import { makeGrains } from '../js/core/synthetic-grains.js';
-import { GRAIN, LETTERING, PORE, cutAt, findGrainsSteps, joinSlivers, mergeOrder, outlineJob, setApart, sizesFor, watershed } from '../js/core/grains.js';
+import { rng } from '../js/core/forest.js';
+import { blur } from '../js/core/image.js';
+import { GRAIN, LETTERING, PORE, cutAt, findGrainsSteps, joinSlivers, mergeOrder, outlineJob, pickLettering, setApart, sizesFor, watershed } from '../js/core/grains.js';
 import { joinRegions, measureRegions, outlinesOf, splitRegion } from '../js/core/grain-edit.js';
 import { networkTiles, resample } from '../js/core/network.js';
 import { findParticlesSteps } from '../js/core/particles.js';
@@ -172,4 +174,30 @@ test('grains stay apart where the network is nowhere sure of an interior', () =>
   const w = 60, h = 40, labels = new Int32Array(w * h), cue = new Float32Array(w * h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; labels[i] = Math.floor(x / 20) + 3 * Math.floor(y / 20); cue[i] = x % 20 === 0 || y % 20 === 0 ? 0.8 : 0.06 + 0.02 * labels[i]; }
   assert.equal(new Set(joinSlivers(cue, labels, w, h)).size, 6);
+});
+
+test('pores that are lettering at a smaller size become lettering, others and specks stay', () => {
+  const w = 40, h = 20, n = w * h, blank = () => new Float32Array(3 * n), box = (p, plane, x0, x1, y0, y1, v) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) p[plane * n + y * w + x] = v; };
+  const planes = blank(), smaller = blank(), other = blank(), at = (plane, x, y) => planes[plane * n + y * w + x];
+  box(planes, 1, 2, 12, 2, 10, 0.9); box(smaller, 2, 2, 12, 2, 9, 0.95); // lettering in 7 of 8 rows
+  box(planes, 1, 16, 26, 2, 10, 0.9); box(smaller, 2, 16, 26, 2, 6, 0.95); box(other, 2, 16, 26, 6, 10, 0.95); // a pore, half of it lettering at each size
+  box(planes, 1, 30, 38, 2, 10, 0.9); box(smaller, 2, 30, 38, 2, 10, 0.6); box(smaller, 1, 30, 38, 2, 10, 0.9); // rather a pore there, too
+  box(planes, 1, 2, 7, 14, 18, 0.9); box(smaller, 2, 2, 7, 14, 18, 0.95); // a speck
+  pickLettering(planes, [other, smaller], w, h);
+  assert.deepEqual([at(1, 5, 5), at(1, 5, 9), at(1, 20, 4), at(1, 33, 5), at(1, 4, 15)].map((v) => v > 0.5), [false, false, true, true, true]);
+  assert.deepEqual([at(2, 5, 5), at(2, 5, 9), at(2, 20, 4), at(2, 33, 5), at(2, 4, 15)].map((v) => v > 0.5), [true, true, false, false, false]);
+});
+
+test('thick, blurred black lettering beside black pores is not taken for pores', () => {
+  const w = 420, h = 240, s = makeGrains({ width: w, height: h, size: 20, seed: 5, line: -60 }), ink = new Uint8Array(w * h), sharp = Float32Array.from(s.gray), rand = rng(5);
+  const bar = (x0, x1, y0, y1) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { sharp[y * w + x] = 0; ink[y * w + x] = 1; } };
+  for (const x of [180, 223, 266]) { bar(x, x + 9, 80, 130); for (const y of [80, 100, 121]) bar(x, x + 34, y, y + 9); }
+  for (let k = 0; k < 40; k++) {
+    const X = rand() * w, Y = rand() * h, a = 3 + 5 * rand(), b = 3 + 5 * rand();
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (Math.abs((x - X) / a) + Math.abs((y - Y) / b) < 1) sharp[y * w + x] = 0;
+  }
+  const r = runSteps(findGrainsSteps(net, blur(sharp, w, h, 1.5), w, h)); let pore = 0, letter = 0, all = 0;
+  ink.forEach((v, i) => { if (!v) return; const k = r.kind[r.labels[i]]; all++; pore += k === PORE; letter += k === LETTERING; });
+  assert.ok(pore < 0.03 * all && letter > 0.9 * all, JSON.stringify({ pore: pore / all, letter: letter / all }));
+  assert.ok(r.kind.filter((k) => k === PORE).length > 10, 'pores stay pores');
 });
