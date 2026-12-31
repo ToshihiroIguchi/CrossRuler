@@ -13,6 +13,7 @@ import { initBatch } from './batch-ui.js';
 import { initDimensions } from './dimensions.js';
 import { initGrains } from './grains.js';
 import { initAreas } from './areas.js';
+import { initSizers } from './sizer.js';
 import { brushPixels } from './core/areas.js';
 import { layerSettings, regionText, scaleText } from './core/report.js';
 import { copyOf, dot, legend, printReport } from './report.js';
@@ -99,6 +100,7 @@ function labelSide() {
 }
 $('sideToggle').onclick = () => foldSide(!$('side').classList.contains('folded'));
 foldSide(false);
+initSizers();
 
 // ---------- menus of the header ----------
 /** Open one of the menus, or close all of them. */

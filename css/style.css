@@ -51,7 +51,7 @@ summary { cursor: pointer; margin-top: 6px; }
 :is(#progress, #grainProgress, #areaProgress) { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-size: 12px; } progress { flex: 1; }
 #error { margin: 0; padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--line); } #error:empty { display: none; }
 #work { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#stage { position: relative; flex: 1 1 60%; min-height: 220px; background: #2a2a2a; overflow: hidden; }
+#stage { position: relative; flex: 1 1 0; min-height: 220px; background: #2a2a2a; overflow: hidden; }
 #view { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; outline-offset: -2px; }
 #drop p { text-align: center; }
 #drop { position: absolute; inset: 0; display: grid; place-items: center; color: #ccc; pointer-events: none; }
@@ -61,12 +61,12 @@ summary { cursor: pointer; margin-top: 6px; }
 .sep { width: 1px; height: 20px; background: var(--line); }
 #status { position: absolute; bottom: 8px; left: 10px; background: #000a; color: #fff; padding: 3px 8px; border-radius: 5px; font-size: 12px; pointer-events: none; }
 #status:empty { display: none; }
-#grainPanels { max-height: 45%; } #panels, #grainPanels { flex: 1 1 45%; min-height: 0; overflow-y: auto; background: var(--surface); border-top: 1px solid var(--line); }
+#panels, #grainPanels { flex: 0 1 var(--size-details, 43%); min-height: 0; overflow-y: auto; background: var(--surface); border-top: 1px solid var(--line); }
 #panels:not(:has(> section:not([hidden]))) { display: none; }
-#grainPanels { flex: 0 1 auto; }
+#grainPanels { flex: 0 1 auto; max-height: var(--size-grains, 45%); }
 #panels > section, #grainPanels > section { padding: 12px 16px; border-bottom: 1px solid var(--line); }
 #detailBar { flex: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 6px 16px; text-align: left; }
-#work.batch #stage { flex-basis: 25%; } #work.batch #panels { flex-basis: 75%; }
+#work.batch #panels { flex-basis: var(--size-batch, 75%); }
 #editBar { padding: 8px 14px; background: var(--surface); border-bottom: 3px solid var(--accent); } #editName { overflow-wrap: anywhere; }
 #batchDialog { width: min(520px, 94vw); padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); } #batchDialog::backdrop { background: #000a; }
 #batchDialog .row > label { width: 50px; } #batchNotes { padding-left: 18px; } #batchNotes:empty { display: none; } #batchChosen { flex: 1; } .end { justify-content: flex-end; }
@@ -103,6 +103,13 @@ svg .median { stroke: var(--ink); stroke-dasharray: 3 3; } svg .normal { stroke:
   body { height: auto; } header { flex-wrap: wrap; } main { flex-direction: column; } main > aside { width: auto; border: 0; } #work { display: block; order: -2; } #side { order: -1; }
   #modes { order: 1; flex: 1 0 100%; margin: 0 0 -8px; } #modes button { flex: 1; justify-content: center; }
   #stage { height: 60vh; position: sticky; top: 0; z-index: 2; } :is(#panels, #grainPanels) { overflow: visible; max-height: none; }
+}
+/* Borders to drag, see js/sizer.js. Shown only beside a part whose size can be changed. */
+.sizer { display: none; flex: none; position: relative; background: var(--line); touch-action: none; user-select: none; outline-offset: -2px; } .sizer:is(:hover, :active, :focus-visible) { background: var(--accent); }
+#sizeBelow { height: 6px; cursor: row-resize; } #sizeSide { width: 6px; cursor: col-resize; }
+@media (min-width: 801px) {
+  body.grains #sizeBelow:has(~ #grainPanels:not([hidden])), body:not(.dims, .grains, .areas) #sizeBelow:has(~ #panels:not([hidden])), #sizeSide:has(+ #side:not([hidden], .folded)) { display: block; }
+  #side:not(.folded) { width: min(var(--size-side, 270px), max(270px, 100vw - 690px)); }
 }
 /* Reports exist on paper only, always in light colours. */
 #report { display: none; }
