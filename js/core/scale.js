@@ -1,6 +1,6 @@
 // Physical scale: unit handling, tilt correction and scale-bar detection.
 
-import { commonLevel } from './legend.js';
+import { commonLevel, findLegend } from './legend.js';
 
 export const UNITS = { nm: 1e-9, 'µm': 1e-6, mm: 1e-3 };
 
@@ -239,6 +239,79 @@ function isFrameEdge(on, { a, b, y0, y1 }, h) {
   return false;
 }
 
+const FAINT = 50, EVEN = 20; // least difference of a grey line from its background, and how much either may vary; grey levels
+const PLAIN_SIDE = 0.95, OTHER_SIDE = 0.8; // least even part of the background on the plainer side of the line and on the other, where text may stand
+
+/**
+ * Thin horizontal lines of any grey level. A printed line has one grey level and stands on an even background. [{ a, b, y0, y1, bright, level }]
+ */
+function greyLines(gray, w, h, x0, y0, x1, y1, minLen) {
+  const reach = Math.max(6, Math.round(0.008 * h)), found = [];
+  for (const sign of [1, -1]) {
+    let open = [];
+    for (let y = Math.max(y0, reach); y <= Math.min(y1, h - reach); y++) {
+      const next = [], row = y * w, up = row - reach * w, down = row + reach * w;
+      for (let x = x0, s = -1; y < Math.min(y1, h - reach) && x <= x1; x++) {
+        const v = gray[row + x], on = x < x1 && (v - gray[up + x]) * sign > FAINT && (v - gray[down + x]) * sign > FAINT;
+        if (on && (s < 0 || Math.abs(v - gray[row + s]) <= EVEN)) { if (s < 0) s = x; continue; }
+        if (s >= 0 && x - s >= minLen) {
+          const a = s, b = x - 1, level = commonLevel(gray.subarray(row + a, row + b + 1), b - a + 1, 0, 1);
+          const even = (from, l) => { let n = 0; for (let i = a; i <= b; i++) if (Math.abs(gray[from + i] - l) <= EVEN) n++; return n / (b - a + 1); };
+          const side = (from) => even(from, commonLevel(gray.subarray(from + a, from + b + 1), b - a + 1, 0, 1)), sides = [side(up), side(down)];
+          if (even(row, level) >= PLAIN_SIDE && Math.max(...sides) >= PLAIN_SIDE && Math.min(...sides) >= OTHER_SIDE) {
+            const g = open.find((c) => !c.used && Math.abs(c.a - a) <= 2 && Math.abs(c.b - b) <= 2);
+            if (g) { g.used = true; next.push({ ...g, a: Math.min(g.a, a), b: Math.max(g.b, b), y1: y, used: false }); } else next.push({ a, b, y0: y, y1: y, bright: sign > 0, level });
+          }
+        }
+        s = on ? x : -1;
+      }
+      found.push(...open.filter((c) => !c.used));
+      open = next;
+    }
+    found.push(...open);
+  }
+  // Marks across the ends belong to the line.
+  for (const c of found) {
+    const y = (c.y0 + c.y1) >> 1, same = (x) => x >= 0 && x < w && Math.abs(gray[y * w + x] - c.level) <= EVEN;
+    while (same(c.a - 1)) c.a--;
+    while (same(c.b + 1)) c.b++;
+  }
+  return found;
+}
+
+/**
+ * Upright marks at both ends of a line, |---|, which reach as far up as down. Axes and frames have none. Returns the widths
+ * { left, right } of the marks, or null. `back` is the level of the background.
+ */
+function endMarks(gray, w, h, { a, b, y0, y1 }, level, back) {
+  const same = (x, y) => y >= 0 && y < h && Math.abs(gray[y * w + x] - level) <= EVEN, limit = Math.min((b - a) / 2, 0.05 * h);
+  const reach = (from, dir) => {
+    let best = { up: 0, down: 0 };
+    for (let k = 0; k < 4; k++) {
+      const x = from + dir * k;
+      let up = 0, down = 0;
+      while (up <= limit && same(x, y0 - up - 1)) up++;
+      while (down <= limit && same(x, y1 + down + 1)) down++;
+      if (up + down > best.up + best.down) best = { up, down };
+    }
+    return best;
+  };
+  const p = reach(a, 1), q = reach(b, -1), all = [p.up, p.down, q.up, q.down], least = Math.min(...all), most = Math.max(...all);
+  if (least < 3 || most > limit || most - least > Math.max(2, 0.25 * most)) return null;
+  const off = Math.max(2, Math.ceil(least / 2)), widest = (b - a) / 6;
+  const width = (from, dir) => {
+    let sum = 0;
+    for (const y of [y0 - off, y1 + off]) for (let k = -3; k <= widest; k++) {
+      const x = from + dir * k, ink = x < 0 || x >= w ? 0 : (gray[y * w + x] - back) / (level - back);
+      if (k > 3 && ink < 0.2) break;
+      sum += Math.max(0, Math.min(1, ink)) / 2;
+    }
+    return sum;
+  };
+  const left = width(a, 1), right = width(b, -1);
+  return Math.max(left, right) < widest && Math.abs(left - right) <= Math.max(1.5, 0.3 * left) ? { left, right } : null;
+}
+
 /** Scan the image for horizontal solid bars and rows of ticks, as printed in instrument legends. Best candidate first. */
 export function detectScaleBars(gray, w, h, rect = null) {
   const x0 = Math.max(0, Math.floor(rect?.x ?? 0)), y0 = Math.max(0, Math.floor(rect?.y ?? 0));
@@ -267,11 +340,14 @@ export function detectScaleBars(gray, w, h, rect = null) {
       open = next;
     }
   }
+  const legend = findLegend(gray, w, h) ?? h; // elsewhere grey lines without end marks are mostly axes and frames
+  found.push(...greyLines(gray, w, h, x0, y0, x1, y1, minLen));
   const ticks = detectTickScales(gray, w, h, x0, y0, x1, y1), out = [];
   for (const t of detectOverlayTicks(gray, w, h, x0, y0, x1, y1)) if (!ticks.some((o) => Math.abs(o.y1 - t.y1) < 0.02 * h)) ticks.push(t);
   for (const c of found) {
     const len = c.b - c.a + 1, th = c.y1 - c.y0 + 1;
     if (len > 0.9 * w || c.a <= 1 || c.b >= w - 2 || !isFlat(th, len, h)) continue;
+    if (c.level !== undefined && out.some((o) => o.y1 >= c.y0 - 3 && o.y1 <= c.y1 + 3 && o.x1 <= c.b && o.x2 >= c.a)) continue; // found before
     const mean = (xa, xb, ya, yb) => {
       let s = 0, n = 0;
       for (let y = Math.max(0, ya); y <= Math.min(h - 1, yb); y++) for (let x = Math.max(0, xa); x <= Math.min(w - 1, xb); x++) { s += gray[y * w + x]; n++; }
@@ -284,7 +360,9 @@ export function detectScaleBars(gray, w, h, rect = null) {
       mean(c.a + 4, c.b - 4, c.y0 - gap - 1, c.y0 - gap), mean(c.a + 4, c.b - 4, c.y1 + gap, c.y1 + gap + 1),
     ].map((m) => (lvl - m) * sg).filter((m) => !Number.isNaN(m));
     const contrast = Math.min(...around);
-    if (contrast < 50 || isFrameEdge((x, y) => (c.bright ? gray[y * w + x] >= 205 : gray[y * w + x] <= 45), c, h)) continue;
+    if (contrast < 50 || isFrameEdge((x, y) => (c.level !== undefined ? Math.abs(gray[y * w + x] - c.level) <= EVEN : c.bright ? gray[y * w + x] >= 205 : gray[y * w + x] <= 45), c, h)) continue;
+    const marks = endMarks(gray, w, h, c, lvl, lvl - sg * contrast);
+    if (c.level !== undefined && !marks && c.y0 < legend) continue;
     const row = (x) => mean(x, x, c.y0, c.y1);
     const edge = (x, dir) => { // half-level crossing, walking outwards
       const half = lvl - (sg * (dir < 0 ? around[0] : around[1])) / 2;
@@ -294,7 +372,8 @@ export function detectScaleBars(gray, w, h, rect = null) {
       }
       return x + dir / 2;
     };
-    const a = edge(c.a, -1), b = edge(c.b, 1), y = (c.y0 + c.y1) / 2;
+    // Between end marks the printed length runs from centre to centre.
+    const a = edge(c.a, -1) + (marks?.left ?? 0) / 2, b = edge(c.b, 1) - (marks?.right ?? 0) / 2, y = (c.y0 + c.y1) / 2;
     out.push({ x1: a, y1: y, x2: b, y2: y, length: b - a, score: contrast * Math.sqrt(len) * (0.5 + y / h), bright: c.bright, thick: th, level: lvl, back: lvl - sg * contrast });
   }
   const bars = joinHalves(gray, w, h, out).map(({ x1: xa, y1: ya, x2: xb, y2: yb, length, score }) => ({ x1: xa, y1: ya, x2: xb, y2: yb, length, score }));

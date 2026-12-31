@@ -235,3 +235,33 @@ test('TIFF decoding keeps the colours of a colour image', async () => {
   near(deep.gray, [0, 63.75, 255]);
   assert.deepEqual([...deep.rgba], [0, 0, 0, 255, 64, 64, 64, 255, 255, 255, 255, 255]);
 });
+
+/** An image with noise above and below a printed band, and a line |---| in the band from centre to centre of its end marks. */
+function markedBar({ level = 150, back = 255, from = 40, to = 140, mark = 2, ends = true, band = [400, 460] }) {
+  const w = 800, h = 600, gray = Float32Array.from({ length: w * h }, (_, i) => 100 + ((i * 7919) % 41));
+  gray.fill(back, band[0] * w, band[1] * w);
+  const y = (band[0] + band[1]) / 2, box = (xa, xb, ya, yb) => { for (let v = ya; v < yb; v++) gray.fill(level, v * w + xa, v * w + xb); };
+  box(from, to, y, y + 2);
+  if (ends) for (const x of [from, to]) box(x - mark / 2, x + mark / 2, y - 12, y + 14);
+  return detectScaleBars(gray, w, h);
+}
+
+test('a grey line with end marks is a scale bar, also in a band inside the image', () => {
+  for (const [level, back] of [[150, 255], [150, 20], [90, 190]]) {
+    const [bar] = markedBar({ level, back });
+    assert.ok(bar, `${level} on ${back}`);
+    assert.ok(Math.abs(bar.y1 - 430.5) <= 0.5 && Math.abs(bar.x1 - 39.5) < 0.3 && Math.abs(bar.length - 100) < 0.3, JSON.stringify(bar));
+  }
+});
+
+test('a grey line without end marks or of weak contrast is not taken for a scale bar', () => {
+  assert.deepEqual(markedBar({ ends: false }), []);
+  assert.deepEqual(markedBar({ level: 220 }), []);
+});
+
+test('a bar with end marks is measured from centre to centre, whatever its grey level and the width of the marks', () => {
+  for (const [level, back] of [[0, 255], [255, 0], [150, 255]]) for (const mark of [2, 4, 6]) {
+    const [bar] = markedBar({ level, back, mark });
+    assert.ok(Math.abs(bar.length - 100) < 0.3, `${level}, marks of ${mark} px: ${bar.length}`);
+  }
+});

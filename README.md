@@ -7,7 +7,7 @@ CrossRuler measures layer thickness in cross-section images of stacked structure
 ## What it does
 
 - Reads PNG, JPEG and TIFF (8/16/32 bit). The pixel size is taken from TIFF metadata when the instrument stored it in a supported form.
-- Converts pixels to real lengths from the printed scale bar, which is found automatically (a solid bar, also one interrupted by its printed length, or a row of 11 ticks) or drawn by hand. The length printed beside it is read as well, and used once you confirm it.
+- Converts pixels to real lengths from the printed scale bar, which is found automatically (a solid bar, also one interrupted by its printed length, a line with marks at both ends, or a row of 11 ticks) or drawn by hand. The length printed beside it is read as well, and used once you confirm it.
 - Copes with tilted layers, uneven brightness, blur and low contrast.
 - Separates two phases by brightness, or learns them from a few brush strokes when brightness is not enough.
 - Measures between coloured lines, if somebody drew them along the interfaces of a grey image.
