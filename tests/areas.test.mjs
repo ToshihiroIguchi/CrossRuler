@@ -5,6 +5,7 @@ import { EXCLUDED, brushPixels, colourAreasSteps, composeAreas, measureAreas, ou
 import { rng } from '../js/core/forest.js';
 import { JOBS } from '../js/core/jobs.js';
 import { runParallel, runSteps } from '../js/core/steps.js';
+import { isTinted } from '../js/core/image.js';
 import { makeAreas } from '../js/core/synthetic-grains.js';
 
 /** A few short strokes well inside every class, like a user would paint them. */
@@ -95,4 +96,26 @@ test('every pixel belongs to one patch', () => {
   const { labels } = makeAreas({ width: 120, height: 90 }), { ids, patches } = patchesOf(labels, 120, 90);
   assert.equal(patches.reduce((n, p) => n + p.area, 0), 10800);
   ids.forEach((id, i) => assert.equal(patches[id].value, labels[i]));
+});
+
+test('patches beside parts still to be coloured are cut', () => {
+  const map = grid(['......', '.220..', '......', '..22..', '......']), cut = (open) => measureAreas(map, 6, 5, open).classes.get(2).patches.map((p) => p.cut);
+  assert.deepEqual(cut(false), [false, false]);
+  assert.deepEqual(cut(true), [true, false]);
+});
+
+test('what is left out does not count as unsure', () => {
+  const w = 300, h = 200, rand = rng(3), gray = Float32Array.from({ length: w * h }, (_, i) => (i % w < 100 ? 60 : i % w < 200 ? 180 : 60 + 120 * rand())), paint = new Uint8Array(w * h);
+  brushPixels([50, 40], [50, 160], 5, w, h, (i) => { paint[i] = 1; }); brushPixels([150, 40], [150, 160], 5, w, h, (i) => { paint[i] = 2; });
+  const unsure = () => runSteps(colourAreasSteps({ planes: [gray], w, h, paint })).unsure, before = unsure();
+  for (let i = 0; i < paint.length; i++) if (i % w >= 197) paint[i] = EXCLUDED;
+  const after = unsure();
+  assert.ok(before > 0.05 && after < 0.2 * before, `${before} ${after}`);
+});
+
+test('weak colours are kept, and grey images are known as grey', () => {
+  const image = (rgb) => Uint8ClampedArray.from({ length: 400 }, (_, i) => (i % 4 === 3 ? 255 : rgb[i % 4]));
+  assert.equal(isTinted(image([140, 125, 115])), true);
+  assert.equal(isTinted(image([120, 121, 119])), false);
+  assert.ok(solve({ noise: 6, classes: [{ rgb: [140, 125, 115] }, { rgb: [118, 132, 138], share: 0.2 }] }).agree > 0.98);
 });

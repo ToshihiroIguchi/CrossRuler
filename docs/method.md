@@ -68,8 +68,8 @@ The first two steps are the same, with a network of its own (`js/core/particles.
 2. **Features.** Every pixel is described by its brightness, or by red, green and blue in a coloured image, averaged over three sizes (half, once and twice the *Smoothing*), and by the variation of the brightness nearby. No direction is preferred. *Remove shading* first subtracts a quadratic surface fitted to the region.
 3. **Colouring.** A random forest of 24 trees learns the colours from the examples; each colour is drawn equally often, however much of it was painted. Its probabilities are smoothed slightly, and the most probable colour is taken. The region is worked on in tiles that overlap far enough to leave no seams.
 4. **Small patches.** Automatic patches below the size limit go to the neighbour with the longest common border, the smallest first. Patches with painted pixels are never changed.
-5. **Values.** The area is the number of pixels times the area of a pixel, with the *Vertical stretch*. The share refers to the region without what is left out. Patches are connected across the sides of pixels, not across corners. Those that touch the edge of the region or something left out are cut, so their size is unknown and only their area counts.
-6. **Reliability.** A pixel is unsure if the most probable colour leads the next one by less than 0.2. A warning appears if this holds for more than 15 % of the pixels.
+5. **Values.** The area is the number of pixels times the area of a pixel, with the *Vertical stretch*. The share refers to the region without what is left out. Patches are connected across the sides of pixels, not across corners. Those that touch the edge of the region or something left out are cut, so their size is unknown and only their area counts. After automatic colouring, the same holds for patches beside parts that have no colour yet.
+6. **Reliability.** A pixel is unsure if the most probable colour leads the next one by less than 0.2. A warning appears if this holds for more than 15 % of the pixels, without those left out.
 
 ## Dimensions
 

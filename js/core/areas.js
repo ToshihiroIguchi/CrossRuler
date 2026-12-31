@@ -47,14 +47,14 @@ export function areaSamplesJob({ smoothing }, { planes, w, h, at }) {
   return features(planes, w, h, smoothing).map((f) => Float32Array.from(at, (i) => f[i]));
 }
 
-/** Class of every pixel of a tile, numbered from 0, without the margin around it. */
-export function areaTileJob({ smoothing, forest, count }, { planes, w, h, inner }) {
+/** Class of every pixel of a tile, numbered from 0, without the margin around it. Where `skip` is set, pixels do not count as unsure. */
+export function areaTileJob({ smoothing, forest, count }, { planes, w, h, inner, skip }) {
   const soft = makeBlur(null, w, h, smoothing / 2), share = predictClasses(forest, features(planes, w, h, smoothing), w * h, count).map((p) => soft(p));
   const out = new Uint8Array(inner.w * inner.h); let unsure = 0;
   for (let y = 0, k = 0; y < inner.h; y++) for (let x = 0; x < inner.w; x++, k++) {
     const i = (y + inner.y) * w + x + inner.x; let best = -1, next = -1;
     for (let c = 0; c < count; c++) { const v = share[c][i]; if (v > best) { next = best; best = v; out[k] = c; } else if (v > next) next = v; }
-    if (best - next < CLOSE) unsure++;
+    if (best - next < CLOSE && !skip[k]) unsure++;
   }
   return { labels: out, unsure };
 }
@@ -79,7 +79,7 @@ function* overTiles(tiles, make, done) {
  * @param planes the brightness, or red, green and blue, of the region
  * @param paint class of every painted pixel, NONE or EXCLUDED
  * @param smoothing size in px over which pixels are looked at together
- * @returns labels, NONE only where pixels are excluded, and unsure, the share of pixels for which two classes are about equally probable
+ * @returns labels, NONE only where pixels are excluded, and unsure, the share of the pixels not excluded for which two classes are about equally probable
  */
 export function* colourAreasSteps({ planes, w, h, paint, smoothing = 1, flatten = false }, onProgress = null) {
   const painted = Array.from({ length: MAX_CLASSES + 1 }, () => 0);
@@ -109,17 +109,17 @@ export function* colourAreasSteps({ planes, w, h, paint, smoothing = 1, flatten 
   const shared = { smoothing, forest: trainClasses(X, Uint8Array.from(y), classes.length), count: classes.length };
   onProgress?.(0.2);
   const labels = new Uint8Array(w * h); let unsure = 0;
-  yield* overTiles(tiles, (t) => { const { planes: p, w: tw, h: th, inner } = cutTile(planes, w, h, t.x, t.y, margin); return job('areaTile', areaTileJob, shared, { planes: p, w: tw, h: th, inner }); }, (r, t, k) => {
+  yield* overTiles(tiles, (t) => { const { planes: p, w: tw, h: th, inner } = cutTile(planes, w, h, t.x, t.y, margin); return job('areaTile', areaTileJob, shared, { planes: p, w: tw, h: th, inner, skip: Uint8Array.from({ length: inner.w * inner.h }, (_, i) => (paint[(t.y + ((i / inner.w) | 0)) * w + t.x + (i % inner.w)] === EXCLUDED ? 1 : 0)) }); }, (r, t, k) => {
     const tw = Math.min(TILE, w - t.x);
     r.labels.forEach((c, i) => { const j = (t.y + ((i / tw) | 0)) * w + t.x + (i % tw); if (paint[j] !== EXCLUDED) labels[j] = classes[c]; });
     unsure += r.unsure; onProgress?.(0.2 + (0.8 * (k + 1)) / tiles.length);
   });
-  return { labels, unsure: unsure / (w * h) };
+  return { labels, unsure: unsure / paint.reduce((n, v) => n + (v !== EXCLUDED), 0) };
 }
 
 // ---------- result ----------
-/** Connected parts of equal class; pixels that only touch at a corner are not connected. */
-export function patchesOf(map, w, h) {
+/** Connected parts of equal class; pixels that only touch at a corner are not connected. With `open`, those beside NONE are cut as well. */
+export function patchesOf(map, w, h, open = false) {
   const ids = new Int32Array(w * h).fill(-1), stack = new Int32Array(w * h), patches = [];
   for (let s = 0; s < ids.length; s++) {
     if (ids[s] >= 0) continue;
@@ -130,7 +130,7 @@ export function patchesOf(map, w, h) {
       p.area++; p.x += x; p.y += y;
       if (!x || !y || x === w - 1 || y === h - 1) p.cut = true;
       for (const j of [x ? i - 1 : i, x < w - 1 ? i + 1 : i, y ? i - w : i, y < h - 1 ? i + w : i]) {
-        if (ids[j] < 0 && map[j] === value) { ids[j] = id; stack[size++] = j; } else if (map[j] === EXCLUDED) p.cut = true;
+        if (ids[j] < 0 && map[j] === value) { ids[j] = id; stack[size++] = j; } else if (map[j] === EXCLUDED || (open && map[j] === NONE)) p.cut = true;
       }
     }
     p.x /= p.area; p.y /= p.area; patches.push(p);
@@ -171,9 +171,10 @@ export function composeAreas(paint, auto, w, h, least = 0) {
 /**
  * Areas in pixels. `total` leaves out what is excluded, `none` is the part without a colour. Every class has its `area`,
  * and its `patches` with area, centre and whether they are cut by the edge or by something excluded, so that their size is unknown.
+ * With `open`, the parts without a colour are still to be coloured, so that patches beside them are cut too.
  */
-export function measureAreas(map, w, h) {
-  const { patches } = patchesOf(map, w, h), sum = (list) => list.reduce((s, p) => s + p.area, 0), of = (v) => patches.filter((p) => p.value === v);
+export function measureAreas(map, w, h, open = false) {
+  const { patches } = patchesOf(map, w, h, open), sum = (list) => list.reduce((s, p) => s + p.area, 0), of = (v) => patches.filter((p) => p.value === v);
   return {
     total: w * h - sum(of(EXCLUDED)), none: sum(of(NONE)),
     classes: new Map(Array.from({ length: MAX_CLASSES }, (_, k) => { const list = of(k + 1); return [k + 1, { area: sum(list), patches: list }]; })),

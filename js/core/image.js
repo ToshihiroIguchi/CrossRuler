@@ -9,6 +9,14 @@ export function rgbaToGray(rgba, w, h) {
   return out;
 }
 
+const TINT = 6, FEW = 20; // difference of the channels that is more than rounding, and pixels that need it
+/** Whether an image has colours, however weak. */
+export function isTinted(rgba) {
+  let n = 0;
+  for (let j = 0; j < rgba.length && n < FEW; j += 4) if (Math.max(rgba[j], rgba[j + 1], rgba[j + 2]) - Math.min(rgba[j], rgba[j + 1], rgba[j + 2]) >= TINT) n++;
+  return n >= FEW;
+}
+
 /** Pixels to show: the coloured original if there is one, otherwise the grey values. */
 export function toRgba({ gray, rgba = null }) {
   if (rgba) return rgba;

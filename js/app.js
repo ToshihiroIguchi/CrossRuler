@@ -1,5 +1,5 @@
 import { Viewer } from './viewer.js';
-import { rgbaToGray, toRgba, frameToImage, normalizeAngle } from './core/image.js';
+import { isTinted, rgbaToGray, toRgba, frameToImage, normalizeAngle } from './core/image.js';
 import { clampRoi } from './core/analyze.js';
 import { itemResult, itemRoi, legendNotes } from './core/batch.js';
 import { UNITS, acrossScale, alongScale, pixelSizeFromText } from './core/scale.js';
@@ -113,10 +113,10 @@ addEventListener('pointerdown', (e) => { if (!e.target.closest?.('.pop')) popup(
 function ready(v) { $('steps').disabled = $('tools').disabled = $('grainSteps').disabled = $('areaSteps').disabled = $('scaleOpen').disabled = !v; if (!v) popup(); }
 document.querySelectorAll('[data-hint]').forEach((n) => hint(n, n.dataset.hint));
 
-/** Read a file. `rgba` and `chroma`, the colours and how strong they are, are null for grey images. */
+/** Read a file. `rgba`, the colours, is null for grey images, and `chroma`, how strong they are, also for images without strong colours. */
 async function decode(blob) {
   const img = await readPixels(blob), chroma = img.rgba && chromaOf(img.rgba);
-  return { ...img, chroma, rgba: chroma ? img.rgba : null };
+  return { ...img, chroma, rgba: img.rgba && isTinted(img.rgba) ? img.rgba : null };
 }
 async function readPixels(blob) {
   const buf = await blob.arrayBuffer();
@@ -302,7 +302,7 @@ const HELP = {
   ellipse: 'Click the two ends of the longest diameter, then the two ends of the shortest one, or drag along each.', join: 'Drag from one grain or particle into the next to make them one.', split: 'Drag a line across a grain or particle to cut it in two.', omit: 'Click grains or particles to leave them out, or to count them again.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
 };
 function setTool(t) {
-  if (t !== S.tool) dims.leave();
+  if (t !== S.tool) { dims.leave(); areas.leave(); }
   S.tool = t; view.panTool = t === 'pan';
   document.querySelectorAll('[data-tool]').forEach((b) => { b.classList.toggle('on', b.dataset.tool === t); b.setAttribute('aria-pressed', b.dataset.tool === t); });
   $('view').style.cursor = t === 'pan' ? 'grab' : 'crosshair';

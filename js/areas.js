@@ -38,7 +38,7 @@ export function initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, bas
     const cut = (src) => { const out = new Uint8Array(w * h); for (let v = 0; v < h; v++) out.set(src.subarray((y + v) * S.img.w + x, (y + v) * S.img.w + x + w), v * w); return out; };
     const paint = cut(a.paint);
     a.map = composeAreas(paint, a.auto && cut(a.auto), w, h, least); a.key = key; a.roi = { ...S.roi };
-    a.result = measureAreas(a.map, w, h); a.now = lessons();
+    a.result = measureAreas(a.map, w, h, !!a.auto); a.now = lessons();
     const c = new OffscreenCanvas(w, h), t = c.getContext('2d'), d = t.createImageData(w, h), pixels = new Uint32Array(d.data.buffer);
     const [soft, strong] = [105, 165].map((alpha) => Array.from({ length: EXCLUDED + 1 }, (_, v) => (v ? new Uint32Array(Uint8Array.from([...rgb(v), alpha]).buffer)[0] : 0)));
     a.map.forEach((v, i) => { pixels[i] = (paint[i] ? strong : soft)[v]; });
@@ -53,7 +53,7 @@ export function initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, bas
     if (undo.length > 30) undo.shift();
   }
   function undo() {
-    const a = S.areas; if (!a.undo.length || S.busy) return;
+    const a = S.areas; if (!a.undo.length || S.busy || a.drawing || a.outline) return;
     const { at, paint, classes, ...rest } = a.undo.pop(), names = new Map(a.classes.map((c) => [c.value, c.name])); // a name is not a step of its own
     Object.assign(a, rest, { classes: classes.map((c) => ({ ...c, name: names.get(c.value) ?? c.name })), paint: decodeLabels(paint, S.img.w * S.img.h, EXCLUDED) }); changed();
   }
@@ -74,7 +74,7 @@ export function initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, bas
   function choose(value) { S.areas.active = value; list(); paintNow(); view.render(); }
 
   function stamp(a, b) {
-    const s = S.areas, v = S.tool === 'areaErase' ? NONE : s.active, t = s.live.getContext('2d');
+    const s = S.areas, v = s.value, t = s.live.getContext('2d');
     const box = brushPixels(a, b, +$('areaSize').value / 2, S.img.w, S.img.h, (i) => { s.paint[i] = v; });
     if (box.w <= 0 || box.h <= 0) return;
     const d = t.createImageData(box.w, box.h), c = v ? [...rgb(v), 165] : null; // erased pixels show the plain image until the brush is lifted
@@ -88,7 +88,7 @@ export function initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, bas
     const a = S.areas;
     $('showAreas').checked = true;
     if (S.tool === 'areaOutline') a.outline = [p];
-    else { remember(); a.live = new OffscreenCanvas(S.img.w, S.img.h); a.drawing = true; brush = p; stamp(p, p); }
+    else { remember(); a.live = new OffscreenCanvas(S.img.w, S.img.h); a.drawing = true; a.value = S.tool === 'areaErase' ? NONE : a.active; brush = p; stamp(p, p); }
     view.render(); return true;
   }
   function move(p) {
@@ -98,7 +98,11 @@ export function initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, bas
   }
   function up(p) {
     const a = S.areas;
-    if (a.drawing) { a.drawing = false; a.live = null; changed(); return true; }
+    if (a.drawing) {
+      a.drawing = false; a.live = null;
+      if (!p) a.paint = decodeLabels(a.undo.pop().paint, S.img.w * S.img.h, EXCLUDED); // cancelled, as by a second finger
+      changed(); return true;
+    }
     if (a.outline) {
       const points = a.outline; a.outline = null;
       if (p && points.length > 2) { remember(); outlinePixels(points, S.img.w, S.img.h, (i) => { a.paint[i] = a.active; }); changed(); } else view.render();
@@ -106,6 +110,9 @@ export function initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, bas
     }
     return active() && TOOLS.includes(S.tool);
   }
+
+  /** Another tool is chosen: drop an outline that is being drawn. */
+  function leave() { if (S.areas) S.areas.outline = null; }
 
   async function colour() {
     if (S.busy) return;
@@ -165,16 +172,18 @@ export function initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, bas
       const name = el('input', { value: c.name, maxlength: 40, 'aria-label': `Name of colour ${k + 1}` });
       const drop = el('button', { type: 'button', title: 'Remove this colour', 'aria-label': `Remove ${c.name}`, disabled: a.classes.length < 3 }, '×');
       pick.onclick = () => choose(c.value); drop.onclick = () => { if (!S.busy) remove(c.value); };
-      name.onchange = () => { c.name = name.value.trim(); show(); };
+      name.onchange = () => { // the rows stay, because the next click may already be on its way to one of them
+        c.name = name.value.trim(); pick.setAttribute('aria-label', `Paint ${c.name}`); drop.setAttribute('aria-label', `Remove ${c.name}`); show(false);
+      };
       return el('li', {}, pick, name, drop);
     }));
     $('areaExclude').classList.toggle('on', a.active === EXCLUDED); $('areaExclude').setAttribute('aria-pressed', a.active === EXCLUDED);
     $('areaAdd').disabled = a.classes.length >= MAX_CLASSES;
   }
 
-  function show() {
+  function show(rebuild = true) {
     if (!S.img || !active()) return; // worked out when it is looked at
-    const a = S.areas; list();
+    const a = S.areas; if (rebuild) list();
     const { unit, total, none, painted, rows } = results(), any = a.paint.some((v) => v) || !!a.auto;
     $('areaUndo').disabled = !a.undo.length; $('areaClear').disabled = !any;
     $('areaResult').hidden = !painted; $('areaLayer').hidden = !any; $('areaNote').textContent = painted ? '' : 'No results yet. Paint a few strokes with each colour.';
@@ -188,7 +197,7 @@ export function initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, bas
       if (a.auto && a.unsure > UNSURE) notes.push('⚠ Low reliability: the colours are hard to tell apart in this image. Compare them with the image, paint more examples, or raise Smoothing.');
       if (unit === 'px') notes.push('⚠ No scale is set, so areas are in square pixels.');
       const cut = rows.reduce((s, r) => s + r.cut, 0);
-      if (cut) notes.push(`${many(cut, 'patch')} cut by the edge of the region or by something left out: they count for the area and its share, but not for the number and size of patches.`);
+      if (cut) notes.push(`${many(cut, 'patch')} cut by the edge of the region or by something left out${a.auto && none > 0 ? ', or beside parts without a colour' : ''}: they count for the area and its share, but not for the number and size of patches.`);
       a.notes = notes;
       $('areaTotal').textContent = `Region: ${fmt(total)} ${unit}²${a.result.total < S.roi.w * S.roi.h ? ', without what is left out' : ''}`;
       $('areaWarnings').replaceChildren(...notes.map((n) => el('li', {}, n)));
@@ -236,7 +245,7 @@ export function initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, bas
       settings: [['Region', regionText(S.roi, S.img.w, S.img.h)], ['Area measured', `${fmt(total)} ${unit}²`], ['Colours', a.auto ? `learned from strokes, which count as painted${a.learned !== a.now ? '; strokes or settings were changed afterwards' : ''}` : 'painted by hand'],
         ...(a.auto ? [['Smoothing', `${smoothing} px`], ['Ignore patches smaller than', least > 1 ? `${least} px` : 'none left out'], ['Remove shading', flatten ? 'yes' : 'no']] : [])],
       terms: [['Share', `of the region, without what is left out${none > 0 ? ' and including what has no colour' : ''}`], ['Patch', 'connected part of one colour'],
-        ['Cut patches', 'reach the edge of the region or something left out; they count for the area and its share, but not for the size of patches']],
+        ['Cut patches', `reach the edge of the region or something left out${a.auto && none > 0 ? ', or lie beside parts without a colour' : ''}; they count for the area and its share, but not for the size of patches`]],
     };
   }
 
@@ -263,7 +272,7 @@ export function initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, bas
   $('areaClear').onclick = () => { if (S.busy) return; remember(); Object.assign(S.areas, { paint: new Uint8Array(S.img.w * S.img.h), auto: null }); changed(); };
   $('areaSize').oninput = () => { $('areaSizeOut').textContent = `${$('areaSize').value} px`; view.render(); };
   $('showAreas').onchange = () => view.render();
-  for (const id of FIELDS) $(id).onchange = changed;
+  for (const id of FIELDS) $(id).onchange = () => changed();
   /** Keys that belong to this mode besides those that choose a tool. */
   function key(e) {
     const c = /^[1-8]$/.test(e.key) && S.areas.classes[e.key - 1];
@@ -271,5 +280,5 @@ export function initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, bas
     else if (e.key === '[' || e.key === ']') { $('areaSize').value = +$('areaSize').value + (e.key === ']' ? 2 : -2); $('areaSize').oninput(); } else return false;
     return true;
   }
-  return { fresh, show, draw, down, move, up, undo, point, key, report, save, load };
+  return { fresh, show, draw, down, move, up, leave, undo, point, key, report, save, load };
 }
