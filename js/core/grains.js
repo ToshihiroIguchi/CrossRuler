@@ -88,6 +88,31 @@ export function cutAt(labels, count, merges, limit) {
 }
 
 /**
+ * Join regions without an interior to their neighbours, across their weakest boundary: where the cue nowhere falls to `clear`,
+ * a region is a sliver inside a broad boundary and not a grain. Small grains do have an interior, so size does not matter here.
+ */
+export function joinSlivers(cue, labels, w, h, clear = 0.05) {
+  const n = w * h, count = labels.reduce((a, b) => Math.max(a, b), -1) + 1;
+  let out = labels;
+  for (;;) {
+    const low = new Float32Array(count).fill(Infinity), near = new Map();
+    for (let i = 0; i < n; i++) low[out[i]] = Math.min(low[out[i]], cue[i]);
+    const add = (a, b, v) => { if (low[a] <= clear) return; if (!near.has(a)) near.set(a, new Map()); const e = near.get(a).get(b); if (e) { e.sum += v; e.length++; } else near.get(a).set(b, { sum: v, length: 1 }); };
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) for (const j of [x < w - 1 ? i + 1 : i, y < h - 1 ? i + w : i]) if (out[i] !== out[j]) {
+      const v = Math.max(cue[i], cue[j]); add(out[i], out[j], v); add(out[j], out[i], v);
+    }
+    if (!near.size) return out;
+    const to = Int32Array.from({ length: count }, (_, i) => i), find = (i) => { while (to[i] !== i) i = to[i] = to[to[i]]; return i; };
+    near.forEach((m, a) => {
+      let best = -1, least = Infinity;
+      m.forEach((e, b) => { const v = e.sum / e.length; if (v < least) { least = v; best = b; } });
+      to[find(a)] = find(best);
+    });
+    out = out.map(find); // slivers that joined each other may still have no interior
+  }
+}
+
+/**
  * How well outlines explain a cue: its share close to the outlines minus the share of the area there. Outlines that miss
  * boundaries and outlines that run through grains both lower it.
  */
@@ -116,11 +141,11 @@ export function outlineJob(_net, { planes, w, h, limit }) {
   // A pore is a wall: the grains around it share it out, which keeps them apart.
   for (let i = 0; i < n; i++) cue[i] = planes[n + i] > 0.5 ? Math.max(planes[i], planes[n + i]) : planes[i];
   const { labels: parts, count } = watershed(cue, w, h), merges = mergeOrder(cue, parts, count, w, h, { minArea: 20 });
-  const labels = cutAt(parts, count, merges, limit);
+  const split = cutAt(parts, count, merges, limit), labels = joinSlivers(cue, split, w, h);
   // How sure the network is of the boundaries that were drawn.
   let sum = 0, length = 0;
   for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) for (const j of [x < w - 1 ? i + 1 : i, y < h - 1 ? i + w : i]) if (labels[i] !== labels[j]) { sum += Math.max(cue[i], cue[j]); length++; }
-  return { ...setApart(labels, planes, w, h), score: explained(cue, labels, w, h, 1), clarity: length ? sum / length : 0 };
+  return { ...setApart(labels, planes, w, h), score: explained(cue, split, w, h, 1), clarity: length ? sum / length : 0 };
 }
 
 /**
