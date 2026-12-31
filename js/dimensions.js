@@ -12,27 +12,29 @@ const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], Arrow
 /**
  * The state is kept in `S.dims`, so that it is set aside and brought back together with its image: the measurements in
  * `list`, `pending` while points are being placed, and the `selected` id with the number of its active `point`. `aim` is
- * where the first point would go.
+ * where the first point would go, and `aimed` the circumstances in which the next point was last looked for.
  */
 export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base, tick }) {
-  const fresh = () => ({ list: [], undo: [], pending: null, aim: null, selected: null, point: 0, hover: null, grabbed: null, done: null, id: 0 });
+  const fresh = () => ({ list: [], undo: [], pending: null, aim: null, aimed: '', shift: false, selected: null, point: 0, hover: null, grabbed: null, done: null, id: 0 });
   S.dims = fresh();
 
   const near = (a, b, r = SAME) => Math.hypot(a[0] - b[0], a[1] - b[1]) * view.k <= r;
   const inside = ([x, y]) => [Math.min(S.img.w - 0.5, Math.max(-0.5, x)), Math.min(S.img.h - 0.5, Math.max(-0.5, y))];
   /** With Shift, a point is placed exactly beside or above the previous one. */
   const place = (p, from, e) => inside(!e?.shiftKey || !from ? p : Math.abs(p[0] - from[0]) > Math.abs(p[1] - from[1]) ? [p[0], from[1]] : [from[0], p[1]]);
+  const snapping = () => $('snap').checked && document.body.classList.contains('dims');
   /**
    * Where point `i` of a measurement goes: `raw` is where it is set, and `at` also takes edges into account if that is
    * wanted. The caliper of the layers never does, because it is there to check the edges found by the analysis.
    */
   function aim(p, m, i, from, e) {
-    const raw = place(p, from, e), wanted = $('snap').checked && document.body.classList.contains('dims') && !(e?.shiftKey && from && m.kind === 'perpendicular');
-    const at = wanted && snapPoint(S.img, m, i, raw, Math.min(24, Math.max(1.5, SNAP / view.k)), pixelSize());
+    const raw = place(p, from, e), wanted = snapping() && !(e?.shiftKey && from && m.kind === 'perpendicular');
+    const at = wanted && snapPoint(S.img, m, i, raw, Math.min(24, SNAP / view.k), pixelSize());
     return { raw, at: at || raw, edge: !!at };
   }
+  const circumstances = () => `${view.k} ${S.tool} ${snapping()} ${S.dims.pending?.points.length}`;
   const target = (t, p, e) => { const { at, edge } = aim(p, t, t.points.length, previous(t), e); t.at = at; t.edge = edge; };
-  function add(t, { raw, at, edge }) { t.points.push(at); t.raw.push(raw); t.snapped.push(edge); t.at = null; t.edge = false; }
+  function add(t, { raw, at, edge }) { t.points.push(at); t.raw.push(raw); t.snapped.push(edge); t.at = null; t.edge = false; S.dims.aimed = circumstances(); }
   function drop(t) { t.points.pop(); t.raw.pop(); t.snapped.pop(); }
   /** Whether the next point starts the second diameter of an ellipse, which can be dragged like the first. */
   const starts = (t) => t.kind === 'ellipse' && t.points.length === 2;
@@ -51,7 +53,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     while (d.list.some((m) => m.name === `${KINDS[kind].name} ${n}`)) n++;
     remember();
     d.list.push({ id: ++d.id, kind, name: `${KINDS[kind].name} ${n}`, points, ...(snapped.includes(true) && { snapped }) });
-    d.pending = null; d.selected = d.id; d.point = points.length - 1; d.done = S.cursor;
+    d.pending = null; d.selected = d.id; d.point = points.length - 1; d.done = S.cursor; d.aimed = circumstances();
     $('showDims').checked = true;
     show();
   }
@@ -108,10 +110,24 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     if (!open && t.points.length === points) finish(); else view.render();
     return true;
   }
+  /** Find out where the next point would go. */
+  function look(p, e) {
+    const d = S.dims, t = d.pending;
+    if (t) target(t, p, e);
+    d.aim = !t && S.tool in KINDS ? aim(p, { kind: S.tool, points: [] }, 0) : null;
+    d.shift = !!e?.shiftKey; d.aimed = circumstances();
+  }
+  /** The same without a movement of the pointer, after zooming, taking back a point or choosing something else. */
+  function lookAgain() {
+    const d = S.dims, t = d.pending;
+    if (d.aimed === circumstances()) return;
+    if (S.cursor) { look(S.cursor, { shiftKey: d.shift }); return; }
+    if (t?.edge) { t.at = null; t.edge = false; }
+    d.aim = null; d.aimed = circumstances();
+  }
   function hover(p, e) {
     const { pending: t } = S.dims;
-    if (t) target(t, p, e);
-    S.dims.aim = !t && S.tool in KINDS ? aim(p, { kind: S.tool, points: [] }, 0) : null;
+    look(p, e);
     if (t || S.tool in KINDS || S.tool === 'scale') view.render();
   }
 
@@ -194,6 +210,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     });
   }
   function draw(ctx, px) {
+    lookAgain();
     const d = S.dims, p = pixelSize(), t = d.pending;
     /** The edge that the next point would go to. */
     const found = ([x, y]) => { for (const [w, c] of [[4, '#000a'], [2, EDGE]]) { ctx.lineWidth = w * px; ctx.strokeStyle = c; ctx.strokeRect(x - 6 * px, y - 6 * px, 12 * px, 12 * px); } };
@@ -275,8 +292,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   $('dimUndo').onclick = undo;
   $('dimDelete').onclick = () => remove(S.dims.selected);
   $('dimClear').onclick = () => { remember(); S.dims.list = []; S.dims.hover = null; show(); };
-  $('snap').onchange = () => { if (S.img && S.cursor) hover(S.cursor); view.render(); };
-  for (const id of ['showNames', 'showDims']) $(id).onchange = () => view.render();
+  for (const id of ['showNames', 'showDims', 'snap']) $(id).onchange = () => view.render();
   const number = (x) => (Number.isFinite(x) ? String(+x.toPrecision(6)) : '');
   /** One row per value, so an ellipse has two. */
   const rows = (p, row) => S.dims.list.flatMap((m) => valuesOf(m, p).map((v, i) => row(m, valueNames(m.kind)[i], v)));

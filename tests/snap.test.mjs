@@ -81,3 +81,36 @@ test('other kinds are left alone', () => {
   const im = paint(100, 100, (x) => (x < 50 ? 50 : 150));
   for (const kind of ['path', 'angle', 'circle', 'ellipse', 'area']) assert.equal(snapPoint(im, { kind, points: [] }, 0, [49, 50], 8, one), null);
 });
+
+test('thin layers keep their thickness in sharp images', () => {
+  for (const noise of [0, 6]) for (const t of [2, 3, 4, 5, 8]) {
+    const rand = rng(4), im = paint(200, 200, (x) => (x >= 100 && x < 100 + t ? 150 : 50) + noise * (rand() + rand() + rand() + rand() - 2) * 1.73), all = [];
+    for (let y = 20; y < 180; y += 8) for (const off of [0, 0.3]) {
+      const a = snapToEdge(im, [98 + off, y], 8), b = a && snapPoint(im, { kind: 'distance', points: [a] }, 1, [101 + t + off, y], 8, one);
+      if (b) all.push(Math.hypot(b[0] - a[0], b[1] - a[1]));
+    }
+    const mean = all.reduce((x, y) => x + y, 0) / all.length;
+    assert.ok(all.length >= 36 && Math.abs(mean - t) < 0.25, JSON.stringify({ noise, t, mean, n: all.length }));
+  }
+});
+
+test('edges beside the border are found in the right place or not at all', () => {
+  for (let e = 1; e < 8; e++) for (const flip of [false, true]) {
+    const im = paint(60, 60, (x) => ((flip ? 59 - x : x) < e ? 50 : 150)), at = snapToEdge(im, [flip ? 58 - e : e + 1, 30], 8), x = at && (flip ? 59 - at[0] : at[0]);
+    assert.ok(at ? Math.abs(x - e + 0.5) < 0.1 : e < 4, `${e} ${at}`);
+  }
+});
+
+test('only edges within the radius attract, however small it is', () => {
+  const im = paint(100, 100, (x) => (x < 50 ? 50 : 150));
+  assert.equal(snapToEdge(im, [50.5, 50], 0.2), null);
+  assert.ok(Math.abs(snapToEdge(im, [49.6, 50], 0.2)[0] - 49.5) < 0.01);
+});
+
+test('a line across an edge keeps its length', () => {
+  const im = paint(100, 100, (x, y) => (y < 50 ? 50 : 150)), set = (a, q) => snapPoint(im, { kind: 'perpendicular', points: [a] }, 1, q, 8, one);
+  for (const x of [40, 43]) assert.equal(set([40, 49.5], [x, 54]), null);
+  assert.ok(Math.abs(set([40, 49.5], [70, 54])[1] - 49.5) < 0.05);
+  const again = snapPoint(im, { kind: 'perpendicular', points: [[41, 45], [40, 49.5], [60, 80]] }, 0, [41, 45], 8, one);
+  assert.equal(again, null);
+});

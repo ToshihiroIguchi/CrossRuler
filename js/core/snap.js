@@ -7,6 +7,7 @@ const REACH = 12; // how far the levels beside an edge are followed, in px
 const SCALES = [1, 2, 4]; // smoothing of the profile in px; more only where less finds nothing
 const CLEAR = 0.75; // the nearest edge must be closer than this share of the distance to the next one
 const COHERENT = 0.35; // least agreement of the gradients around the point
+const LEAST = 1.5; // edges are looked for at least this far away, in px, even if only closer ones are accepted
 const STEEP = 0.5; // least cosine between the direction of search and the normal of the edge
 
 const smooth = [-2, -1, 0, 1, 2].map((i) => Math.exp((-i * i) / 2));
@@ -59,8 +60,12 @@ function smoothed(g, sigma) {
   });
 }
 
-/** Every edge of a profile: where it passes the level halfway between its two sides, and the difference of these. */
-function edgesOf(at, g) {
+/**
+ * Every edge of a profile: where it passes the level halfway between its two sides, and the difference of these. Edges
+ * are found in the smoothed profile `g`. Smoothing flattens thin layers, so where the profile `raw` goes further than
+ * `g` by more than `doubt`, which noise can explain, the edge is placed in `raw`.
+ */
+function edgesOf(at, g, raw, doubt) {
   const slope = g.map((_, i) => (i && i < g.length - 1 ? g[i + 1] - g[i - 1] : 0)), most = REACH / STEP, found = [], peaks = [];
   for (let i = 1; i < g.length - 1; i++) {
     const s = Math.sign(slope[i]), top = s * slope[i];
@@ -75,10 +80,16 @@ function edgesOf(at, g) {
     while (a > 0 && i - a < most && s * slope[a] > 0.1 * top && !taken(a - 1)) a--;
     while (b < g.length - 1 && b - i < most && s * slope[b] > 0.1 * top && !taken(b + 1)) b++;
     if (i - a >= most || b - i >= most) continue; // a slow change of brightness, not an edge
-    const level = (g[a] + g[b]) / 2;
-    let j = a;
-    while (j < b - 1 && s * (g[j + 1] - level) < 0) j++;
-    found.push({ a, b, s: at[j] + (at[j + 1] - at[j]) * ((level - g[j]) / (g[j + 1] - g[j])), contrast: s * (g[b] - g[a]) });
+    if (!a || b === g.length - 1) continue; // cut off by the border of the image, so one of its sides is unknown
+    let low = g[a], high = g[b], from = g;
+    const least = Math.min(...raw.slice(a, i + 1).map((v) => s * v)) * s, greatest = Math.max(...raw.slice(i, b + 1).map((v) => s * v)) * s;
+    if (s * (low - least) > doubt) { low = least; from = raw; }
+    if (s * (greatest - high) > doubt) { high = greatest; from = raw; }
+    const level = (low + high) / 2;
+    let j = i; // from the steepest place to the crossing beside it
+    while (j > a && s * (from[j] - level) > 0) j--;
+    while (j < b - 1 && s * (from[j + 1] - level) < 0) j++;
+    found.push({ a, b, s: at[j] + (at[j + 1] - at[j]) * ((level - from[j]) / (from[j + 1] - from[j])), contrast: s * (g[b] - g[a]) });
   }
   return found;
 }
@@ -87,7 +98,7 @@ function edgesOf(at, g) {
 function nearest(image, p, d, normal, radius) {
   const { at, mean, noise } = profileAt(image, p, d, normal, radius / CLEAR + REACH);
   for (const scale of SCALES) {
-    const all = edgesOf(at, smoothed(mean, scale)).filter((e) => Math.abs(e.s) <= radius / CLEAR);
+    const all = edgesOf(at, smoothed(mean, scale), mean, 1.5 * noise + 1).filter((e) => Math.abs(e.s) <= radius / CLEAR);
     const strongest = Math.max(0, ...all.map((e) => e.contrast));
     const [first, second] = all.filter((e) => e.contrast >= Math.max(3, 2.5 * noise, strongest / 3)).sort((a, b) => Math.abs(a.s) - Math.abs(b.s));
     if (first) return Math.abs(first.s) <= radius && !(second && Math.abs(first.s) > CLEAR * Math.abs(second.s)) ? first.s : null;
@@ -103,16 +114,17 @@ function nearest(image, p, d, normal, radius) {
 export function snapToEdge(image, p, radius, along = null) {
   const d = along && unit(along);
   if (along && !d) return null;
-  let q = p, normal = normalAt(image, p, radius + 2);
+  const reach = Math.max(LEAST, radius);
+  let q = p, normal = normalAt(image, p, reach + 2);
   // The second round starts on the edge, where its direction is known better.
   for (let round = 0; round < 2; round++) {
     if (!normal || (d && Math.abs(d[0] * normal[0] + d[1] * normal[1]) < STEEP)) return null;
-    const way = d ?? normal, s = nearest(image, q, way, normal, round ? Math.min(radius, 2) : radius);
+    const way = d ?? normal, s = nearest(image, q, way, normal, round ? Math.min(reach, 2) : reach);
     if (s === null) return null;
     q = [q[0] + s * way[0], q[1] + s * way[1]];
     if (!round) normal = normalAt(image, q, 5);
   }
-  return Math.hypot(q[0] - p[0], q[1] - p[1]) <= radius + 0.5 ? q : null;
+  return Math.hypot(q[0] - p[0], q[1] - p[1]) <= radius ? q : null;
 }
 
 export const SNAPS = ['distance', 'perpendicular']; // kinds of measurement whose points lie on edges
@@ -138,5 +150,8 @@ export function snapPoint(image, { kind, points }, i, q, radius, p) {
     const at = snapToEdge(image, q, radius, [(-dy * p.sy) / p.sx, (dx * p.sx) / p.sy]);
     return at && away(at) * Math.sign(away(q)) > 1.5 ? at : null;
   }
-  return snapToEdge(image, q, radius);
+  const at = snapToEdge(image, q, radius), other = kind === 'perpendicular' && points[1 - i];
+  if (!at || !other) return at;
+  // Points on either side of an edge must not end up in one place, or the line between them would have no direction.
+  return Math.hypot(at[0] - other[0], at[1] - other[1]) >= Math.max(2, Math.hypot(q[0] - other[0], q[1] - other[1]) / 1.5) ? at : null;
 }

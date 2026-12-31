@@ -67,8 +67,8 @@ The first two steps are the same, with a network of its own (`js/core/particles.
 With *Snap to edges*, a point of *Distance* or *From line* that is set by hand moves onto an edge beside it (`js/core/snap.js`):
 
 1. **Direction.** The gradients around the point give the normal of the edge. If they disagree, as at corners or in noise, the point stays. The end of a distance is moved along the distance, and the point measured from a line at right angles to the line; both need an angle of at most 60° to the normal. All other points move along the normal.
-2. **Edges.** A profile of the original grey values is averaged over 7 px along the edge. Each edge is followed to both sides until it flattens out, at most 12 px, and lies halfway between the two levels found there. Only where nothing is found is the profile smoothed more. An edge must exceed the scatter of the grey values and a third of the strongest edge nearby.
-3. **Choice.** The nearest edge within 8 px of the screen, but 1.5 to 24 px of the image, is taken. If the next one is nearly as close, the point stays. The search is repeated once from the edge, where its direction is known better.
+2. **Edges.** A profile of the original grey values is averaged over 7 px along the edge. Each edge is followed to both sides until it flattens out, at most 12 px, and lies halfway between the two levels found there. The profile is smoothed by 1 px to find edges, and more only where nothing is found. Where the smoothing flattens a thin layer by more than noise can explain, levels and position are taken from the profile before smoothing. An edge that is cut off by the border of the image is not used. An edge must exceed the scatter of the grey values and a third of the strongest edge nearby.
+3. **Choice.** The nearest edge within 8 px of the screen, and at most 24 px of the image, is taken. If the next one is nearly as close, the point stays. The search is repeated once from the edge, where its direction is known better.
 
 ## Verification
 
