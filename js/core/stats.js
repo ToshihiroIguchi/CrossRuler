@@ -90,6 +90,17 @@ export function areaWeighted(diameters) {
   return { mean, small: few / diameters.length, smallArea: covered / area };
 }
 
+/**
+ * D10, D50, D90 and D100 as [by number, by area]. By number, D10 is the diameter that 10 % of the grains do not exceed; by area,
+ * that up to which the grains cover at least 10 % of the area of all. D100 is the largest diameter in both.
+ */
+export function sizePercentiles(diameters) {
+  const v = Float64Array.from(diameters).sort(), shares = [0.1, 0.5, 0.9, 1];
+  let all = 0; for (const d of v) all += d * d;
+  const byArea = (q) => { let sum = 0; for (const d of v) if ((sum += d * d) >= q * all * (1 - 1e-12)) return d; return NaN; };
+  return [shares.map((q) => quantile(v, q)), shares.map(byArea)];
+}
+
 /** Histogram with round bin edges, width from the Freedman-Diaconis rule. */
 export function histogram(values, maxBins = 40) {
   if (!values.length) return { start: 0, step: 1, counts: [] };

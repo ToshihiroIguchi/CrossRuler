@@ -2,7 +2,7 @@ import './kernels.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateSync } from 'node:zlib';
-import { areaWeighted, geometric, logTicks, summarize, histogram, normalPlot, normalQuantile } from '../js/core/stats.js';
+import { areaWeighted, geometric, sizePercentiles, logTicks, summarize, histogram, normalPlot, normalQuantile } from '../js/core/stats.js';
 import { detectScaleBars, acrossScale, pixelSizeFromText } from '../js/core/scale.js';
 import { makeFrame } from '../js/core/image.js';
 import { decodeTiff } from '../js/core/tiff.js';
@@ -35,6 +35,16 @@ test('the area-weighted mean hardly changes with many tiny values, which are cou
   const all = areaWeighted([...Array(60).fill(40), ...Array(40).fill(5)]);
   assert.ok(all.mean > 39.5 && all.small === 0.4 && Math.abs(all.smallArea - 1000 / 97000) < 1e-12);
   assert.equal(areaWeighted([20, 30, 40]).small, 0);
+});
+
+test('D10, D50, D90 and D100 by number and by area', () => {
+  const [number, area] = sizePercentiles([4, 1, 3, 2, 5]); // squares 1, 4, 9, 16, 25: sums 1, 5, 14, 30, 55
+  [1.4, 3, 4.6, 5].forEach((d, i) => assert.ok(Math.abs(number[i] - d) < 1e-12));
+  assert.deepEqual(area, [3, 4, 5, 5]);
+  assert.deepEqual(sizePercentiles([7]), [[7, 7, 7, 7], [7, 7, 7, 7]]);
+  assert.ok(sizePercentiles([]).flat().every(Number.isNaN));
+  const many = Array.from({ length: 1000 }, () => 0.1); // the last grain is reached in spite of rounding
+  assert.equal(sizePercentiles(many)[1][3], 0.1);
 });
 
 test('the logarithms of log-normal values are straight in the probability plot, with the geometric mean and SD as line', () => {
