@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import './kernels.mjs';
 import { compareGrains as compare, loadModel as load } from './grain-helpers.mjs';
 import { makeGrains } from '../js/core/synthetic-grains.js';
-import { GRAIN, LETTERING, PORE, cutAt, findGrainsSteps, mergeOrder, setApart, sizesFor, watershed } from '../js/core/grains.js';
+import { GRAIN, LETTERING, PORE, cutAt, findGrainsSteps, joinSlivers, mergeOrder, setApart, sizesFor, watershed } from '../js/core/grains.js';
 import { joinRegions, measureRegions, outlinesOf, splitRegion } from '../js/core/grain-edit.js';
 import { networkTiles, resample } from '../js/core/network.js';
 import { findParticlesSteps } from '../js/core/particles.js';
@@ -30,6 +30,18 @@ for (const [name, spec] of Object.entries(cases)) test(`grains are outlined: ${n
   const r = outline(makeGrains({ ...base, ...spec }));
   assert.ok(r.recall > 0.9 && r.precision > 0.9, JSON.stringify(r));
   assert.ok(Math.abs(r.size) < 0.07, JSON.stringify(r));
+});
+
+test('broad, faint boundaries are not filled with small false grains', () => {
+  for (const spec of [{ line: -60, blurSigma: 4, size: 24, seed: 9 }, { line: -10, noise: 12 }]) {
+    const r = outline(makeGrains({ ...base, width: 400, height: 320, ...spec }));
+    assert.ok(r.recall > 0.9 && r.precision > 0.95 && Math.abs(r.size) < 0.03, JSON.stringify(r));
+  }
+});
+
+test('small grains among large ones are kept', () => {
+  const r = outline(makeGrains({ ...base, width: 400, height: 320, line: -45, spread: 0.7 }));
+  assert.ok(r.recall > 0.97 && r.precision > 0.97 && Math.abs(r.size) < 0.03, JSON.stringify(r));
 });
 
 test('grains are mostly outlined where they differ in brightness only, and where a fifth of the boundaries is invisible', () => {
@@ -100,4 +112,17 @@ test('a landscape with one wall is split along it, and merged again above its he
   const merges = mergeOrder(wall, labels, count, w, h);
   assert.equal(new Set(cutAt(labels, count, merges, 0.5)).size, 2);
   assert.equal(new Set(cutAt(labels, count, merges, 1)).size, 1);
+});
+
+test('regions without an interior join the neighbour behind the weakest boundary, small ones with an interior stay', () => {
+  // Columns: grain 0, slivers 1 and 2 inside a broad boundary, grain 3; a tiny grain 4 inside grain 3.
+  const w = 14, h = 7, labels = new Int32Array(w * h), cue = new Float32Array(w * h), across = [0, 0, 0, 0.9, 0.5, 0.6, 0.7, 0.95, 0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < w * h; i++) { const x = i % w; labels[i] = x < 4 ? 0 : x < 6 ? 1 : x < 8 ? 2 : 3; cue[i] = across[x]; }
+  for (let y = 2; y < 5; y++) for (let x = 10; x < 13; x++) { const i = y * w + x, middle = y === 3 && x === 11; labels[i] = 4; cue[i] = middle ? 0 : 0.9; }
+  const out = joinSlivers(cue, labels, w, h);
+  assert.equal(new Set(out).size, 3);
+  assert.equal(out[4], out[0]);
+  assert.equal(out[6], out[0], 'slivers that join each other join a grain next');
+  assert.equal(new Set([out[0], out[13], out[3 * w + 11]]).size, 3);
+  assert.equal(new Set(joinSlivers(new Float32Array(w * h).fill(0.5), labels, w, h)).size, 1, 'ends without any interior');
 });
