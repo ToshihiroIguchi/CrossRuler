@@ -1,25 +1,39 @@
 // Dimensions measured by hand: placing and correcting points, the list beside the image, and output.
 import { KINDS, distanceTo, perimeterOf, readMeasurements, shapeOf, statistics, unitOf, valueNames, valueOf, valuesOf } from './core/dimensions.js';
+import { snapPoint } from './core/snap.js';
 import { el, fmt } from './charts.js';
 import { csv, download } from './export.js';
 import { table } from './report.js';
 
-const COLOR = '#ffffff', ACTIVE = '#ffd34d';
-const SAME = 4, HANDLE = 9, LINE = 7; // how close the pointer must be, in pixels of the screen
+const COLOR = '#ffffff', ACTIVE = '#ffd34d', EDGE = '#5fe3ff';
+const SAME = 4, HANDLE = 9, LINE = 7, SNAP = 8; // how close the pointer must be, in pixels of the screen
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 /**
  * The state is kept in `S.dims`, so that it is set aside and brought back together with its image: the measurements in
- * `list`, `pending` while points are being placed, and the `selected` id with the number of its active `point`.
+ * `list`, `pending` while points are being placed, and the `selected` id with the number of its active `point`. `aim` is
+ * where the first point would go.
  */
 export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base, tick }) {
-  const fresh = () => ({ list: [], undo: [], pending: null, selected: null, point: 0, hover: null, grabbed: null, done: null, id: 0 });
+  const fresh = () => ({ list: [], undo: [], pending: null, aim: null, selected: null, point: 0, hover: null, grabbed: null, done: null, id: 0 });
   S.dims = fresh();
 
   const near = (a, b, r = SAME) => Math.hypot(a[0] - b[0], a[1] - b[1]) * view.k <= r;
   const inside = ([x, y]) => [Math.min(S.img.w - 0.5, Math.max(-0.5, x)), Math.min(S.img.h - 0.5, Math.max(-0.5, y))];
   /** With Shift, a point is placed exactly beside or above the previous one. */
   const place = (p, from, e) => inside(!e?.shiftKey || !from ? p : Math.abs(p[0] - from[0]) > Math.abs(p[1] - from[1]) ? [p[0], from[1]] : [from[0], p[1]]);
+  /**
+   * Where point `i` of a measurement goes: `raw` is where it is set, and `at` also takes edges into account if that is
+   * wanted. The caliper of the layers never does, because it is there to check the edges found by the analysis.
+   */
+  function aim(p, m, i, from, e) {
+    const raw = place(p, from, e), wanted = $('snap').checked && document.body.classList.contains('dims') && !(e?.shiftKey && from && m.kind === 'perpendicular');
+    const at = wanted && snapPoint(S.img, m, i, raw, Math.min(24, Math.max(1.5, SNAP / view.k)), pixelSize());
+    return { raw, at: at || raw, edge: !!at };
+  }
+  const target = (t, p, e) => { const { at, edge } = aim(p, t, t.points.length, previous(t), e); t.at = at; t.edge = edge; };
+  function add(t, { raw, at, edge }) { t.points.push(at); t.raw.push(raw); t.snapped.push(edge); t.at = null; t.edge = false; }
+  function drop(t) { t.points.pop(); t.raw.pop(); t.snapped.pop(); }
   /** Whether the next point starts the second diameter of an ellipse, which can be dragged like the first. */
   const starts = (t) => t.kind === 'ellipse' && t.points.length === 2;
   const previous = (t) => (starts(t) ? null : t.points.at(-1));
@@ -32,11 +46,11 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
 
   // ---------- placing points ----------
   function finish() {
-    const d = S.dims, { kind, points } = d.pending;
+    const d = S.dims, { kind, points, snapped } = d.pending;
     let n = 1;
     while (d.list.some((m) => m.name === `${KINDS[kind].name} ${n}`)) n++;
     remember();
-    d.list.push({ id: ++d.id, kind, name: `${KINDS[kind].name} ${n}`, points });
+    d.list.push({ id: ++d.id, kind, name: `${KINDS[kind].name} ${n}`, points, ...(snapped.includes(true) && { snapped }) });
     d.pending = null; d.selected = d.id; d.point = points.length - 1; d.done = S.cursor;
     $('showDims').checked = true;
     show();
@@ -55,18 +69,28 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     if (d.grabbed) return true;
     if (!(S.tool in KINDS)) return false;
     const t = d.pending;
-    if (t && starts(t) && !near(p, t.points[1])) { t.points.push(inside(p)); t.at = null; t.begun = true; }
-    else if (t) t.at = place(p, previous(t), e);
-    else { d.selected = null; mark(); d.pending = { kind: S.tool, points: [inside(p)], at: null }; }
+    if (t && starts(t) && !near(p, t.points[1])) { add(t, aim(p, t, 2)); t.begun = true; }
+    else if (t) target(t, p, e);
+    else {
+      d.selected = null; mark();
+      d.pending = { kind: S.tool, points: [], raw: [], snapped: [], at: null, edge: false }; d.aim = null;
+      add(d.pending, aim(p, d.pending, 0));
+    }
     view.render();
     return true;
+  }
+  function setSnapped(m, i, edge) {
+    if (!m.snapped && !edge) return;
+    m.snapped ??= m.points.map(() => false); m.snapped[i] = edge;
+    if (!m.snapped.includes(true)) delete m.snapped;
   }
   function move(p, e) {
     const { grabbed: g } = S.dims;
     if (!g) return S.tool in KINDS;
     if (!g.moved && near(p, g.from, 2)) return true;
     if (!g.moved) { remember(); g.moved = true; }
-    g.m.points[g.i] = place([p[0] + g.offset[0], p[1] + g.offset[1]], g.m.points[g.m.kind === 'ellipse' ? g.i ^ 1 : g.i ? g.i - 1 : 1], e);
+    const { at, edge } = aim([p[0] + g.offset[0], p[1] + g.offset[1]], g.m, g.i, g.m.points[g.m.kind === 'ellipse' ? g.i ^ 1 : g.i ? g.i - 1 : 1], e);
+    g.m.points[g.i] = at; setSnapped(g.m, g.i, edge);
     view.render();
     return true;
   }
@@ -75,17 +99,19 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     if (d.grabbed) { d.grabbed = null; show(); return true; }
     if (!(S.tool in KINDS)) return false;
     if (!t) return true;
-    if (p === null) { t.at = null; if (t.begun) { t.points.pop(); t.begun = false; } if (t.points.length === 1) d.pending = null; view.render(); return true; } // a second finger came down
+    if (p === null) { t.at = null; if (t.begun) { drop(t); t.begun = false; } if (t.points.length === 1) d.pending = null; view.render(); return true; } // a second finger came down
     t.begun = false;
-    const last = t.points.at(-1), q = place(p, last, e), { open, points } = KINDS[t.kind];
+    const last = t.raw.at(-1), q = aim(p, t, t.points.length, t.points.at(-1), e), { // compared where it was set, not where the edge is
+      open, points } = KINDS[t.kind];
     if (near(p, last) || (t.kind === 'area' && enough(t) && near(p, t.points[0]))) { if (open && enough(t)) finish(); return true; }
-    t.points.push(q); t.at = null;
+    add(t, q);
     if (!open && t.points.length === points) finish(); else view.render();
     return true;
   }
   function hover(p, e) {
     const { pending: t } = S.dims;
-    if (t) t.at = place(p, previous(t), e);
+    if (t) target(t, p, e);
+    S.dims.aim = !t && S.tool in KINDS ? aim(p, { kind: S.tool, points: [] }, 0) : null;
     if (t || S.tool in KINDS || S.tool === 'scale') view.render();
   }
 
@@ -117,7 +143,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   }
   function undo() {
     const d = S.dims;
-    if (d.pending) { d.pending.points.pop(); if (!d.pending.points.length) d.pending = null; view.render(); return; }
+    if (d.pending) { drop(d.pending); if (!d.pending.points.length) d.pending = null; view.render(); return; }
     if (!d.undo.length) return;
     d.list = JSON.parse(d.undo.pop().list); d.grabbed = null; d.hover = null;
     show();
@@ -137,6 +163,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     const step = e.shiftKey ? 0.1 : 1, i = Math.min(d.point, m.points.length - 1);
     if (!e.repeat) remember(); // holding a key down is one change
     m.points[i] = inside(m.points[i].map((v, j) => v + step * ARROWS[e.key][j]));
+    setSnapped(m, i, false);
     show();
     return true;
   }
@@ -158,22 +185,28 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     } else lines(ctx, main, color, px);
     if (enough(m)) tag(ctx, `${named && m.name ? `${m.name}: ` : ''}${text(m, p)}`, label[0] + 8 * px, label[1] - 11 * px, px);
   }
-  function handles(ctx, points, px, point) {
+  /** Points as circles, or as squares where they lie on an edge that was found. */
+  function handles(ctx, points, px, point, snapped = []) {
     points.forEach((q, i) => {
-      ctx.beginPath(); ctx.arc(q[0], q[1], (i === point ? 5 : 4) * px, 0, 7);
+      const r = (i === point ? 5 : 4) * px;
+      ctx.beginPath(); if (snapped[i]) ctx.rect(q[0] - r, q[1] - r, 2 * r, 2 * r); else ctx.arc(q[0], q[1], r, 0, 7);
       ctx.fillStyle = i === point ? ACTIVE : '#000a'; ctx.fill(); ctx.lineWidth = 1.5 * px; ctx.strokeStyle = i === point ? '#000' : ACTIVE; ctx.stroke();
     });
   }
   function draw(ctx, px) {
     const d = S.dims, p = pixelSize(), t = d.pending;
+    /** The edge that the next point would go to. */
+    const found = ([x, y]) => { for (const [w, c] of [[4, '#000a'], [2, EDGE]]) { ctx.lineWidth = w * px; ctx.strokeStyle = c; ctx.strokeRect(x - 6 * px, y - 6 * px, 12 * px, 12 * px); } };
     if (shown()) {
       for (const m of d.list) drawOne(ctx, m, px, p, m.id === d.selected || m.id === d.hover);
       const m = selected();
-      if (m) handles(ctx, m.points, px, d.point);
+      if (m) handles(ctx, m.points, px, d.point, m.snapped);
     }
+    if (!t && d.aim?.edge && S.cursor && S.tool in KINDS) found(d.aim.at);
     if (!t) return;
     drawOne(ctx, { kind: t.kind, points: t.at && !near(t.at, t.points.at(-1), 1) ? [...t.points, t.at] : t.points }, px, p, true);
-    handles(ctx, t.points, px, -1);
+    handles(ctx, t.points, px, -1, t.snapped);
+    if (t.at && t.edge) found(t.at);
   }
 
   /** Where the magnifier looks: at the point being moved, or where the next one would go. */
@@ -182,7 +215,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     if (!$('loupe').checked || view.k >= 12) return null;
     if (!g && !t && done && S.cursor && near(done, S.cursor, 15)) return null; // do not cover the value just measured
     if (g) return g.moved ? g.m.points[g.i] : null;
-    return S.tool in KINDS || S.tool === 'scale' ? t?.at ?? S.cursor : null;
+    return S.tool in KINDS || S.tool === 'scale' ? t?.at ?? (S.cursor && S.dims.aim?.edge ? S.dims.aim.at : S.cursor) : null;
   }
   /** Magnified surroundings of the pointer, drawn beside it. `ctx` is in pixels of the page. */
   function loupe(ctx) {
@@ -242,6 +275,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   $('dimUndo').onclick = undo;
   $('dimDelete').onclick = () => remove(S.dims.selected);
   $('dimClear').onclick = () => { remember(); S.dims.list = []; S.dims.hover = null; show(); };
+  $('snap').onchange = () => { if (S.img && S.cursor) hover(S.cursor); view.render(); };
   for (const id of ['showNames', 'showDims']) $(id).onchange = () => view.render();
   const number = (x) => (Number.isFinite(x) ? String(+x.toPrecision(6)) : '');
   /** One row per value, so an ellipse has two. */
@@ -252,8 +286,8 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   };
   $('dimCsv').onclick = () => {
     const p = pixelSize();
-    download(`${base()}_dimensions.csv`, csv([['name', 'kind', 'value', 'unit', `perimeter_${p.unit}`, 'points_px'],
-      ...rows(p, (m, kind, v) => [m.name, kind, v, unitOf(m.kind, p.unit), m.kind === 'area' ? perimeterOf(m, p) : '', m.points.map((q) => q.map((v) => +v.toFixed(2)).join(' ')).join('; ')])]), 'text/csv');
+    download(`${base()}_dimensions.csv`, csv([['name', 'kind', 'value', 'unit', `perimeter_${p.unit}`, 'points_px', 'snapped_points'],
+      ...rows(p, (m, kind, v) => [m.name, kind, v, unitOf(m.kind, p.unit), m.kind === 'area' ? perimeterOf(m, p) : '', m.points.map((q) => q.map((v) => +v.toFixed(2)).join(' ')).join('; '), (m.snapped ?? []).flatMap((v, i) => (v ? [i + 1] : [])).join(' ')])]), 'text/csv');
   };
   $('dimPng').onclick = async () => {
     const c = new OffscreenCanvas(S.img.w, S.img.h), g = c.getContext('2d'), p = pixelSize(), px = Math.max(0.6, S.img.w / 1600);
@@ -264,7 +298,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
 
   /** The parts of a report. The names are drawn in its image, because they link it to the table. */
   function report() {
-    const { list } = S.dims, p = pixelSize(), areas = list.some((m) => m.kind === 'area');
+    const { list } = S.dims, p = pixelSize(), areas = list.some((m) => m.kind === 'area'), edges = list.reduce((n, m) => n + (m.snapped ?? []).filter(Boolean).length, 0);
     if (!list.length) throw new Error('There is nothing to report yet. Measure something first.');
     return {
       title: 'Dimension report', kind: 'dimensions', notes: p.unit === 'px' ? ['⚠ No scale is set, so lengths are in pixels.'] : [],
@@ -272,13 +306,13 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
       paint(ctx, px) { for (const m of list) drawOne(ctx, m, px, p, false, true); },
       more: [['Measurements', table(['Name', 'Kind', 'Value', 'Unit', ...(areas ? [`Perimeter (${p.unit})`] : [])],
         rows(p, (m, kind, v) => [m.name, kind, fmt(v), unitOf(m.kind, p.unit), ...(areas ? [m.kind === 'area' ? fmt(perimeterOf(m, p)) : ''] : [])]), 'names second')]],
-      settings: [['Method', 'points set by hand']],
+      settings: [['Method', edges ? `points set by hand, ${edges} of ${list.reduce((n, m) => n + m.points.length, 0)} moved to the nearest edge` : 'points set by hand']],
     };
   }
 
   return {
     report, fresh, leave, down, move, up, hover, grab, click, key, undo, changed, draw, loupe, show,
     load(project) { const d = S.dims; d.list = readMeasurements(project).map((m) => ({ id: ++d.id, ...m, name: m.name || `${KINDS[m.kind].name} ${d.id}` })); },
-    save: () => S.dims.list.map(({ kind, name, points }) => ({ kind, name, points })),
+    save: () => S.dims.list.map(({ kind, name, points, snapped }) => ({ kind, name, points, snapped })),
   };
 }

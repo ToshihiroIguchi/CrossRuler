@@ -148,6 +148,7 @@
           <button data-tool="area" title="Area inside an outline; its perimeter is in the CSV file (G)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 5 13 3l4 8-6 6-8-4z"/></svg>Area</button>
       </div>
       <div class="row"><label><input id="loupe" type="checkbox" checked> Magnifier beside the pointer</label></div>
+      <div class="row"><label title="Turn on or off (N)"><input id="snap" type="checkbox"> Snap to edges</label> <span class="q" tabindex="0" role="note" data-hint="For Distance and From line: a point set within 8 pixels of the screen from a clear edge moves onto it. A blue square shows where it will go. Without a square, the point stays where you set it. Zoom in to choose between edges that lie close together.">?</span></div>
       <div class="row"><label><input id="showNames" type="checkbox"> Names in the image</label></div>
     </section>
     <section>
@@ -305,6 +306,7 @@
     <li>Choose what to measure on the left. Click from point to point, or drag. The magnifier helps to hit an edge exactly.</li>
     <li>A path ends with a double click or Enter, an area also with a click on its first point. Shift keeps a line horizontal or vertical, Backspace takes back the last point, and Esc cancels.</li>
     <li>For an ellipse, set the two ends of its longest diameter, then the two ends of its shortest one. The outline drawn passes through all four points. The values are the full lengths of the major and the minor axis.</li>
+    <li><i>Snap to edges</i> moves the points of <i>Distance</i> and <i>From line</i> onto the nearest clear edge, halfway between the brightness of its two sides. A blue square shows where the point will go; without one, it stays where you set it. Always check the edge that was chosen. The caliper under <i>Layers</i> does not snap, so that it stays an independent check.</li>
     <li>To correct a measurement, choose <i>Move</i>, click it and drag its points, or use the arrow keys.</li>
     <li>The list on the right shows every value, with mean and standard deviation of each kind. The names can be changed.</li>
   </ol>
@@ -325,6 +327,7 @@
     <dt translate="no">S, R, C</dt><dd>Scale line, region, caliper</dd>
     <dt translate="no">J, X, O</dt><dd>Under <i>Grains</i>: join, split, leave out</dd>
     <dt translate="no">D, P, L, A, O, E, G</dt><dd>Under <i>Dimensions</i>: distance, distance from a line, path, angle, circle, ellipse, area</dd>
+    <dt translate="no">N</dt><dd>Under <i>Dimensions</i>: snap to edges on or off</dd>
     <dt>Arrows, Delete</dt><dd>Move the highlighted point of the selected measurement (Shift: by a tenth of a pixel), delete the measurement</dd>
     <dt translate="no">Esc</dt><dd>Cancel the measurement being drawn, clear the selection, then back to Move</dd>
     <dt translate="no">Ctrl+Z</dt><dd>Undo the last change: under <i>Dimensions</i> of a measurement, under <i>Layers</i> of a stroke or a measurement</dd>

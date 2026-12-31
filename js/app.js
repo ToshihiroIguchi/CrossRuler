@@ -416,6 +416,7 @@ addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { if (mode === 'grains') grains.undo(); else if (mode === 'dims' || dims.changed() > (S.undo.at(-1)?.at ?? 0)) dims.undo(); else undo(); e.preventDefault(); }
   if (e.ctrlKey || e.metaKey || e.altKey || $('steps').disabled) return;
   if (dims.key(e)) { e.preventDefault(); return; }
+  if (mode === 'dims' && e.key === 'n') { $('snap').click(); return; }
   const t = { ...KEYS[mode], ...(mode === 'grains' ? {} : { c: 'distance' }), s: 'scale', Escape: 'pan' }[e.key];
   if (t) setTool(t);
   if (mode !== 'layers') return;

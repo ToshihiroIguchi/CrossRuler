@@ -62,9 +62,19 @@ The first two steps are the same, with a network of its own (`js/core/particles.
 3. **Outlines.** What is not background is split by a watershed of the boundary probabilities, and parts are merged across their weakest boundary up to a probability of 0.6. The limit rises to 0.8 for particles between 25 and 80 px, because large ones show the structure of their surface.
 4. **Lettering.** Small bright particles can look like lettering to the network. Regions count as lettering only if most of those that look like it are not round. Regions below 28 px in area are dropped.
 
+## Dimensions
+
+With *Snap to edges*, a point of *Distance* or *From line* that is set by hand moves onto an edge beside it (`js/core/snap.js`):
+
+1. **Direction.** The gradients around the point give the normal of the edge. If they disagree, as at corners or in noise, the point stays. The end of a distance is moved along the distance, and the point measured from a line at right angles to the line; both need an angle of at most 60° to the normal. All other points move along the normal.
+2. **Edges.** A profile of the original grey values is averaged over 7 px along the edge. Each edge is followed to both sides until it flattens out, at most 12 px, and lies halfway between the two levels found there. Only where nothing is found is the profile smoothed more. An edge must exceed the scatter of the grey values and a third of the strongest edge nearby.
+3. **Choice.** The nearest edge within 8 px of the screen, but 1.5 to 24 px of the image, is taken. If the next one is nearly as close, the point stays. The search is repeated once from the edge, where its direction is known better.
+
 ## Verification
 
 `tests/` compares results with synthetic images of exactly known thickness, covering tilt, shading, waviness, blur, low contrast, interrupted layers, voids, pores, a granular phase, patchy brightness and reduced resolution. Typical conditions must stay within 0.2 px mean bias. With drawn lines the mean bias must stay within 0.1 px, or 0.2 px with colour spread as by compression. Interruptions of 12 to 30 px must be found completely, with their total length per layer within 3 px of 62 px and the void share within 0.03.
+
+Snapping to edges must stay within 0.05 px mean bias and 0.15 px scatter (RMS) under typical conditions, and must leave points alone in plain noise.
 
 Grains were compared with drawn outlines in three photographs from one article, which were also looked at during development: about 70 % of the grains agree (more than half of their joint area in common), and the mean diameter is 7 to 11 % too small. In seven photographs that had not been used before and have no drawn outlines, the result looked right in three; the other four, with very faint, bright or wide boundaries, all gave the warning of low reliability.
 
@@ -95,6 +105,7 @@ Some small fragments of the last group were not drawn, so that it cannot reach 1
 - Two phases per region. Stacks with more materials need separate regions or strokes that group them. Surroundings of a third grey level are recognised only if their interfaces are clear and run through the whole region (step 3); otherwise they can be merged with the outermost layers, which is not always noticed. A cover with nearly the grey level of one phase counts as a layer of that phase if something else, such as the background, lies outside it; clear its box in the layer table, unless it was left out for its thickness (step 8). An outermost layer that is thick, but faint or rough on its outer side, can be taken for surroundings; tick its box then.
 - Layers thinner than about 2.5 times the blur width cannot be measured reliably. The app shows a warning.
 - The blur model is Gaussian and equal everywhere. Edge brightening and interdiffused interfaces deviate from it; compare the results with the correction switched off.
+- Snapping to edges does not correct for blur. A layer thinner than about 4 times the blur width (as standard deviation) comes out too thick: by 0.4 px for 5 px with a blur of 1.2 px, and by 0.8 px for 10 px with a blur of 3 px. In grainy or blotchy areas it can take the edge of a grain or a blotch, so check the blue square. In very noisy images, such as the layered sample image, it finds an edge only here and there, and most points stay where they are set.
 - One layer direction per region. Strongly curved stacks should be split into regions.
 - Local measurements along one layer are correlated, so their number overstates the statistical certainty.
 - Grains: thin plates that lie close together, clusters of very fine grains and very rough surfaces are outlined less reliably. Dark grains can be taken for pores. Small spurious regions between grains pull the mean diameter down, so look at the median and the histogram too.

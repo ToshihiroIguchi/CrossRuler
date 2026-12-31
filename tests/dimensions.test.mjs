@@ -181,3 +181,10 @@ test('malformed measurements are dropped and names tidied', () => {
   const names = readMeasurements({ measurements: [undefined, 7, 'x'.repeat(100)].map((name) => ({ kind: 'distance', name, points: two })) });
   assert.deepEqual(names.map((m) => m.name), ['', '', 'x'.repeat(60)]);
 });
+
+test('points moved to an edge are remembered, if the list fits', () => {
+  const read = (snapped) => readMeasurements({ measurements: [{ kind: 'distance', name: '', points: [[0, 0], [1, 1]], snapped }] })[0].snapped;
+  assert.deepEqual(read([true, false]), [true, false]);
+  assert.deepEqual(read([true, 'yes']), [true, false]);
+  for (const bad of [undefined, null, 'x', [true], [false, false], [1, 1]]) assert.equal(read(bad), undefined);
+});

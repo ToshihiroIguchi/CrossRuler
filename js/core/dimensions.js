@@ -153,7 +153,7 @@ export function distanceTo(m, [x, y], p) {
 export const statistics = (list, p) => Object.keys(KINDS).filter((kind) => list.some((m) => m.kind === kind))
   .flatMap((kind) => valueNames(kind).map((name, i) => ({ kind, name, ...summarize(list.filter((m) => m.kind === kind).map((m) => valuesOf(m, p)[i]).filter(Number.isFinite)) })));
 
-/** The usable measurements of a project file. Older files have only calipers, given by their ends. */
+/** The usable measurements of a project file. `snapped` states which points were moved to an edge, if any were. Older files have only calipers, given by their ends. */
 export function readMeasurements({ measurements, calipers }) {
   const list = Array.isArray(measurements) ? measurements
     : Array.isArray(calipers) ? calipers.map((l) => ({ kind: 'distance', points: [[l?.x1, l?.y1], [l?.x2, l?.y2]] })) : [];
@@ -161,5 +161,6 @@ export function readMeasurements({ measurements, calipers }) {
     const k = m && Object.hasOwn(KINDS, m.kind) && KINDS[m.kind];
     return k && Array.isArray(m.points) && (k.open ? m.points.length >= k.points : m.points.length === k.points)
       && m.points.every((q) => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite));
-  }).map((m) => ({ kind: m.kind, name: typeof m.name === 'string' ? m.name.slice(0, 60) : '', points: m.points.map((q) => [...q]) }));
+  }).map((m) => ({ kind: m.kind, name: typeof m.name === 'string' ? m.name.slice(0, 60) : '', points: m.points.map((q) => [...q]),
+    ...(Array.isArray(m.snapped) && m.snapped.length === m.points.length && m.snapped.includes(true) && { snapped: m.snapped.map((v) => v === true) }) }));
 }
