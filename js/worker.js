@@ -5,6 +5,7 @@ import { colourAreasSteps } from './core/areas.js';
 import { analyzeItemSteps, ownInputs, prepareSetup } from './core/batch.js';
 import { findDirectionSteps } from './core/direction.js';
 import { findGrainsSteps } from './core/grains.js';
+import { readLabelSteps } from './core/labels.js';
 import { heightAboveLegend } from './core/legend.js';
 import { readModel } from './core/network.js';
 import { findParticlesSteps } from './core/particles.js';
@@ -43,6 +44,7 @@ async function handle({ id, type, payload }) {
     if (type === 'image') img = payload;
     else if (type === 'angle') result = await run(findDirectionSteps(img.gray, img.w, img.h, payload.roi));
     else if (type === 'bars') result = detectScaleBars(img.gray, img.w, img.h);
+    else if (type === 'label') result = await run(readLabelSteps(await modelOf('labels'), img.gray, img.w, img.h, payload.line));
     else if (type === 'sample') result = payload.classes ? makeAreas(payload) : payload.separate ? makeParticles(payload) : makeGrains(payload);
     else if (type === 'height') result = heightAboveLegend(img.gray, img.w, img.h, payload.bars);
     else if (type === 'grains') {
@@ -60,7 +62,9 @@ async function handle({ id, type, payload }) {
       setup = prepareSetup(img, payload); // stays here for all batch items
       result = { trained: !!setup.forest };
     } else if (type === 'item') {
-      result = await run(analyzeItemSteps(payload, setup));
+      // Without the network, lengths have to be entered.
+      const net = setup.scaling.mode === 'each' ? await modelOf('labels').catch(() => null) : null;
+      result = await run(analyzeItemSteps(payload, setup, net));
     }
     postMessage({ id, result });
   } catch (e) {

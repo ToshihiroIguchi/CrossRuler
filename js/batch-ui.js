@@ -65,7 +65,7 @@ export function initBatch({ $, ask, decode, names, drawLines, drawGaps, busy, ga
     $('batchReference').textContent = `Setup from ${s.reference}: region ${s.roi.w} × ${s.roi.h} px, ${s.labels?.some((v) => v === 1 || v === 2) ? 'phases learned from its strokes' : 'phases split by brightness'}, ${u === 'px' ? 'no scale' : mode === 'each' ? 'scale of each image' : `1 px = ${fmt(s.scaling.pixel)} ${u}`}.`;
     if (!analyzed()) notes.push('⚠ The current image has not been analyzed with its present settings. Analyze it first to see whether they work.');
     if (mode === 'same' && u === 'px') notes.push('⚠ No scale is set, so all lengths will be in pixels.');
-    if (mode === 'each' && !(barLength > 0)) notes.push('⚠ No scale bar length is entered under Scale, so only images whose file states the pixel size can be measured.');
+    if (mode === 'each' && !(barLength > 0)) notes.push('⚠ No scale bar length is entered under Scale, so it is read from each image whose file does not state the pixel size. These images only count once you tick them.');
     if (!chosen.some((f) => f.name === s.reference)) notes.push('The current image is not among the chosen ones and will not count.');
     const own = items.filter((it) => it.own).length;
     if (items.length) notes.push(`The present results of ${count(items.length)}${own ? `, ${own} of them checked by hand,` : ''} will be replaced.`);

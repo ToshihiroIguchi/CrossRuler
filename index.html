@@ -39,6 +39,10 @@
         <input id="barLength" type="number" min="0" step="any" placeholder="e.g. 10">
         <select id="unit" aria-label="Unit" translate="no"><option value="nm">nm</option><option value="µm" selected>µm</option><option value="mm">mm</option></select>
       </div>
+      <div id="readRow" class="row" hidden>
+        <canvas id="readPic" role="img" aria-label="The text in the image"></canvas>
+        <button id="readUse" data-hint="Read from the image. Compare it with the picture beside it before you use it."></button>
+      </div>
       <p id="scaleInfo" class="info" aria-live="polite"></p>
       <details>
         <summary>Pixel size and tilt</summary>
@@ -321,7 +325,7 @@
   <h3>Layers</h3>
   <ol>
     <li><b>Open</b> an image, or drop or paste it. It never leaves your computer.</li>
-    <li><b>Scale</b>, at the top. Check that the green line covers the printed scale bar, then enter the length and unit printed next to it. Printed text is not read automatically. If the image file states the pixel size, no length is needed.</li>
+    <li><b>Scale</b>, at the top. Check that the green line covers the printed scale bar, then enter the length and unit printed next to it. If they could be read from the image, compare them with the picture of the text and press <i>Use</i>. If the image file states the pixel size, no length is needed.</li>
     <li><b>Region and direction.</b> The yellow frame should contain only the layers, without printed text. The dashed lines should run along the layers.</li>
     <li><b>Phases.</b> Usually there is nothing to do here. See below.</li>
     <li><b>Analyze.</b> Then compare the measurement lines with the image before you use the numbers. Mean, standard deviation and the interrupted share of the layers appear on the right; <i>Details</i> below the image has the distributions, the single layers and the files to save.</li>
