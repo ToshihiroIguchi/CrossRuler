@@ -1,7 +1,7 @@
 // Areas of differently coloured parts: painting them, colouring the rest automatically, the results beside the image, and output.
 import { EXCLUDED, MAX_CLASSES, NONE, brushPixels, composeAreas, measureAreas, outlinePixels } from './core/areas.js';
 import { equivalentDiameter } from './core/grain-edit.js';
-import { regionText } from './core/report.js';
+import { readNote, regionText } from './core/report.js';
 import { el, fmt } from './charts.js';
 import { csv, decodeLabels, download, encodeLabels } from './export.js';
 import { legend, table } from './report.js';
@@ -196,6 +196,7 @@ export function initAreas({ $, S, view, ask, pixelSize, setBusy, fail, copy, bas
       if (a.auto && a.learned !== a.now) notes.push('Strokes or settings changed since the rest was coloured. The strokes count already; press Colour the rest again to learn from them.');
       if (a.auto && a.unsure > UNSURE) notes.push('⚠ Low reliability: the colours are hard to tell apart in this image. Compare them with the image, paint more examples, or raise Smoothing.');
       if (unit === 'px') notes.push('⚠ No scale is set, so areas are in square pixels.');
+      if (pixelSize().read) notes.push(readNote(pixelSize()));
       const cut = rows.reduce((s, r) => s + r.cut, 0);
       if (cut) notes.push(`${many(cut, 'patch')} cut by the edge of the region or by something left out${a.auto && none > 0 ? ', or beside parts without a colour' : ''}: they count for the area and its share, but not for the number and size of patches.`);
       a.notes = notes;

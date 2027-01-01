@@ -3,6 +3,7 @@ import { KINDS, distanceTo, perimeterOf, readMeasurements, shapeOf, statistics, 
 import { snapPoint } from './core/snap.js';
 import { el, fmt } from './charts.js';
 import { csv, download } from './export.js';
+import { readNote } from './core/report.js';
 import { table } from './report.js';
 
 const COLOR = '#ffffff', ACTIVE = '#ffd34d', EDGE = '#5fe3ff';
@@ -263,7 +264,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   function show() {
     if (!S.img) return;
     const { list, undo: steps } = S.dims, p = pixelSize();
-    $('dimNote').textContent = !list.length ? 'No measurements yet. Choose a tool on the left.' : p.unit === 'px' ? '⚠ No scale is set, so lengths are in pixels.' : '';
+    $('dimNote').textContent = !list.length ? 'No measurements yet. Choose a tool on the left.' : p.unit === 'px' ? '⚠ No scale is set, so lengths are in pixels.' : readNote(p);
     $('dimCards').replaceChildren(...statistics(list, p).map(({ kind, name, n, mean, sd }) => {
       const u = `${kind === 'angle' ? '' : ' '}${unitOf(kind, p.unit)}`, value = n > 1 ? `${fmt(mean)} ± ${fmt(sd, 3)}${u}` : n ? `${fmt(mean)}${u}` : '–';
       return el('div', { class: 'card' }, el('span', {}, name), el('b', { translate: 'no' }, value), el('span', { class: 'hint' }, n > 1 ? `Mean ± SD of ${n} measurements` : `${n} measurement${n === 1 ? '' : 's'}`));
@@ -317,7 +318,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     const { list } = S.dims, p = pixelSize(), areas = list.some((m) => m.kind === 'area'), edges = list.reduce((n, m) => n + (m.snapped ?? []).filter(Boolean).length, 0);
     if (!list.length) throw new Error('There is nothing to report yet. Measure something first.');
     return {
-      title: 'Dimension report', kind: 'dimensions', notes: p.unit === 'px' ? ['⚠ No scale is set, so lengths are in pixels.'] : [],
+      title: 'Dimension report', kind: 'dimensions', notes: p.unit === 'px' ? ['⚠ No scale is set, so lengths are in pixels.'] : p.read ? [readNote(p)] : [],
       results: [table(['Kind', 'Number', 'Mean', 'SD', 'Min', 'Max', 'Unit'], statistics(list, p).map((s) => [s.name, s.n, fmt(s.mean), fmt(s.sd, 3), fmt(s.min), fmt(s.max), unitOf(s.kind, p.unit)]))],
       paint(ctx, px) { for (const m of list) drawOne(ctx, m, px, p, false, true); },
       more: [['Measurements', table(['Name', 'Kind', 'Value', 'Unit', ...(areas ? [`Perimeter (${p.unit})`] : [])],

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layerSettings, regionText, scaleText, stamp } from '../js/core/report.js';
+import { layerSettings, readNote, regionText, scaleText, stamp } from '../js/core/report.js';
 
 const get = (pairs, name) => pairs.find(([n]) => n === name)?.[1];
 
@@ -19,6 +19,14 @@ test('the scale tells where it comes from', () => {
   assert.equal(scaleText(p, { bar: null }), '1 px = 0.02 µm', 'an unknown source is not made up');
   assert.equal(scaleText({ sx: 1, sy: 1, unit: 'px' }, {}), 'not set, lengths are in pixels');
   assert.match(scaleText({ ...p, sy: 0.025 }, { entered: true }), /vertical distances multiplied by 1\.25$/);
+  assert.equal(scaleText({ ...p, read: '2 µm' }, { ...bar }), '1 px = 0.02 µm, from a scale line of 100 px for 2 µm, read automatically and not confirmed');
+});
+
+test('a scale that was only read asks to be checked', () => {
+  const p = { sx: 0.02, sy: 0.02, unit: 'µm' };
+  assert.match(readNote({ ...p, read: '2 µm' }), /^⚠ .*stands for 2 µm\. Check/);
+  assert.equal(readNote({ ...p, read: '' }), '');
+  assert.equal(readNote({ sx: 1, sy: 1, unit: 'px' }), '');
 });
 
 test('settings of the layer analysis are written out', () => {
