@@ -44,6 +44,16 @@ export function splitRegion({ labels, kind }, w, h, [x0, y0], [x1, y1]) {
   return here && there ? { labels: out, kind: [...kind, kind[region]] } : null;
 }
 
+/** The outline of one region, in the form of `outlinesOf` but closed at the edge of the image too. */
+export function outlineOf(labels, w, h, id) {
+  let x0 = w, x1 = -1, y0 = h, y1 = -1;
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (labels[i] === id) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
+  if (x1 < 0) return [];
+  const cw = x1 - x0 + 3, ch = y1 - y0 + 3, part = new Uint8Array(cw * ch); // with a margin of one pixel
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (labels[y * w + x] === id) part[(y - y0 + 1) * cw + x - x0 + 1] = 1;
+  return outlinesOf(part, cw, ch).map((v, i) => v + (i % 2 ? y0 : x0) - 1);
+}
+
 /** Outlines as straight pieces [x0, y0, x1, y1, ...] between pixels whose labels differ; pixel centres are whole numbers. */
 export function outlinesOf(labels, w, h) {
   const out = [];

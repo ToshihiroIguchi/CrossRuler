@@ -6,7 +6,7 @@ import { makeGrains } from '../js/core/synthetic-grains.js';
 import { rng } from '../js/core/forest.js';
 import { blur } from '../js/core/image.js';
 import { GRAIN, LETTERING, PORE, cutAt, findGrainsSteps, joinSlivers, mergeOrder, outlineJob, pickLettering, setApart, sizesFor, watershed } from '../js/core/grains.js';
-import { joinRegions, measureRegions, outlinesOf, splitRegion } from '../js/core/grain-edit.js';
+import { joinRegions, measureRegions, outlineOf, outlinesOf, splitRegion } from '../js/core/grain-edit.js';
 import { networkTiles, resample } from '../js/core/network.js';
 import { findParticlesSteps } from '../js/core/particles.js';
 import { JOBS } from '../js/core/jobs.js';
@@ -105,6 +105,16 @@ test('sizes, joining and splitting', () => {
   assert.deepEqual(measureRegions(split.labels, w, h, split.kind).filter((q) => !q.cut).map((q) => q.area), [6, 6]);
   assert.equal(splitRegion({ labels, kind }, w, h, [3, 3], [3, 3]), null);
   assert.equal(outlinesOf(Int32Array.from([0, 0, 1, 1]), 2, 2).length, 4);
+});
+
+test('the outline of one region is closed and in its place', () => {
+  const labels = new Int32Array(7 * 5); for (const i of [15, 16, 17, 23]) labels[i] = 3; labels[34] = 4;
+  const o = outlineOf(labels, 7, 5, 3), length = (p) => { let s = 0; for (let i = 0; i < p.length; i += 4) s += Math.abs(p[i + 2] - p[i]) + Math.abs(p[i + 3] - p[i + 1]); return s; };
+  assert.equal(length(o), 10);
+  const xs = o.filter((_, i) => i % 2 === 0), ys = o.filter((_, i) => i % 2);
+  assert.deepEqual([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)], [0.5, 3.5, 1.5, 3.5]);
+  assert.equal(length(outlineOf(labels, 7, 5, 4)), 4, 'at the corner of the image');
+  assert.deepEqual(outlineOf(labels, 7, 5, 9), []);
 });
 
 test('lettering cuts a grain only if it can hide much of it', () => {

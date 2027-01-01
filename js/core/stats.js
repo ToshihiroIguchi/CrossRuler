@@ -133,7 +133,8 @@ export function normalQuantile(p) {
 }
 
 /**
- * Points of a normal probability plot: value, share p of the measurements up to it, and normal quantile z of that share.
+ * Points of a normal probability plot: value, its `rank` from 0 on among the sorted
+ * values, share p of the measurements up to it, and normal quantile z of that share.
  * Every measurement counts. Where points would lie closer than 1 / maxPoints of the z range, only one is returned, so the
  * crowded middle is thinned out while the tails stay complete.
  */
@@ -143,7 +144,7 @@ export function normalPlot(values, maxPoints = 120) {
   const gap = (-2 * normalQuantile(0.5 / n)) / maxPoints, points = [];
   for (let i = 0; i < n; i++) {
     const p = (i + 0.5) / n, z = normalQuantile(p);
-    if (!i || i === n - 1 || z - points.at(-1).z >= gap) points.push({ value: v[i], p, z });
+    if (!i || i === n - 1 || z - points.at(-1).z >= gap) points.push({ value: v[i], rank: i, p, z });
   }
   return points;
 }

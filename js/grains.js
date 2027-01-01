@@ -1,6 +1,6 @@
 // Sizes of densely packed grains and of separate particles: finding the outlines, correcting them, the results beside and below the image, and output.
 import { BACKGROUND, GRAIN, LETTERING, PORE } from './core/grains.js';
-import { equivalentDiameter, joinRegions, measureRegions, outlinesOf, splitRegion } from './core/grain-edit.js';
+import { equivalentDiameter, joinRegions, measureRegions, outlineOf, outlinesOf, splitRegion } from './core/grain-edit.js';
 import { areaWeighted, geometric, sizePercentiles, summarize } from './core/stats.js';
 import { distributionCharts, el, fmt } from './charts.js';
 import { csv, download } from './export.js';
@@ -15,7 +15,7 @@ const NOUN = { packed: 'grain', separate: 'particle' };
 
 /** The state is kept in `S.grains`, null until grains were found, so that it goes with its image. */
 export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, base, tick, token }) {
-  let hover = -1, form = 'packed';
+  let hover = -1, form = 'packed', marked = null; // the one whose point in the plot is under the pointer, as { labels, path, at, r }
   const scale = (g) => [g.roi.w / g.w, g.roi.h / g.h];
   const toLabels = (g, [x, y]) => { const [fx, fy] = scale(g); return [(x + 0.5 - g.roi.x) / fx - 0.5, (y + 0.5 - g.roi.y) / fy - 0.5]; };
   function regionAt(p) {
@@ -58,6 +58,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     g.undo.push(before); if (g.undo.length > 20) g.undo.shift();
     g.edits++; update(); show();
   }
+  const toggle = (id) => change((g) => { if (!g.omitted.delete(id)) g.omitted.add(id); return true; });
   function undo() {
     const g = S.grains; if (!g?.undo.length) return;
     const { labels, kind, omitted } = g.undo.pop();
@@ -69,7 +70,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     if (!S.grains || !b) return true;
     const from = regionAt(a), to = regionAt(b), middle = regionAt([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), { kind } = S.grains;
     if ((S.tool === 'split' ? [middle] : [from, to]).some((id) => kind[id] === BACKGROUND)) { $('status').textContent = 'That is background.'; return true; }
-    if (S.tool === 'omit' && to >= 0) change((g) => { if (!g.omitted.delete(to)) g.omitted.add(to); return true; });
+    if (S.tool === 'omit' && to >= 0) toggle(to);
     if (S.tool === 'join' && from >= 0 && to >= 0 && from !== to) change((g) => { Object.assign(g, joinRegions(g, from, to)); g.omitted.delete(to); return true; });
     if (S.tool === 'split') change((g) => { const s = splitRegion(g, g.w, g.h, toLabels(g, a), toLabels(g, b)); if (s) Object.assign(g, s); return !!s; });
     return true;
@@ -89,7 +90,14 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       ctx.imageSmoothingEnabled = false;
       if (all || $('showFill').checked) ctx.drawImage(g.fill, -0.5, -0.5);
       if (all || $('showOutlines').checked) { ctx.lineWidth = 1.5 * px / Math.sqrt(fx * fy); ctx.strokeStyle = OUTLINE; ctx.stroke(g.path); }
+      if (!plain && marked?.labels === g.labels) {
+        const fine = px / Math.sqrt(fx * fy);
+        for (const [width, colour] of [[6, '#000c'], [3, '#ffd34d']]) { ctx.lineWidth = width * fine; ctx.strokeStyle = colour; ctx.stroke(marked.path); }
+      }
       ctx.restore();
+      if (!plain && marked?.labels === g.labels) { // a ring, so that small ones are found too
+        for (const [width, colour] of [[4, '#000a'], [2, '#ffd34d']]) { ctx.beginPath(); ctx.arc(...marked.at, marked.r + 12 * px, 0, 7); ctx.lineWidth = width * px; ctx.strokeStyle = colour; ctx.stroke(); }
+      }
     }
     if (S.drag && (S.tool === 'join' || S.tool === 'split')) { ctx.beginPath(); ctx.moveTo(...S.drag.a); ctx.lineTo(...S.drag.b); ctx.lineWidth = 2 * px; ctx.strokeStyle = '#ffd34d'; ctx.stroke(); }
   }
@@ -100,6 +108,23 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     const grains = g.regions.filter((r) => r.kind === GRAIN).map((r) => ({ ...r, area: r.area * area, diameter: equivalentDiameter(r.area * area), used: !r.cut && !g.omitted.has(r.id) }));
     const used = grains.filter((r) => r.used), of = (k) => g.regions.reduce((s, r) => s + (r.kind === k ? r.area : 0), 0);
     return { grains, used, unit, stats: summarize(used.map((r) => r.diameter)), byArea: areaWeighted(used.map((r) => r.diameter)), percentiles: sizePercentiles(used.map((r) => r.diameter)), porosity: of(PORE) / (of(PORE) + of(GRAIN) || 1), cover: of(GRAIN) / (of(GRAIN) + of(BACKGROUND) || 1) };
+  }
+  /** Show in the image which grain a point of the plot stands for. */
+  function mark(r) {
+    const g = S.grains;
+    if (!r) marked = null;
+    else {
+      const o = outlineOf(g.labels, g.w, g.h, r.id), path = new Path2D(), [fx, fy] = scale(g), at = [g.roi.x + (r.x + 0.5) * fx - 0.5, g.roi.y + (r.y + 0.5) * fy - 0.5];
+      let far = 0;
+      for (let i = 0; i < o.length; i += 4) { path.moveTo(o[i], o[i + 1]); path.lineTo(o[i + 2], o[i + 3]); far = Math.max(far, Math.hypot((o[i] - r.x) * fx, (o[i + 1] - r.y) * fy)); }
+      marked = { labels: g.labels, path, at, r: far };
+    }
+    view.render();
+  }
+  /** Links the points of the probability plot with the grains. Needs them in the order of their size. */
+  function linked(used, left) {
+    const of = (rank, out) => (rank === null ? null : (out ? left : used)[rank]);
+    return { left: left.map((r) => r.diameter), hover: (rank, out) => mark(of(rank, out)), click: (rank, out) => toggle(of(rank, out).id) };
   }
   const moved = (g) => JSON.stringify(g.roi) !== JSON.stringify(S.roi);
   function show() {
@@ -130,7 +155,9 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       if (g.edits > 0) notes.push(`${many(g.edits, 'correction')} by hand.`);
       g.notes = notes;
       $('grainWarnings').replaceChildren(...notes.map((n) => el('li', {}, n)));
-      $('grainChart').replaceChildren(...(used.length ? [distributionCharts(used.map((r) => r.diameter), g.form === 'packed' ? 'Grains' : 'Particles', 'fa', unit, stats, { quantity: 'diameter', of: `${noun}s`, log: true })] : []));
+      const sorted = used.toSorted((a, b) => a.diameter - b.diameter), omitted = grains.filter((r) => !r.cut && !r.used);
+      marked = null;
+      $('grainChart').replaceChildren(...(used.length ? [distributionCharts(sorted.map((r) => r.diameter), g.form === 'packed' ? 'Grains' : 'Particles', 'fa', unit, stats, { quantity: 'diameter', of: `${noun}s`, log: true, pick: linked(sorted, omitted) })] : []));
       $('grainPores').hidden = g.form !== 'packed';
       $('grainUndo').disabled = !g.undo.length;
     }

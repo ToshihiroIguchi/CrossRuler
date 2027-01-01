@@ -11,7 +11,10 @@ export function el(tag, attrs = {}, ...children) {
 }
 
 const tip = () => document.getElementById('tip');
-/** Show a text beside the pointer, or beside the element when it is reached with the keyboard. */
+/**
+ * Show a text beside the pointer, or beside the element when it is reached with the keyboard. Instead of a text it can be
+ * a function of the pointer event, which returns null where there is nothing to say.
+ */
 export function hint(node, text) {
   const show = (x, y, below) => {
     const t = tip();
@@ -20,7 +23,9 @@ export function hint(node, text) {
     t.style.left = `${Math.max(4, Math.min(innerWidth - t.offsetWidth - 8, x + 12))}px`;
     t.style.top = `${top >= 4 ? top : below + 18}px`;
   }, hide = () => { tip().hidden = true; };
-  node.addEventListener('pointermove', (e) => show(e.clientX, e.clientY, e.clientY));
+  const write = text;
+  if (typeof write === 'function') node.addEventListener('pointermove', (e) => { text = write(e); if (text === null) hide(); else show(e.clientX, e.clientY, e.clientY); });
+  else node.addEventListener('pointermove', (e) => show(e.clientX, e.clientY, e.clientY));
   node.addEventListener('focus', () => { if (node.matches(':focus-visible')) { const r = node.getBoundingClientRect(); show(r.left, r.top, r.bottom - 10); } });
   for (const e of ['pointerleave', 'pointerdown', 'blur']) node.addEventListener(e, hide);
   return node;
@@ -68,8 +73,12 @@ export function histogramChart(values, name, cls, unit, median, { quantity, of }
 /**
  * Normal probability plot of all measurements, on the axis of their histogram, or log-normal with a logarithmic axis.
  * Null if they are too few or all equal.
+ *
+ * With `pick`, every point stands for one of the `values`, which are then sorted: `pick.left` has the values that do not
+ * count, drawn hollow on the axis and at its end if they lie beyond it, `pick.hover(rank, left)` is called with the point
+ * under the pointer, or null, and `pick.click(rank, left)` when it is clicked. `left` tells which of the two lists is meant.
  */
-export function normalChart(values, name, cls, unit, { mean, sd }, { quantity, of, log = false } = THICKNESS) {
+export function normalChart(values, name, cls, unit, { mean, sd }, { quantity, of, log = false, pick } = THICKNESS) {
   const points = normalPlot(values);
   if (!points.length) return null;
   const W = 420, H = 210, L = 44, R = 10, T = 14, B = 38;
@@ -90,13 +99,32 @@ export function normalChart(values, name, cls, unit, { mean, sd }, { quantity, o
   }
   points.forEach(({ value, p, z }, i) => {
     const top = i < points.length - 1 ? y((z + points[i + 1].z) / 2) : T, bottom = i ? y((z + points[i - 1].z) / 2) : H - B;
-    const mark = el('g', {}, el('circle', { class: `mark ${cls}`, cx: x(value), cy: y(z), r: 2.5 }), el('rect', { class: 'hit', x: L, y: top, width: W - L - R, height: bottom - top }));
+    const spot = el('circle', { class: `mark ${cls}`, cx: x(value), cy: y(z), r: 2.5 });
+    if (pick) { svg.append(spot); return; }
+    const mark = el('g', {}, spot, el('rect', { class: 'hit', x: L, y: top, width: W - L - R, height: bottom - top }));
     svg.append(hint(mark, `${fmt(p * 100)} % of the ${of}\nup to ${fmt(value)} ${unit}`));
   });
   const z0 = Math.max(-Z, (to(start) - middle) / spread), z1 = Math.min(Z, (to(end) - middle) / spread), left = x(from(middle)) > (L + W - R) / 2;
   svg.append(el('line', { class: 'normal', x1: x(from(middle + z0 * spread)), x2: x(from(middle + z1 * spread)), y1: y(z0), y2: y(z1) }),
     el('text', { x: left ? L + 6 : W - R - 4, y: left ? T + 12 : H - B - 8, 'text-anchor': left ? 'start' : 'end' }, log ? `line: log-normal, geometric mean ${fmt(g.mean)} ${unit}, geometric SD ${fmt(g.sd, 3)}` : 'line: normal, same mean and SD'),
     el('text', { x: (L + W - R) / 2, y: H - 4, 'text-anchor': 'middle' }, `${capital(quantity)} (${unit})`));
+  if (pick) {
+    const spots = points.map(({ value, rank, p, z }, i) => ({ rank, left: false, x: x(value), y: y(z), node: svg.querySelectorAll('.mark')[i], text: `${capital(quantity)} ${fmt(value)} ${unit}\n${fmt(p * 100)} % of the ${of} are up to this size\nClick to leave it out` }));
+    pick.left.forEach((value, rank) => {
+      const at = Math.min(W - R, Math.max(L, x(value))), node = el('circle', { class: 'mark out', cx: at, cy: H - B, r: 3.5 });
+      svg.append(node); spots.push({ rank, left: true, x: at, y: H - B, node, text: `${capital(quantity)} ${fmt(value)} ${unit}\nLeft out by hand\nClick to count it again` });
+    });
+    let on = null;
+    const set = (s) => { if (s === on) return; on?.node.classList.remove('on'); s?.node.classList.add('on'); on = s; svg.classList.toggle('pick', !!s); if (s) pick.hover(s.rank, s.left); else pick.hover(null); };
+    /** The point closest to the pointer, if it is close enough. */
+    const under = (e) => {
+      const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse()), away = spots.map((s) => Math.hypot(s.x - q.x, s.y - q.y)), i = away.indexOf(Math.min(...away));
+      return away[i] <= 8 ? spots[i] : null;
+    };
+    hint(svg, (e) => { set(under(e)); return on && on.text; });
+    svg.addEventListener('pointerleave', () => set(null));
+    svg.addEventListener('click', (e) => { const s = under(e); if (s) { set(null); pick.click(s.rank, s.left); } });
+  }
   return el('figure', {}, el('figcaption', {}, `${name}: ${kind} probability plot`), svg);
 }
 

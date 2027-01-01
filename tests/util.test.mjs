@@ -66,6 +66,7 @@ test('normal probability plot is straight for normal values and keeps the tails'
   for (const p of pts) assert.ok(Math.abs(p.value - (10 + 2 * p.z)) < 1e-9);
   assert.deepEqual(pts.slice(0, 5).map((p) => p.value), sorted.slice(0, 5));
   assert.equal(pts.at(-1).value, sorted.at(-1));
+  for (const p of pts) assert.equal(p.value, sorted[p.rank]);
   assert.equal(normalPlot([3, 1, 2]).length, 3);
   assert.deepEqual([normalPlot([]), normalPlot([1, 2]), normalPlot([5, 5, 5])], [[], [], []]);
 });
