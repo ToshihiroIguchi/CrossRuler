@@ -102,14 +102,14 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   }
   function up(p, e) {
     const d = S.dims, t = d.pending;
-    if (d.grabbed) { d.grabbed = null; show(); return true; }
+    if (d.grabbed) { const { moved, line } = d.grabbed; d.grabbed = null; if (p && line && !moved) click(p, true); show(); return true; }
     if (!(S.tool in KINDS)) return false;
     if (!t) return true;
     if (p === null) { t.at = null; if (t.begun) { drop(t); t.begun = false; } if (t.points.length === 1) d.pending = null; view.render(); return true; } // a second finger came down
     t.begun = false;
     const last = t.raw.at(-1), q = aim(p, t, t.points.length, t.points.at(-1), e), { // compared where it was set, not where the edge is
       open, points } = KINDS[t.kind];
-    if (reach(t, p, last) * view.k <= SAME || (t.kind === 'area' && enough(t) && near(p, t.points[0]))) { if (open && enough(t)) finish(); return true; }
+    if (reach(t, KINDS[t.kind].across === undefined ? p : q.raw, last) * view.k <= SAME || (t.kind === 'area' && enough(t) && near(p, t.points[0]))) { if (open && enough(t)) finish(); return true; }
     add(t, q);
     if (!open && t.points.length === points) finish(); else view.render();
     return true;
@@ -141,21 +141,24 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   function grab(p) {
     const m = shown() && selected();
     if (!m) return false;
-    let i = m.points.findIndex((q) => near(p, q, HANDLE)), q = m.points[i];
-    if (i < 0 && KINDS[m.kind].across !== undefined) { // a line can be held anywhere; its point comes along to the pointer
-      const far = m.points.map((a) => reach(m, p, a)), least = Math.min(...far);
-      if (least * view.k <= LINE) { i = far.indexOf(least); q = KINDS[m.kind].across ? [p[0], m.points[i][1]] : [m.points[i][0], p[1]]; }
+    const { across } = KINDS[m.kind];
+    let i = m.points.findIndex((a) => near(p, a, HANDLE)), line = false;
+    if (across !== undefined) { // the closer line, which can be held anywhere
+      const far = m.points.map((a) => reach(m, p, a)), least = Math.min(...far), j = far.indexOf(least);
+      if (least * view.k <= LINE) { i = j; line = !near(p, m.points[i], HANDLE); }
     }
     if (i < 0) return false;
+    const q = !line ? m.points[i] : across ? [p[0], m.points[i][1]] : [m.points[i][0], p[1]]; // the point of a line comes along to the pointer
     S.dims.point = i;
-    S.dims.grabbed = { m, i, from: p, offset: [q[0] - p[0], q[1] - p[1]], moved: false };
+    S.dims.grabbed = { m, i, line, from: p, offset: [q[0] - p[0], q[1] - p[1]], moved: false };
     view.render();
     return true;
   }
-  /** Select the measurement at a point of the image, or none. */
-  function click(p) {
+  /** Select the measurement at a point of the image, or none. With `other`, one that is not selected yet comes first. */
+  function click(p, other = false) {
     if (!shown()) return;
-    const size = pixelSize(), [m, away] = S.dims.list.map((x) => [x, distanceTo(x, p, size, S.img) * view.k]).reduce((a, b) => (b[1] < a[1] ? b : a), [null, LINE]);
+    const size = pixelSize(), hits = S.dims.list.map((x) => [x, distanceTo(x, p, size, S.img) * view.k]), others = other ? hits.filter(([x, far]) => x !== selected() && far < LINE) : [];
+    const [m, away] = (others.length ? others : hits).reduce((a, b) => (b[1] < a[1] ? b : a), [null, LINE]);
     if (!m || away >= LINE) { select(null); return; }
     const far = m.points.map((q) => reach(m, p, q));
     select(m.id, far.indexOf(Math.min(...far)));
