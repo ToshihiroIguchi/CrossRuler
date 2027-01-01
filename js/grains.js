@@ -1,6 +1,6 @@
 // Sizes of densely packed grains and of separate particles: finding the outlines, correcting them, the results beside and below the image, and output.
-import { BACKGROUND, GRAIN, LETTERING, PORE } from './core/grains.js';
-import { equivalentDiameter, joinRegions, measureRegions, outlineOf, outlinesOf, splitRegion } from './core/grain-edit.js';
+import { BACKGROUND, EXCLUDED, GRAIN, LETTERING, PORE } from './core/grains.js';
+import { boxInLabels, equivalentDiameter, joinRegions, measureAround, outlineOf, outlinesOf, splitRegion } from './core/grain-edit.js';
 import { areaWeighted, geometric, sizePercentiles, summarize } from './core/stats.js';
 import { distributionCharts, el, fmt } from './charts.js';
 import { csv, download } from './export.js';
@@ -8,12 +8,15 @@ import { readNote, regionText } from './core/report.js';
 import { dot, legend, table } from './report.js';
 
 const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const OUTLINE = '#ff5a1f', TOOLS = ['join', 'split', 'omit'];
-const FILL = { pore: [40, 110, 255, 130], lettering: [60, 200, 90, 130], cut: [0, 0, 0, 110], omitted: [0, 0, 0, 190] };
+const OUTLINE = '#ff5a1f', TOOLS = ['join', 'split', 'omit', 'exclude'];
+const FILL = { pore: [40, 110, 255, 130], lettering: [60, 200, 90, 130], excluded: [136, 136, 136, 170], cut: [0, 0, 0, 110], omitted: [0, 0, 0, 190] };
 const UNSURE = { packed: 0.82, separate: 0.75 }; // clarity below which outlines were often wrong in the images used for development
 const NOUN = { packed: 'grain', separate: 'particle' };
 
-/** The state is kept in `S.grains`, null until grains were found, so that it goes with its image. */
+/**
+ * The state is kept in `S.grains`, null until grains were found, so that it goes with its image. `labels` and `kind` are the outlines
+ * without the areas excluded by hand; these are rectangles of the image in `excluded`. `shown` is what results from both.
+ */
 export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, base, tick, token }) {
   let hover = -1, form = 'packed', marked = null; // the one whose point in the plot is under the pointer, as { labels, path, at, r }
   const scale = (g) => [g.roi.w / g.w, g.roi.h / g.h];
@@ -21,21 +24,22 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
   function regionAt(p) {
     const g = S.grains; if (!g || !p) return -1;
     const [x, y] = toLabels(g, p).map(Math.round);
-    return x < 0 || y < 0 || x >= g.w || y >= g.h ? -1 : g.labels[y * g.w + x];
+    return x < 0 || y < 0 || x >= g.w || y >= g.h ? -1 : g.shown.labels[y * g.w + x];
   }
 
   /** Measure and draw anew after a change of the outlines. */
   function update() {
     const g = S.grains;
-    g.regions = measureRegions(g.labels, g.w, g.h, g.kind);
-    g.path = new Path2D(); const o = outlinesOf(g.labels, g.w, g.h);
+    const { regions, ...shown } = measureAround(g, g.w, g.h, g.excluded.map((b) => boxInLabels(b, g.roi, g.w, g.h)).filter(Boolean));
+    Object.assign(g, { regions, shown }); hover = -1;
+    g.path = new Path2D(); const o = outlinesOf(shown.labels, g.w, g.h);
     for (let i = 0; i < o.length; i += 4) { g.path.moveTo(o[i], o[i + 1]); g.path.lineTo(o[i + 2], o[i + 3]); }
     paint();
   }
   function paint() {
-    const g = S.grains, colour = new Array(g.kind.length).fill(null), c = new OffscreenCanvas(g.w, g.h), t = c.getContext('2d'), d = t.createImageData(g.w, g.h);
-    for (const r of g.regions) colour[r.id] = r.kind === PORE ? FILL.pore : r.kind === LETTERING ? FILL.lettering : g.omitted.has(r.id) ? FILL.omitted : r.cut ? FILL.cut : null;
-    g.labels.forEach((l, i) => { if (colour[l]) d.data.set(colour[l], 4 * i); });
+    const g = S.grains, colour = new Array(g.shown.kind.length).fill(null), c = new OffscreenCanvas(g.w, g.h), t = c.getContext('2d'), d = t.createImageData(g.w, g.h);
+    for (const r of g.regions) colour[r.id] = r.kind === PORE ? FILL.pore : r.kind === LETTERING ? FILL.lettering : r.kind === EXCLUDED ? FILL.excluded : g.omitted.has(r.id) ? FILL.omitted : r.cut ? FILL.cut : null;
+    g.shown.labels.forEach((l, i) => { if (colour[l]) d.data.set(colour[l], 4 * i); });
     t.putImageData(d, 0, 0); g.fill = c;
   }
 
@@ -46,30 +50,50 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     try {
       const r = await ask('grains', { roi, form: wanted }, (v) => { bar.firstElementChild.value = v; bar.lastElementChild.textContent = `${Math.round(100 * v)} %`; });
       if (now !== token()) return;
-      S.grains = { roi, form: wanted, w: r.w, h: r.h, labels: r.labels, kind: r.kind, clarity: r.clarity, omitted: new Set(), undo: [], edits: 0 };
+      S.grains = { roi, form: wanted, w: r.w, h: r.h, labels: r.labels, kind: r.kind, clarity: r.clarity, omitted: new Set(), excluded: S.grains?.excluded ?? [], undo: [], edits: 0 }; // what is excluded belongs to the image and stays
       update(); show();
     } catch (e) { fail(e); } finally { setBusy(false); bar.hidden = true; }
   }
 
   // ---------- correcting ----------
-  function change(edit) {
-    const g = S.grains, before = { at: tick(), labels: g.labels, kind: g.kind, omitted: new Set(g.omitted) };
+  /** `edit` returns whether it changed anything. Excluded areas are not counted as corrections. */
+  function change(edit, correction = 1) {
+    const g = S.grains, before = { at: tick(), labels: g.labels, kind: g.kind, omitted: new Set(g.omitted), excluded: g.excluded, edits: g.edits };
     if (!edit(g)) return;
     g.undo.push(before); if (g.undo.length > 20) g.undo.shift();
-    g.edits++; update(); show();
+    g.edits += correction; update(); show();
   }
   const toggle = (id) => change((g) => { if (!g.omitted.delete(id)) g.omitted.add(id); return true; });
   function undo() {
     const g = S.grains; if (!g?.undo.length) return;
-    const { labels, kind, omitted } = g.undo.pop();
-    Object.assign(g, { labels, kind, omitted }); g.edits--; update(); show();
+    const { labels, kind, omitted, excluded, edits } = g.undo.pop();
+    Object.assign(g, { labels, kind, omitted, excluded, edits }); update(); show();
+  }
+  /** The rectangle of whole pixels between two points, inside the image. */
+  function boxOf(a, b) {
+    const [x0, x1] = [a[0], b[0]].sort((p, q) => p - q), [y0, y1] = [a[1], b[1]].sort((p, q) => p - q), whole = (v, most) => Math.min(most, Math.max(0, Math.round(v + 0.5)));
+    const x = whole(x0, S.img.w), y = whole(y0, S.img.h);
+    return { x, y, w: whole(x1, S.img.w) - x, h: whole(y1, S.img.h) - y };
+  }
+  /** A drag excludes a rectangle, a click takes away the last one drawn there. */
+  function excludeArea(a, b) {
+    const g = S.grains;
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) * view.k < 4) {
+      const i = g.excluded.findLastIndex((r) => b[0] >= r.x - 0.5 && b[0] < r.x + r.w - 0.5 && b[1] >= r.y - 0.5 && b[1] < r.y + r.h - 0.5);
+      if (i >= 0) change(() => { g.excluded = g.excluded.toSpliced(i, 1); return true; }, 0);
+      return;
+    }
+    const box = boxOf(a, b);
+    if (box.w < 1 || box.h < 1) return;
+    if (boxInLabels(box, g.roi, g.w, g.h)) change(() => { g.excluded = [...g.excluded, box]; return true; }, 0); else $('status').textContent = 'That is outside the region.';
   }
   /** A click or a drag from a to b with one of the tools. Returns whether it was used here. */
   function drag(a, b) {
     if (!TOOLS.includes(S.tool)) return false;
     if (!S.grains || !b) return true;
-    const from = regionAt(a), to = regionAt(b), middle = regionAt([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), { kind } = S.grains;
-    if ((S.tool === 'split' ? [middle] : [from, to]).some((id) => kind[id] === BACKGROUND)) { $('status').textContent = 'That is background.'; return true; }
+    if (S.tool === 'exclude') { excludeArea(a, b); return true; }
+    const from = regionAt(a), to = regionAt(b), middle = regionAt([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), { kind } = S.grains.shown, hit = (k) => (S.tool === 'split' ? [middle] : [from, to]).some((id) => kind[id] === k);
+    if (hit(BACKGROUND) || hit(EXCLUDED)) { $('status').textContent = hit(EXCLUDED) ? 'That is an excluded area.' : 'That is background.'; return true; }
     if (S.tool === 'omit' && to >= 0) toggle(to);
     if (S.tool === 'join' && from >= 0 && to >= 0 && from !== to) change((g) => { Object.assign(g, joinRegions(g, from, to)); g.omitted.delete(to); return true; });
     if (S.tool === 'split') change((g) => { const s = splitRegion(g, g.w, g.h, toLabels(g, a), toLabels(g, b)); if (s) Object.assign(g, s); return !!s; });
@@ -90,16 +114,20 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       ctx.imageSmoothingEnabled = false;
       if (all || $('showFill').checked) ctx.drawImage(g.fill, -0.5, -0.5);
       if (all || $('showOutlines').checked) { ctx.lineWidth = 1.5 * px / Math.sqrt(fx * fy); ctx.strokeStyle = OUTLINE; ctx.stroke(g.path); }
-      if (!plain && marked?.labels === g.labels) {
+      if (!plain && marked?.labels === g.shown.labels) {
         const fine = px / Math.sqrt(fx * fy);
         for (const [width, colour] of [[6, '#000c'], [3, '#ffd34d']]) { ctx.lineWidth = width * fine; ctx.strokeStyle = colour; ctx.stroke(marked.path); }
       }
       ctx.restore();
-      if (!plain && marked?.labels === g.labels) { // a ring, so that small ones are found too
+      if (all || $('showFill').checked || (!plain && S.tool === 'exclude')) for (const b of g.excluded) {
+        for (const [width, colour] of [[3, '#000a'], [1.5, '#fff']]) { ctx.lineWidth = width * px; ctx.strokeStyle = colour; ctx.strokeRect(b.x - 0.5, b.y - 0.5, b.w, b.h); }
+      }
+      if (!plain && marked?.labels === g.shown.labels) { // a ring, so that small ones are found too
         for (const [width, colour] of [[4, '#000a'], [2, '#ffd34d']]) { ctx.beginPath(); ctx.arc(...marked.at, marked.r + 12 * px, 0, 7); ctx.lineWidth = width * px; ctx.strokeStyle = colour; ctx.stroke(); }
       }
     }
     if (S.drag && (S.tool === 'join' || S.tool === 'split')) { ctx.beginPath(); ctx.moveTo(...S.drag.a); ctx.lineTo(...S.drag.b); ctx.lineWidth = 2 * px; ctx.strokeStyle = '#ffd34d'; ctx.stroke(); }
+    if (S.drag && S.tool === 'exclude') { const { a, b } = S.drag; ctx.setLineDash([6 * px, 4 * px]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * px; ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])); ctx.setLineDash([]); }
   }
 
   // ---------- results ----------
@@ -107,17 +135,17 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     const g = S.grains, p = pixelSize(), [fx, fy] = scale(g), unit = p.unit, area = fx * fy * p.sx * p.sy;
     const grains = g.regions.filter((r) => r.kind === GRAIN).map((r) => ({ ...r, area: r.area * area, diameter: equivalentDiameter(r.area * area), used: !r.cut && !g.omitted.has(r.id) }));
     const used = grains.filter((r) => r.used), of = (k) => g.regions.reduce((s, r) => s + (r.kind === k ? r.area : 0), 0);
-    return { grains, used, unit, stats: summarize(used.map((r) => r.diameter)), byArea: areaWeighted(used.map((r) => r.diameter)), percentiles: sizePercentiles(used.map((r) => r.diameter)), porosity: of(PORE) / (of(PORE) + of(GRAIN) || 1), cover: of(GRAIN) / (of(GRAIN) + of(BACKGROUND) || 1) };
+    return { grains, used, unit, stats: summarize(used.map((r) => r.diameter)), byArea: areaWeighted(used.map((r) => r.diameter)), percentiles: sizePercentiles(used.map((r) => r.diameter)), porosity: of(PORE) / (of(PORE) + of(GRAIN) || 1), cover: of(GRAIN) / (of(GRAIN) + of(BACKGROUND) || 1), excluded: of(EXCLUDED) / (g.w * g.h) };
   }
   /** Show in the image which grain a point of the plot stands for. */
   function mark(r) {
     const g = S.grains;
     if (!r) marked = null;
     else {
-      const o = outlineOf(g.labels, g.w, g.h, r.id), path = new Path2D(), [fx, fy] = scale(g), at = [g.roi.x + (r.x + 0.5) * fx - 0.5, g.roi.y + (r.y + 0.5) * fy - 0.5];
+      const o = outlineOf(g.shown.labels, g.w, g.h, r.id), path = new Path2D(), [fx, fy] = scale(g), at = [g.roi.x + (r.x + 0.5) * fx - 0.5, g.roi.y + (r.y + 0.5) * fy - 0.5];
       let far = 0;
       for (let i = 0; i < o.length; i += 4) { path.moveTo(o[i], o[i + 1]); path.lineTo(o[i + 2], o[i + 3]); far = Math.max(far, Math.hypot((o[i] - r.x) * fx, (o[i + 1] - r.y) * fy)); }
-      marked = { labels: g.labels, path, at, r: far };
+      marked = { labels: g.shown.labels, path, at, r: far };
     }
     view.render();
   }
@@ -126,13 +154,16 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     const of = (rank, out) => (rank === null ? null : (out ? left : used)[rank]);
     return { left: left.map((r) => r.diameter), hover: (rank, out) => mark(of(rank, out)), click: (rank, out) => toggle(of(rank, out).id) };
   }
+  const cutBy = (g) => `by the edge of the region${g.excluded.length ? ', by lettering or by an excluded area' : ' or by lettering'}`;
+  /** Excluded areas that lie in the region at least in part. */
+  const areasIn = (g) => g.excluded.filter((b) => boxInLabels(b, g.roi, g.w, g.h)).length;
   const moved = (g) => JSON.stringify(g.roi) !== JSON.stringify(S.roi);
   function show() {
     const g = S.grains;
     $('grainResult').hidden = $('grainEdit').hidden = $('grainLayers').hidden = $('grainPanels').hidden = !g;
     $('grainNote').textContent = g ? '' : `No results yet. Press Find ${NOUN[form]}s.`;
     if (g) {
-      const p = pixelSize(), [fx, fy] = scale(g), { grains, used, unit, stats, byArea, percentiles: [[d10, , d90]], porosity, cover } = results(), noun = NOUN[g.form], cut = grains.filter((r) => r.cut).length, left = grains.length - used.length - cut;
+      const p = pixelSize(), [fx, fy] = scale(g), { grains, used, unit, stats, byArea, percentiles: [[d10, , d90]], porosity, cover, excluded } = results(), noun = NOUN[g.form], cut = grains.filter((r) => r.cut).length, left = grains.length - used.length - cut;
       const card = (name, value, note) => el('div', { class: 'card' }, el('span', {}, name), el('b', { translate: 'no' }, value), el('span', { class: 'hint' }, note));
       $('grainCards').replaceChildren(
         card(`${g.form === 'packed' ? 'Grain' : 'Particle'} diameter`, used.length ? `${fmt(stats.mean)} ± ${fmt(stats.sd, 3)} ${unit}` : '–', `Mean ± SD of ${many(used.length, noun)}`),
@@ -148,8 +179,9 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       if (!grains.length) notes.push(`⚠ No ${noun}s were found.`);
       if (g.form === 'separate' && used.length && stats.median / Math.sqrt(p.sx * p.sy * fx * fy) < 20) notes.push('⚠ The particles are only a few pixels wide, so their size is uncertain by one or two pixels. A higher magnification helps.');
       else if (used.length < 50) notes.push(`⚠ Only ${many(used.length, `whole ${noun}`)}. Mean and distribution are uncertain; measure a larger area if you can.`);
-      if (cut) notes.push(`Not counted: ${many(cut, noun)} cut by the edge of the region or by lettering.`);
+      if (cut) notes.push(`Not counted: ${many(cut, noun)} cut ${cutBy(g)}.`);
       if (left) notes.push(`Left out by hand: ${many(left, noun)}.`);
+      if (areasIn(g)) notes.push(`Excluded by hand: ${many(areasIn(g), 'area')}, ${(100 * excluded).toFixed(1)} % of the region.`);
       if (porosity > 0.001) notes.push(`Pores cover ${(100 * porosity).toFixed(1)} % of the area.`);
       if (g.form === 'separate' && grains.length) notes.push(`Particles cover ${(100 * cover).toFixed(1)} % of the area.`);
       if (g.edits > 0) notes.push(`${many(g.edits, 'correction')} by hand.`);
@@ -159,6 +191,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       marked = null;
       $('grainChart').replaceChildren(...(used.length ? [distributionCharts(sorted.map((r) => r.diameter), g.form === 'packed' ? 'Grains' : 'Particles', 'fa', unit, stats, { quantity: 'diameter', of: `${noun}s`, log: true, pick: linked(sorted, omitted) })] : []));
       $('grainPores').hidden = g.form !== 'packed';
+      $('grainExcluded').hidden = !areasIn(g);
       $('grainUndo').disabled = !g.undo.length;
     }
     view.render();
@@ -171,7 +204,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     const r = id >= 0 && g.regions.find((x) => x.id === id);
     if (!r) { $('status').textContent = ''; return; }
     const { grains, unit } = results(), grain = grains.find((x) => x.id === id);
-    $('status').textContent = grain ? `Diameter ${fmt(grain.diameter)} ${unit}${r.cut ? ', cut and not counted' : g.omitted.has(id) ? ', left out' : ''}` : r.kind === PORE ? 'Pore' : r.kind === BACKGROUND ? 'Background' : 'Lettering or margin';
+    $('status').textContent = grain ? `Diameter ${fmt(grain.diameter)} ${unit}${r.cut ? ', cut and not counted' : g.omitted.has(id) ? ', left out' : ''}` : r.kind === PORE ? 'Pore' : r.kind === BACKGROUND ? 'Background' : r.kind === EXCLUDED ? 'Excluded area' : 'Lettering or margin';
   }
 
   function setForm(f) {
@@ -204,7 +237,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     const g = S.grains;
     if (!g) throw new Error(`There is nothing to report yet. Press Find ${NOUN[form]}s first.`);
     if (moved(g) || g.form !== form) throw new Error(`The region or the kind of image changed. Press Find ${NOUN[form]}s again before you make a report.`);
-    const { grains, used, unit, stats: s, byArea, percentiles, porosity, cover } = results(), noun = NOUN[g.form], packed = g.form === 'packed', geo = geometric(used.map((r) => r.diameter));
+    const { grains, used, unit, stats: s, byArea, percentiles, porosity, cover, excluded } = results(), noun = NOUN[g.form], packed = g.form === 'packed', geo = geometric(used.map((r) => r.diameter));
     return {
       title: packed ? 'Grain size report' : 'Particle size report', kind: `${noun}s`, notes: g.notes,
       results: [table([`Diameter (${unit})`, 'Mean', 'SD', 'CV', 'Geometric mean', 'Geometric SD', 'Area-weighted mean', 'Min', '5 %', 'Median', '95 %', 'Max'],
@@ -213,10 +246,10 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       table(['Found', 'Counted', 'Cut', 'Left out by hand', packed ? 'Pores, share of the area' : 'Particles, share of the area'],
         [[grains.length, used.length, grains.filter((r) => r.cut).length, grains.filter((r) => !r.cut && !r.used).length, `${(100 * (packed ? porosity : cover)).toFixed(1)} %`]])],
       paint: (ctx, px) => draw(ctx, 0.7 * px, true, true),
-      key: legend('Dimmed: not counted', ...(packed ? [dot('pore', 'Pores')] : []), dot('lettering', 'Lettering and margins')),
+      key: legend('Dimmed: not counted', ...(packed ? [dot('pore', 'Pores')] : []), dot('lettering', 'Lettering and margins'), ...(areasIn(g) ? [dot('x', 'Excluded by hand')] : [])),
       more: used.length ? [['Distribution', distributionCharts(used.map((r) => r.diameter), packed ? 'Grains' : 'Particles', 'fa', unit, s, { quantity: 'diameter', of: `${noun}s`, log: true })]] : [],
-      settings: [['Kind of image', packed ? 'densely packed grains' : 'separate particles'], ['Region', regionText(g.roi, S.img.w, S.img.h)], ['Outlines', `found automatically${g.edits > 0 ? `, then ${many(g.edits, 'correction')} by hand` : ''}`]],
-      terms: [['Diameter', 'of the circle with the same area, in the plane of the image'], ['Not counted', `${noun}s cut by the edge of the region or by lettering, so large ones are slightly under-represented in small regions`],
+      settings: [['Kind of image', packed ? 'densely packed grains' : 'separate particles'], ['Region', regionText(g.roi, S.img.w, S.img.h)], ['Outlines', `found automatically${g.edits > 0 ? `, then ${many(g.edits, 'correction')} by hand` : ''}`], ...(areasIn(g) ? [['Excluded areas', `${areasIn(g)}, drawn by hand, ${(100 * excluded).toFixed(1)} % of the region`]] : [])],
+      terms: [['Diameter', 'of the circle with the same area, in the plane of the image'], ['Not counted', `${noun}s cut ${cutBy(g)}, so large ones are slightly under-represented in small regions`],
         ['Area-weighted mean', `mean diameter in which every ${noun} counts by its area; it is larger than the mean, and small false ${noun}s hardly change it`],
         ['D10, D50, D90, D100', `by number: diameter that 10, 50, 90 or 100 % of the ${noun}s do not exceed; by area: that up to which the ${noun}s cover this share of the area of all. D100 is the largest one alone`],
         ['Geometric SD', 'a factor: the standard deviation of the logarithms, converted back']],

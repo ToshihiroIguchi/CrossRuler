@@ -1,8 +1,12 @@
 // Sizes of outlined grains, and corrections of the outlines. Labels are region numbers, `kind` says what each region is.
-import { GRAIN, LETTERING } from './grains.js';
+import { EXCLUDED, GRAIN, LETTERING } from './grains.js';
+
+/** Kinds that hide what lies behind them. */
+const hides = (r) => r.kind === LETTERING || r.kind === EXCLUDED;
 
 /**
- * All regions with area, centre and whether they are cut: by the edge of the image or by lettering, so that their size is unknown.
+ * All regions with area, centre and whether they are cut: by the edge of the image, by lettering or by an excluded area, so that
+ * their size is unknown. What is said of lettering here holds for excluded areas too.
  * Lettering beside a region that is small compared with it can hide little of it (often it is only debris) and does not cut it,
  * unless it reaches the edge and adjoins the region along more than a quarter of its diameter: a margin is narrow, but the grain
  * goes on behind it.
@@ -16,12 +20,38 @@ export function measureRegions(labels, w, h, kind) {
     if (!x || !y || x === w - 1 || y === h - 1) r.cut = true;
     for (const j of [x < w - 1 ? i + 1 : i, y < h - 1 ? i + w : i]) {
       const s = out[labels[j]];
-      if (r.kind === LETTERING && s !== r) touch(s, r); else if (s.kind === LETTERING && s !== r) touch(r, s);
+      if (s === r || (hides(s) && hides(r) && (s.kind === EXCLUDED || r.kind === EXCLUDED))) continue;
+      if (hides(r)) touch(s, r); else if (hides(s)) touch(r, s);
     }
   }
   beside.forEach((letters, r) => { let hidden = 0, margin = 0; letters.forEach((length, l) => { hidden += l.area; if (l.cut) margin += length; }); if (hidden > 0.1 * r.area || margin > 0.25 * equivalentDiameter(r.area)) r.cut = true; });
   for (const r of out) if (r.area) { r.x /= r.area; r.y /= r.area; }
   return out.filter((r) => r.area);
+}
+
+/**
+ * The pixels of a label image that a rectangle { x, y, w, h } of the image touches, as [x0, y0, x1, y1] without the last ones.
+ * The label image has w x h pixels and covers the part `roi` of the image. Null if the rectangle lies beside it.
+ */
+export function boxInLabels(box, roi, w, h) {
+  const fx = roi.w / w, fy = roi.h / h, low = (v) => Math.max(0, Math.floor(v + 1e-9)), high = (v, most) => Math.min(most, Math.ceil(v - 1e-9));
+  const x0 = low((box.x - roi.x) / fx), y0 = low((box.y - roi.y) / fy), x1 = high((box.x + box.w - roi.x) / fx, w), y1 = high((box.y + box.h - roi.y) / fy, h);
+  return x0 < x1 && y0 < y1 ? [x0, y0, x1, y1] : null;
+}
+
+/**
+ * Lay excluded areas, boxes as from `boxInLabels`, over the outlines and measure what is left. Boxes that overlap or touch are one area.
+ * The outlines given are not changed; without boxes they are returned as they are.
+ * An area never makes a cut region count: where it hides the edge of the image or a part of the lettering, the region stays cut.
+ */
+export function measureAround({ labels, kind }, w, h, boxes) {
+  const regions = measureRegions(labels, w, h, kind);
+  if (!boxes.length) return { labels, kind, regions };
+  const area = boxes.map((_, i) => i), meet = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+  boxes.forEach((a, i) => { for (let j = 0; j < i; j++) if (area[j] !== area[i] && meet(a, boxes[j])) { const from = area[j]; area.forEach((v, k) => { if (v === from) area[k] = area[i]; }); } });
+  const out = Int32Array.from(labels), kinds = [...kind, ...boxes.map(() => EXCLUDED)], cut = new Set(regions.filter((r) => r.cut).map((r) => r.id));
+  boxes.forEach(([x0, y0, x1, y1], i) => { for (let y = y0; y < y1; y++) out.fill(kind.length + area[i], y * w + x0, y * w + x1); });
+  return { labels: out, kind: kinds, regions: measureRegions(out, w, h, kinds).map((r) => ({ ...r, cut: r.cut || cut.has(r.id) })) };
 }
 
 /** Diameter of the circle with the same area. */

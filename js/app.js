@@ -350,7 +350,7 @@ const HELP = {
   distance: 'Click two points, or drag.', perpendicular: 'Drag along a line or click two points of it, then click the point to measure.', horizontals: 'Click where each of the two horizontal lines goes, or drag from one to the other.', verticals: 'Click where each of the two vertical lines goes, or drag from one to the other.',
   path: 'Click along the path. Double-click or press Enter to finish.',
   angle: 'Click a point on one line, the corner, then a point on the other line.', circle: 'Click three points on the circle.',
-  ellipse: 'Click the two ends of the longest diameter, then the two ends of the shortest one, or drag along each.', join: 'Drag from one grain or particle into the next to make them one.', split: 'Drag a line across a grain or particle to cut it in two.', omit: 'Click grains or particles to leave them out, or to count them again.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
+  ellipse: 'Click the two ends of the longest diameter, then the two ends of the shortest one, or drag along each.', join: 'Drag from one grain or particle into the next to make them one.', split: 'Drag a line across a grain or particle to cut it in two.', omit: 'Click grains or particles to leave them out, or to count them again.', exclude: 'Drag a rectangle around lettering, a scale bar or dirt. Click one to take it away.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
 };
 function setTool(t) {
   if (t !== S.tool) { dims.leave(); areas.leave(); }
@@ -402,7 +402,7 @@ const view = new Viewer($('view'), {
     if (dims.move(p, e) || areas.move(p)) return;
     if (!S.drag) return;
     if (isBrush()) { stamp(S.drag.b, p); S.drag.b = p; } else {
-      S.drag.b = e.shiftKey && S.tool !== 'roi' ? (Math.abs(p[0] - S.drag.a[0]) > Math.abs(p[1] - S.drag.a[1]) ? [p[0], S.drag.a[1]] : [S.drag.a[0], p[1]]) : p;
+      S.drag.b = e.shiftKey && !['roi', 'exclude'].includes(S.tool) ? (Math.abs(p[0] - S.drag.a[0]) > Math.abs(p[1] - S.drag.a[1]) ? [p[0], S.drag.a[1]] : [S.drag.a[0], p[1]]) : p;
     }
     view.render();
   },
@@ -458,7 +458,7 @@ for (const id of ['showLines', 'showGaps', 'showClasses', 'showStrokes']) $(id).
 
 const KEYS = {
   layers: { a: 'A', b: 'B', x: 'ignore', e: 'erase', r: 'roi' },
-  grains: { r: 'roi', j: 'join', x: 'split', o: 'omit' },
+  grains: { r: 'roi', j: 'join', x: 'split', o: 'omit', e: 'exclude' },
   areas: { r: 'roi', b: 'areaBrush', o: 'areaOutline', e: 'areaErase' },
   dims: { d: 'distance', p: 'perpendicular', h: 'horizontals', v: 'verticals', l: 'path', a: 'angle', o: 'circle', e: 'ellipse', g: 'area' },
 };

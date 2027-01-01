@@ -136,6 +136,7 @@
         <button data-tool="join" title="Drag from one into the next (J)">Join</button>
         <button data-tool="split" title="Drag a line across one (X)">Split</button>
         <button data-tool="omit" title="Click one (O)">Leave out</button>
+        <button data-tool="exclude" title="Drag a rectangle around lettering, a scale bar or dirt; click one to take it away (E)">Exclude area</button>
         <button id="grainUndo" disabled>Undo</button>
       </div>
     </section>
@@ -278,7 +279,7 @@
           <div id="grainCards"></div>
           <div class="row"><button id="grainCopy">Copy as table</button><button id="grainCsv">CSV</button><button id="grainPng">Annotated PNG</button></div>
           <ul id="grainWarnings" class="info"></ul>
-          <p class="hint">Dimmed: not counted. <span id="grainPores"><i class="dot pore"></i>Pores</span> <i class="dot lettering"></i>Lettering and margins</p>
+          <p class="hint">Dimmed: not counted. <span id="grainPores"><i class="dot pore"></i>Pores</span> <i class="dot lettering"></i>Lettering and margins <span id="grainExcluded" hidden><i class="dot x"></i>Excluded by hand</span></p>
         </div>
       </div>
       <div class="area-only">
@@ -347,9 +348,9 @@
   <ol>
     <li><b>Region.</b> The yellow frame should contain grains or particles only, without margins or an information bar.</li>
     <li><b>Find the outlines.</b> Choose <i>Densely packed</i> if grains fill the image, or <i>Separate particles</i> if they lie on a background; these may touch or overlap. The outlines are found automatically. Compare them with the image before you use the numbers, above all if the page warns of low reliability. Point at a grain or particle to see its size.</li>
-    <li><b>Correct, if needed.</b> <i>Join</i>: drag from one into the next. <i>Split</i>: drag a line across one. <i>Leave out</i>: click one, and again to count it. Corrections are not kept in a project file.</li>
+    <li><b>Correct, if needed.</b> <i>Join</i>: drag from one into the next. <i>Split</i>: drag a line across one. <i>Leave out</i>: click one, and again to count it. <i>Exclude area</i>: drag a rectangle around lettering, a scale bar or dirt that was not recognised; click it to take it away. What is inside counts neither as grain nor as pore. Corrections are not kept in a project file.</li>
   </ol>
-  <p>The diameter is that of a circle with the same area. In the area-weighted mean every grain counts by its area: it is larger than the mean, but small false grains hardly change it. D10, D50 and D90 in the summary are by number; <i>Copy as table</i> and the report also have them by area, and D100, the largest diameter. Grains and particles cut by the edge of the region or by lettering are dimmed and not counted; pores are blue. Of particles that overlap, only the visible part is measured. In the probability plot, sizes with a log-normal distribution lie on the line.</p>
+  <p>The diameter is that of a circle with the same area. In the area-weighted mean every grain counts by its area: it is larger than the mean, but small false grains hardly change it. D10, D50 and D90 in the summary are by number; <i>Copy as table</i> and the report also have them by area, and D100, the largest diameter. Grains and particles cut by the edge of the region, by lettering or by an excluded area are dimmed and not counted; pores are blue. Of particles that overlap, only the visible part is measured. In the probability plot, sizes with a log-normal distribution lie on the line.</p>
   <p>Every point of the probability plot stands for one grain or particle. Point at it to see that one framed in yellow in the image, and click it to leave it out. What was left out stays on the axis as a hollow circle; click that to count it again. Many grains share the plot, so not every one has a point; <i>Leave out</i> in the image reaches all of them. Leave out only what the image shows to be wrong, not whatever lies off the line.</p>
   <h3>Areas</h3>
   <ol>
@@ -385,7 +386,7 @@
     <dt translate="no">A, B, X, E</dt><dd>Paint A, paint B, exclude, erase</dd>
     <dt translate="no">[ ]</dt><dd>Brush size</dd>
     <dt translate="no">S, R, C</dt><dd>Scale line, region, caliper</dd>
-    <dt translate="no">J, X, O</dt><dd>Under <i>Grains</i>: join, split, leave out</dd>
+    <dt translate="no">J, X, O, E</dt><dd>Under <i>Grains</i>: join, split, leave out, exclude area</dd>
     <dt translate="no">1 to 8, X, B, O, E</dt><dd>Under <i>Areas</i>: choose a colour, leave out, brush, outline, erase</dd>
     <dt translate="no">D, P, H, V, L, A, O, E, G</dt><dd>Under <i>Dimensions</i>: distance, distance from a line, two horizontal lines, two vertical lines, path, angle, circle, ellipse, area</dd>
     <dt translate="no">N</dt><dd>Under <i>Dimensions</i>: snap to edges on or off</dd>

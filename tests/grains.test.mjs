@@ -5,8 +5,8 @@ import { compareGrains as compare, loadModel as load } from './grain-helpers.mjs
 import { makeGrains } from '../js/core/synthetic-grains.js';
 import { rng } from '../js/core/forest.js';
 import { blur } from '../js/core/image.js';
-import { GRAIN, LETTERING, PORE, cutAt, findGrainsSteps, joinSlivers, mergeOrder, outlineJob, pickLettering, setApart, sizesFor, watershed } from '../js/core/grains.js';
-import { joinRegions, measureRegions, outlineOf, outlinesOf, splitRegion } from '../js/core/grain-edit.js';
+import { EXCLUDED, GRAIN, LETTERING, PORE, cutAt, findGrainsSteps, joinSlivers, mergeOrder, outlineJob, pickLettering, setApart, sizesFor, watershed } from '../js/core/grains.js';
+import { boxInLabels, joinRegions, measureAround, measureRegions, outlineOf, outlinesOf, splitRegion } from '../js/core/grain-edit.js';
 import { networkTiles, resample } from '../js/core/network.js';
 import { findParticlesSteps } from '../js/core/particles.js';
 import { JOBS } from '../js/core/jobs.js';
@@ -124,6 +124,68 @@ test('lettering cuts a grain only if it can hide much of it', () => {
   assert.deepEqual(cut(), [true, false, false, true]);
   box(2, 22, 25, 2, 22);
   assert.deepEqual(cut(), [true, true, false, true]);
+});
+
+/** Three grains and a pore: rows of 60 pixels, a grain of 40 x 40 px at 10, 3 that reaches the upper edge in a narrow neck, the rest is grain 0. */
+function scene() {
+  const w = 60, h = 60, labels = new Int32Array(w * h), fill = (id, x0, y0, x1, y1) => { for (let y = y0; y < y1; y++) labels.fill(id, y * w + x0, y * w + x1); };
+  fill(1, 10, 3, 50, 43); fill(1, 25, 0, 31, 3); fill(2, 20, 20, 30, 30); fill(3, 52, 50, 58, 56);
+  return { w, h, labels, kind: [GRAIN, GRAIN, PORE, GRAIN], fill };
+}
+const find = (r, id) => r.regions.find((q) => q.id === id);
+
+test('an excluded area is neither grain nor pore, and the outlines below it are kept', () => {
+  const { w, h, labels, kind } = scene(), copy = labels.slice(), r = measureAround({ labels, kind }, w, h, [[20, 20, 30, 25], [50, 48, 60, 60]]);
+  assert.deepEqual([...labels], [...copy]);
+  assert.equal(find(r, 2).area, 50, 'half of the pore is left');
+  assert.equal(find(r, 3), undefined, 'a grain inside is gone');
+  const out = r.regions.filter((q) => q.kind === EXCLUDED);
+  assert.deepEqual(out.map((q) => q.area), [50, 120]);
+  assert.equal(r.regions.reduce((s, q) => s + q.area, 0), w * h);
+  assert.equal(r.kind[r.labels[22 * w + 22]], EXCLUDED);
+  const none = measureAround({ labels, kind }, w, h, []);
+  assert.ok(none.labels === labels && none.kind === kind);
+  assert.deepEqual(none.regions, measureRegions(labels, w, h, kind));
+});
+
+test('an excluded area cuts a grain as lettering does', () => {
+  const { w, h, labels, kind, fill } = scene(); fill(0, 25, 0, 31, 3); // without the neck
+  const cut = (...boxes) => find(measureAround({ labels, kind }, w, h, boxes), 1).cut;
+  assert.equal(cut(), false);
+  assert.equal(cut([45, 38, 52, 48]), false, '70 px beside 1500');
+  assert.equal(cut([45, 30, 58, 50]), true, '260 px');
+  assert.equal(cut([40, 10, 50, 20], [10, 30, 20, 40]), true, 'two of 100 px');
+  assert.equal(cut([45, 20, 50, 30], [50, 20, 59, 45]), true, 'areas that touch are one');
+  assert.equal(cut([45, 20, 50, 30], [53, 20, 59, 45]), false, 'the second one does not touch the grain');
+  assert.equal(cut([45, 20, 50, 30], [55, 20, 59, 45], [50, 22, 55, 24]), true, 'a third one links them');
+});
+
+test('an excluded area never makes a cut grain count', () => {
+  const { w, h, labels, kind, fill } = scene(), one = (boxes) => find(measureAround({ labels, kind }, w, h, boxes), 1);
+  assert.ok(one([]).cut && one([[24, 0, 32, 4]]).cut, 'where it reached the edge');
+  fill(0, 25, 0, 31, 3); fill(4, 50, 10, 54, 60); kind.push(LETTERING);
+  assert.ok(one([]).cut && one([[50, 12, 54, 60]]).cut, 'where there was lettering');
+  const rand = rng(3), many = Int32Array.from(labels, (_, i) => Math.floor((i % w) / 9) + 7 * Math.floor(Math.floor(i / w) / 9)), kinds = Array.from({ length: 49 }, () => [GRAIN, GRAIN, GRAIN, PORE, LETTERING][Math.floor(5 * rand())]);
+  const before = new Set(measureRegions(many, w, h, kinds).filter((r) => r.cut).map((r) => r.id));
+  for (let k = 0; k < 200; k++) {
+    const boxes = Array.from({ length: 1 + Math.floor(3 * rand()) }, () => { const x = Math.floor(rand() * 50), y = Math.floor(rand() * 50); return [x, y, x + 1 + Math.floor(rand() * 10), y + 1 + Math.floor(rand() * 10)]; });
+    for (const r of measureAround({ labels: many, kind: kinds }, w, h, boxes).regions) assert.ok(r.cut || !before.has(r.id));
+  }
+});
+
+test('an excluded area beside lettering does not turn that into a margin', () => {
+  const w = 40, h = 30, labels = new Int32Array(w * h), box = (id, x0, x1, y0, y1) => { for (let y = y0; y < y1; y++) labels.fill(id, y * w + x0, y * w + x1); };
+  box(1, 2, 32, 2, 28); box(2, 32, 34, 5, 20); // 30 px of lettering along a grain of 780 px
+  const r = measureAround({ labels, kind: [GRAIN, GRAIN, LETTERING] }, w, h, [[34, 2, 40, 28]]);
+  assert.deepEqual([find(r, 1).cut, find(r, 2).cut], [false, false]);
+});
+
+test('a rectangle of the image covers every pixel of the outlines that it touches', () => {
+  const roi = { x: 100, y: 50, w: 300, h: 200 };
+  assert.deepEqual(boxInLabels({ x: 110, y: 60, w: 20, h: 5 }, roi, 300, 200), [10, 10, 30, 15]);
+  assert.deepEqual(boxInLabels({ x: 110, y: 60, w: 1, h: 1 }, roi, 150, 100), [5, 5, 6, 6], 'also in a smaller label image');
+  assert.deepEqual(boxInLabels({ x: 0, y: 0, w: 1000, h: 52 }, roi, 150, 100), [0, 0, 150, 1]);
+  for (const box of [{ x: 0, y: 0, w: 100, h: 300 }, { x: 400, y: 60, w: 5, h: 5 }]) assert.equal(boxInLabels(box, roi, 150, 100), null, 'beside the region');
 });
 
 test('a landscape with one wall is split along it, and merged again above its height', () => {

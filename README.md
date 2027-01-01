@@ -99,9 +99,9 @@ If a grey image has coloured lines drawn along the interfaces, the layers are me
 
 1. **Region.** Select an area with grains or particles only, without margins or an information bar. Lettering inside it is recognised in most cases.
 2. **Find the outlines.** Choose *Densely packed* if grains fill the image and share their boundaries, or *Separate particles* if they lie on a background, single, touching or overlapping. Then press the button below. This takes from a few seconds to about a minute. Compare the outlines with the image before you use the numbers. Point at a grain or particle to see its size.
-3. **Correct, if needed.** *Join*: drag from one into the next. *Split*: drag a line across one. *Leave out*: click one, and again to count it. *Undo* or Ctrl+Z takes back a change.
+3. **Correct, if needed.** *Join*: drag from one into the next. *Split*: drag a line across one. *Leave out*: click one, and again to count it. *Exclude area*: drag a rectangle around lettering, a scale bar or dirt that was not recognised, as often as needed; click it to take it away. What is inside counts neither as grain nor as pore. Excluded areas stay when the outlines are found again. *Undo* or Ctrl+Z takes back a change.
 
-The summary has the mean ± SD, the median and the range of the diameters, the area-weighted mean, and warnings. In the area-weighted mean every grain counts by its area. It is larger than the mean and not comparable with it, but small false grains between the real ones hardly change it. D10, D50 and D90 in the summary are by number: 10, 50 or 90 % of the grains are not larger. *Copy as table* and the report also have D100, the largest diameter, and the same values by area, up to which the grains cover 10, 50 or 90 % of the area of all. State which of the two you use. Below the image are a histogram and a log-normal probability plot, because grain and particle sizes often follow a log-normal distribution: the points then lie on the line. The text beside it states the geometric mean and the geometric standard deviation. A diameter is that of the circle with the same area. Grains cut by the edge of the region or by lettering of more than a tenth of their area, or at a margin along the edge, are dimmed and not counted; pores are blue, lettering and margins green. *CSV* has one row per grain or particle, with diameter, area and position.
+The summary has the mean ± SD, the median and the range of the diameters, the area-weighted mean, and warnings. In the area-weighted mean every grain counts by its area. It is larger than the mean and not comparable with it, but small false grains between the real ones hardly change it. D10, D50 and D90 in the summary are by number: 10, 50 or 90 % of the grains are not larger. *Copy as table* and the report also have D100, the largest diameter, and the same values by area, up to which the grains cover 10, 50 or 90 % of the area of all. State which of the two you use. Below the image are a histogram and a log-normal probability plot, because grain and particle sizes often follow a log-normal distribution: the points then lie on the line. The text beside it states the geometric mean and the geometric standard deviation. A diameter is that of the circle with the same area. Grains cut by the edge of the region or by lettering of more than a tenth of their area, or at a margin along the edge, are dimmed and not counted; pores are blue, lettering and margins green, excluded areas grey. An excluded area cuts grains by the same rule as lettering, so draw it no larger than needed. *CSV* has one row per grain or particle, with diameter, area and position.
 
 Every point of the probability plot stands for one grain or particle. Point at it to see that one framed in yellow in the image, and click it to leave it out. What was left out stays on the axis as a hollow circle; click that to count it again. Many grains share the plot, so not every one has a point; *Leave out* in the image reaches all of them. Leave out only what the image shows to be wrong, not whatever lies off the line.
 
@@ -149,7 +149,7 @@ Values use the *Vertical stretch* too. Without a scale, lengths are in pixels. T
 | All | Image and its scale, warnings and notes, statistics, the image with what was measured, settings, date. |
 | Layers | Interruptions, distributions of both phases, a table of all layers. |
 | Several images | All images together, a table with both phases of each image, the picture and notes of each image. |
-| Grains | Number of grains or particles counted, cut and left out, distribution. The single ones are only in the CSV file. |
+| Grains | Number of grains or particles counted, cut and left out, excluded areas, distribution. The single ones are only in the CSV file. |
 | Areas | Share, area and patches of every colour. The single patches are only in the CSV file. |
 | Dimensions | Every measurement, with its name in the image. |
 
@@ -163,7 +163,7 @@ What is hidden with the buttons above the image is still drawn in the report. If
 | [ and ] | *Layers, Areas:* brush size |
 | S, C | Scale line, distance (caliper) |
 | R | *Layers:* region |
-| J, X, O | *Grains:* join, split, leave out |
+| J, X, O, E | *Grains:* join, split, leave out, exclude area |
 | 1 to 8, X, B, O, E | *Areas:* choose a colour, leave out, brush, outline, erase |
 | D, P, H, V, L, A, O, E, G | *Dimensions:* distance, from line, horizontals, verticals, path, angle, circle, ellipse, area |
 | N | *Dimensions:* snap to edges on or off |
