@@ -8,6 +8,7 @@ const SCALES = [1, 2, 4]; // smoothing of the profile in px; more only where les
 const CLEAR = 0.75; // the nearest edge must be closer than this share of the distance to the next one
 const COHERENT = 0.35; // least agreement of the gradients around the point
 const LEAST = 1.5; // edges are looked for at least this far away, in px, even if only closer ones are accepted
+const ASIDE = 5; // how far to either side the direction of an edge is compared to see how it bends, in px
 const STEEP = 0.5; // least cosine between the direction of search and the normal of the edge
 
 const smooth = [-2, -1, 0, 1, 2].map((i) => Math.exp((-i * i) / 2));
@@ -35,14 +36,27 @@ function normalAt({ gray, w, h }, [px, py], radius) {
   return [Math.cos(a), Math.sin(a)];
 }
 
-/** Grey values along `d` through a point, averaged along the edge, and how much single pixels scatter along it. */
-function profileAt({ gray, w, h }, [px, py], d, normal, reach) {
+/**
+ * How much an edge through a point bends: the turn of its normal per px along it, positive if the normal points away from
+ * the centre of the curve. 0 where this cannot be told, as beside a corner.
+ */
+function bendAt(image, [px, py], [nx, ny]) {
+  const turn = (s) => { const n = normalAt(image, [px - s * ny, py + s * nx], ASIDE), c = n && n[0] * nx + n[1] * ny; return n && Math.abs(c) > STEEP ? (n[1] * nx - n[0] * ny) / c : NaN; };
+  const bend = (turn(ASIDE) - turn(-ASIDE)) / (2 * ASIDE);
+  return Math.abs(bend) <= 1 / ASIDE ? bend : 0;
+}
+
+/** Grey values along `d` through a point, averaged along the edge, which may `bend`, and how much single pixels scatter along it. */
+function profileAt({ gray, w, h }, [px, py], d, normal, reach, bend) {
   const n = Math.ceil(reach / STEP), at = [], mean = [], apart = [];
   for (let k = -n; k <= n; k++) {
     const x = px + k * STEP * d[0], y = py + k * STEP * d[1];
     if (x < 0 || y < 0 || x > w - 1 || y > h - 1) continue;
     const row = [];
-    for (let j = -BAND; j <= BAND; j++) row.push(bilinear(gray, w, h, x - j * normal[1], y + j * normal[0]));
+    for (let j = -BAND; j <= BAND; j++) {
+      const back = (bend * j * j) / 2;
+      row.push(bilinear(gray, w, h, x - j * normal[1] - back * normal[0], y + j * normal[0] - back * normal[1]));
+    }
     at.push(k * STEP); mean.push(row.reduce((a, b) => a + b) / row.length);
     // Pixels some distance apart, because neighbours are alike in blurred images.
     for (let j = 0; j + BAND < row.length; j++) apart.push(Math.abs(row[j + BAND] - row[j]));
@@ -95,8 +109,8 @@ function edgesOf(at, g, raw, doubt) {
 }
 
 /** Distance along `d` to the edge nearest to a point, or null if there is none or if it is not clear which one is meant. */
-function nearest(image, p, d, normal, radius) {
-  const { at, mean, noise } = profileAt(image, p, d, normal, radius / CLEAR + REACH);
+function nearest(image, p, d, normal, radius, bend) {
+  const { at, mean, noise } = profileAt(image, p, d, normal, radius / CLEAR + REACH, bend);
   for (const scale of SCALES) {
     const all = edgesOf(at, smoothed(mean, scale), mean, 1.5 * noise + 1).filter((e) => Math.abs(e.s) <= radius / CLEAR);
     const strongest = Math.max(0, ...all.map((e) => e.contrast));
@@ -109,33 +123,40 @@ function nearest(image, p, d, normal, radius) {
 /**
  * The point on an edge within `radius` px of p, or null if no edge stands out there. An edge lies where the brightness
  * passes the level halfway between its two sides. With `along`, the point moves in this direction only; without it,
- * at right angles to the edge.
+ * at right angles to the edge. An outline that is `curved` is followed along its curve; taken as straight, a circle
+ * with a radius of 10 px would come out 0.2 px smaller in radius.
  */
-export function snapToEdge(image, p, radius, along = null) {
+export function snapToEdge(image, p, radius, along = null, curved = false) {
   const d = along && unit(along);
   if (along && !d) return null;
   const reach = Math.max(LEAST, radius);
-  let q = p, normal = normalAt(image, p, reach + 2);
+  let q = p, normal = normalAt(image, p, reach + 2), bend = 0;
   // The second round starts on the edge, where its direction is known better.
   for (let round = 0; round < 2; round++) {
     if (!normal || (d && Math.abs(d[0] * normal[0] + d[1] * normal[1]) < STEEP)) return null;
-    const way = d ?? normal, s = nearest(image, q, way, normal, round ? Math.min(reach, 2) : reach);
+    const way = d ?? normal, s = nearest(image, q, way, normal, round ? Math.min(reach, 2) : reach, bend);
     if (s === null) return null;
     q = [q[0] + s * way[0], q[1] + s * way[1]];
-    if (!round) normal = normalAt(image, q, 5);
+    if (!round) { normal = normalAt(image, q, 5); if (curved && normal) bend = bendAt(image, q, normal); }
   }
   return Math.hypot(q[0] - p[0], q[1] - p[1]) <= radius ? q : null;
 }
 
-export const SNAPS = ['distance', 'perpendicular']; // kinds of measurement whose points lie on edges
+const OUTLINES = ['circle', 'ellipse', 'area']; // kinds of measurement whose points all lie on an outline
+export const SNAPS = ['distance', 'perpendicular', ...OUTLINES]; // the corner of an angle and the points of a path need not lie on edges
 
 /**
  * Where point `i` of a measurement goes when it is set at q, or null if it stays there. The points of a line that is
  * measured from move at right angles to their edge; the point at the end of a distance moves along it, so that its
- * direction stays as chosen. `p` is the size of a pixel, { sx, sy }.
+ * direction stays as chosen. The points of an outline move at right angles to it. `p` is the size of a pixel, { sx, sy }.
  */
 export function snapPoint(image, { kind, points }, i, q, radius, p) {
   if (!SNAPS.includes(kind)) return null;
+  if (OUTLINES.includes(kind)) {
+    const at = snapToEdge(image, q, radius, null, true);
+    // Two points in one place would not define a shape.
+    return at && points.every((o, j) => j === i || Math.hypot(at[0] - o[0], at[1] - o[1]) >= 2) ? at : null;
+  }
   const [a, b] = kind === 'distance' ? [points[1 - i]] : points;
   if (kind === 'distance' && a) {
     const along = [q[0] - a[0], q[1] - a[1]];

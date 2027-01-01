@@ -75,17 +75,17 @@ The first two steps are the same, with a network of its own (`js/core/particles.
 
 ## Dimensions
 
-With *Snap to edges*, a point of *Distance* or *From line* that is set by hand moves onto an edge beside it (`js/core/snap.js`):
+With *Snap to edges*, a point of *Distance*, *From line*, *Circle*, *Ellipse* or *Area* that is set by hand moves onto an edge beside it (`js/core/snap.js`):
 
 1. **Direction.** The gradients around the point give the normal of the edge. If they disagree, as at corners or in noise, the point stays. The end of a distance is moved along the distance, and the point measured from a line at right angles to the line; both need an angle of at most 60° to the normal. All other points move along the normal.
 2. **Edges.** A profile of the original grey values is averaged over 7 px along the edge. Each edge is followed to both sides until it flattens out, at most 12 px, and lies halfway between the two levels found there. The profile is smoothed by 1 px to find edges, and more only where nothing is found. Where the smoothing flattens a thin layer by more than noise can explain, levels and position are taken from the profile before smoothing. An edge that is cut off by the border of the image is not used. An edge must exceed the scatter of the grey values and a third of the strongest edge nearby.
-3. **Choice.** The nearest edge within 8 px of the screen, and at most 24 px of the image, is taken. If the next one is nearly as close, the point stays. The search is repeated once from the edge, where its direction is known better.
+3. **Choice.** The nearest edge within 8 px of the screen, and at most 24 px of the image, is taken. If the next one is nearly as close, the point stays. The search is repeated once from the edge, where its direction is known better. For circles, ellipses and areas, the normals 5 px to either side then also tell how much the edge bends, and the profile is averaged along this curve. Averaged along a straight line, a circle with a radius of 10 px would come out 0.2 px smaller in radius.
 
 ## Verification
 
 `tests/` compares results with synthetic images of exactly known thickness, covering tilt, shading, waviness, blur, low contrast, interrupted layers, voids, pores, a granular phase, patchy brightness and reduced resolution. Typical conditions must stay within 0.2 px mean bias. With drawn lines the mean bias must stay within 0.1 px, or 0.2 px with colour spread as by compression. Interruptions of 12 to 30 px must be found completely, with their total length per layer within 3 px of 62 px and the void share within 0.03.
 
-Snapping to edges must stay within 0.05 px mean bias and 0.15 px scatter (RMS) under typical conditions, and must leave points alone in plain noise.
+Snapping to edges must stay within 0.05 px mean bias and 0.15 px scatter (RMS) under typical conditions, and must leave points alone in plain noise. On discs with a radius of 10 to 100 px and a blur of 1.2 px, the mean bias of the radius must stay within 0.15 px, and within 0.05 px from 40 px on. Blur itself moves the outline of small discs inwards, by about 0.07 px at 10 px.
 
 Areas are compared with synthetic images of three colours whose areas are known, also with strong noise, low contrast, hues of nearly equal brightness and shading. Shares must stay within 1 percentage point, and more than 97.5 % of the pixels must agree. They have not been compared with drawn areas in photographs.
 

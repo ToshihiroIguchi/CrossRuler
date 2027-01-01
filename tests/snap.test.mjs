@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { makeStack } from '../js/core/synthetic.js';
 import { snapPoint, snapToEdge } from '../js/core/snap.js';
 import { rng } from '../js/core/forest.js';
+import { blur } from '../js/core/image.js';
 
 const one = { sx: 1, sy: 1 };
 const image = (s) => ({ gray: s.gray, w: s.width, h: s.height });
@@ -77,9 +78,40 @@ test('a point is moved at right angles to its line, in real lengths', () => {
   assert.ok(Math.abs(base[1] - 79.5) < 0.05 && Math.abs(base[0] - 60) < 0.1, 'the line itself is moved onto the edge');
 });
 
-test('other kinds are left alone', () => {
+test('paths and angles are left alone', () => {
   const im = paint(100, 100, (x) => (x < 50 ? 50 : 150));
-  for (const kind of ['path', 'angle', 'circle', 'ellipse', 'area']) assert.equal(snapPoint(im, { kind, points: [] }, 0, [49, 50], 8, one), null);
+  for (const kind of ['path', 'angle']) assert.equal(snapPoint(im, { kind, points: [] }, 0, [49, 50], 8, one), null);
+});
+
+/** A blurred disc on a background. */
+function disc(r, noise, rand) {
+  const w = Math.ceil(2 * r + 60), cx = w / 2 + 0.3, cy = w / 2 - 0.2, sharp = new Float32Array(w * w), N = 4;
+  for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) for (let a = 0; a < N * N; a++) {
+    if (Math.hypot(x + ((a % N) + 0.5) / N - 0.5 - cx, y + (Math.floor(a / N) + 0.5) / N - 0.5 - cy) < r) sharp[y * w + x] += 1 / (N * N);
+  }
+  const gray = blur(sharp, w, w, 1.2).map((v) => 50 + 100 * v + noise * (rand() + rand() + rand() + rand() - 2) * 1.73);
+  return { im: { gray, w, h: w }, cx, cy };
+}
+
+test('points of outlines move onto round edges without making them smaller', () => {
+  for (const kind of ['circle', 'ellipse', 'area']) for (const noise of [0, 8]) for (const r of [10, 20, 40, 100]) {
+    const rand = rng(3), { im, cx, cy } = disc(r, noise, rand), off = [];
+    for (let i = 0; i < 100; i++) {
+      const a = rand() * 2 * Math.PI, d = r + 4 * (rand() - 0.5), q = snapPoint(im, { kind, points: [] }, 0, [cx + d * Math.cos(a), cy + d * Math.sin(a)], 8, one);
+      if (q) off.push(Math.hypot(q[0] - cx, q[1] - cy) - r);
+    }
+    const mean = off.reduce((x, y) => x + y, 0) / off.length, rms = Math.sqrt(off.reduce((x, y) => x + y * y, 0) / off.length);
+    assert.ok(off.length >= 98 && Math.abs(mean) < (r < 40 ? 0.15 : 0.05) && rms < 0.2, JSON.stringify({ kind, noise, r, n: off.length, mean, rms }));
+  }
+});
+
+test('points of an outline do not end up in one place', () => {
+  const im = paint(100, 100, (x) => (x < 50 ? 50 : 150));
+  for (const kind of ['circle', 'ellipse', 'area']) {
+    assert.equal(snapPoint(im, { kind, points: [[49.5, 50]] }, 1, [53, 50], 8, one), null);
+    assert.ok(Math.abs(snapPoint(im, { kind, points: [[49.5, 50]] }, 1, [53, 60], 8, one)[0] - 49.5) < 0.05);
+    assert.ok(snapPoint(im, { kind, points: [[49.5, 50], [80, 50]] }, 0, [51, 50], 8, one), 'a point may be moved where it was');
+  }
 });
 
 test('thin layers keep their thickness in sharp images', () => {

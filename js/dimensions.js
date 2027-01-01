@@ -26,10 +26,10 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   const snapping = () => $('snap').checked && document.body.classList.contains('dims');
   /**
    * Where point `i` of a measurement goes: `raw` is where it is set, and `at` also takes edges into account if that is
-   * wanted. The caliper of the layers never does, because it is there to check the edges found by the analysis.
+   * wanted. Only a distance can follow an edge and keep the direction that Shift gives it. The caliper of the layers never does, because it is there to check the edges found by the analysis.
    */
   function aim(p, m, i, from, e) {
-    const raw = place(p, from, e), wanted = snapping() && !(e?.shiftKey && from && m.kind === 'perpendicular');
+    const raw = place(p, from, e), wanted = snapping() && !(e?.shiftKey && from && m.kind !== 'distance');
     const at = wanted && snapPoint(S.img, m, i, raw, Math.min(24, SNAP / view.k), pixelSize());
     return { raw, at: at || raw, edge: !!at };
   }
