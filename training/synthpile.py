@@ -2,7 +2,7 @@
 import numpy as np
 from scipy import ndimage as nd
 from PIL import Image
-from synth import smooth, text, normalise
+from synth import smooth, text, ink, normalise
 from synthp import outline
 
 def pile(r, n, size, soft):
@@ -69,7 +69,9 @@ def sample(r, n=256):
     part = np.bincount(lab.ravel()); mean = np.bincount(lab.ravel(), deep.ravel()) / np.maximum(1, part); mean[0] = 9; o = np.argsort(-mean); o = o[part[o] > 0]
     hole = np.isin(lab, o[(np.cumsum(part[o]) < r.choice([0, r.uniform(0, .15)], p=[.2, .8]) * n * n) & (mean[o] > .45)]) | (lab == 0)
     g = np.where(hole, g - r.uniform(0, .8) * amp, g); cls[hole] = 1
-    g = nd.gaussian_filter(g, r.uniform(.03, .08) * size if soft else r.uniform(.4, max(.8, min(3, .05 * size))))                     # out of focus
+    s = r.uniform(.03, .08) * size if soft else r.uniform(.4, max(.8, min(3, .05 * size)))
+    if r.random() < .15: g = ink(r, g, cls, s)
+    g = nd.gaussian_filter(g, s)                     # out of focus
     g = g + r.uniform(0, .6) * smooth(r, n, r.uniform(40, 120)); g = g / g.std()
     if r.random() < .35: q = r.standard_normal((n, 1)); q = r.uniform(.1, .5) * (q if r.random() < .5 else np.abs(q)) * (r.random((n, 1)) < r.choice([r.uniform(.03, .2), r.uniform(.2, 1)])); g = g + (q if r.random() < .8 else nd.gaussian_filter1d(q, 1, axis=0))      # lines of the scan
     z = nd.gaussian_filter(r.standard_normal((n, n)), r.uniform(.3, .9)); g = g + np.exp(r.uniform(np.log(.05), np.log(.7))) * z / z.std()

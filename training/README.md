@@ -13,6 +13,8 @@ python train.py model.pt 570
 python export.py model.pt ../js/core/grains.model
 ```
 
+The generators have been extended since the present network was trained. `synth.py` now also draws thick lettering that is blurred together with the image, often beside large black pores, and `generate.py` takes two more kinds of sets: `piles` for heaps of particles that cover each other (`synthpile.py`), and `mixed` for three in ten of these among packed grains. A network trained with them has not replaced the present one. The thick lettering also needs the fonts Arial Black, Calibri, Consolas and Impact.
+
 The network for *Separate particles*, `js/core/particles.model`, marks background instead of pores. Its synthetic images come from `synthp.py`: round, smooth, angular, flat and long particles, single, touching or overlapping, on plain, grainy, stained or perforated backgrounds. A quarter of the examples are parts of 141 photographs with published outlines (CC BY 4.0), in `realp/`:
 
 ```
