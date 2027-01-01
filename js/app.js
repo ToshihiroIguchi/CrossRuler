@@ -347,7 +347,8 @@ const HELP = {
   direction: 'Drag a line along one layer.', A: 'Paint inside a few layers of phase A.', B: 'Paint inside a few layers of phase B.',
   areaBrush: 'Paint inside an area with the chosen colour.', areaOutline: 'Drag around an area to fill it with the chosen colour.', areaErase: 'Take away what was painted.',
   ignore: 'Paint over defects or areas to leave out.', erase: 'Erase strokes.',
-  distance: 'Click two points, or drag.', perpendicular: 'Drag along a line or click two points of it, then click the point to measure.', path: 'Click along the path. Double-click or press Enter to finish.',
+  distance: 'Click two points, or drag.', perpendicular: 'Drag along a line or click two points of it, then click the point to measure.', horizontals: 'Click where each of the two horizontal lines goes, or drag from one to the other.', verticals: 'Click where each of the two vertical lines goes, or drag from one to the other.',
+  path: 'Click along the path. Double-click or press Enter to finish.',
   angle: 'Click a point on one line, the corner, then a point on the other line.', circle: 'Click three points on the circle.',
   ellipse: 'Click the two ends of the longest diameter, then the two ends of the shortest one, or drag along each.', join: 'Drag from one grain or particle into the next to make them one.', split: 'Drag a line across a grain or particle to cut it in two.', omit: 'Click grains or particles to leave them out, or to count them again.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
 };
@@ -459,7 +460,7 @@ const KEYS = {
   layers: { a: 'A', b: 'B', x: 'ignore', e: 'erase', r: 'roi' },
   grains: { r: 'roi', j: 'join', x: 'split', o: 'omit' },
   areas: { r: 'roi', b: 'areaBrush', o: 'areaOutline', e: 'areaErase' },
-  dims: { d: 'distance', p: 'perpendicular', l: 'path', a: 'angle', o: 'circle', e: 'ellipse', g: 'area' },
+  dims: { d: 'distance', p: 'perpendicular', h: 'horizontals', v: 'verticals', l: 'path', a: 'angle', o: 'circle', e: 'ellipse', g: 'area' },
 };
 $('helpOpen').onclick = () => { $('help').showModal(); $('help').scrollTop = 0; };
 addEventListener('keydown', (e) => {

@@ -125,15 +125,17 @@ Choose a tool on the left. Click from point to point, or drag. A magnifier besid
 |---|---|
 | Distance | Two points. |
 | From line | Two points on a line, then the point. Gives the shortest distance from the endless line. |
+| Horizontals, Verticals | One point for each of two lines, which cross the whole image and stay exactly horizontal or vertical. Gives the distance between them. |
 | Path | Any number; double click or Enter ends it. |
 | Angle | A point on one line, the corner, a point on the other line. |
 | Circle | Three points on the circle. Gives the diameter. |
 | Ellipse | The two ends of its longest diameter, then the two ends of its shortest one. The outline passes through all four points; the longer pair sets its direction. Gives the full lengths of the major and minor axis, in two rows of the CSV file. |
 | Area | Around the outline; click the first point again, double click or press Enter. The CSV file also has the perimeter. |
 
+- **Horizontals and verticals** help where an edge is uneven or the two edges lie far apart sideways: place each line along the middle of its edge. They never snap. If the layers are tilted, the distance is larger than the thickness, by 0.4 % at 5° and 1.5 % at 10°; use *From line* there.
 - **Snap to edges** (off at first, N switches it). Points of *Distance*, *From line*, *Circle*, *Ellipse* and *Area* that are set within 8 screen pixels of a clear edge move onto it. A blue square shows where the point will go; without one, it stays where you set it. The end of a distance moves only along its line, so its direction does not change. The points of a path and of an angle never snap: a path often follows the middle of something, and the corner of an angle belongs to two edges. Nor do the points of the other kinds while Shift keeps a line horizontal or vertical. Zoom in to choose between edges that lie close together. Points on an edge are drawn as squares, and the CSV file lists them under `snapped_points`. The *Caliper* in *Layers* does not snap, so that it stays an independent check of the analysis.
 - **While placing.** Shift keeps a line horizontal or vertical, Backspace takes back the last point, Esc cancels.
-- **Correct.** Choose *Move*, click a measurement and drag its points, or move the highlighted point with the arrow keys. *Delete* removes it, *Undo* or Ctrl+Z takes back a change.
+- **Correct.** Choose *Move*, click a measurement and drag its points (a horizontal or vertical line anywhere along it), or move the highlighted point with the arrow keys. *Delete* removes it, *Undo* or Ctrl+Z takes back a change.
 - **Results.** The list at the right shows every value; names can be changed. Above it are the mean ± SD of each kind. *Copy as table*, *CSV* and *Annotated PNG* save them, and *Save project* keeps them with the image.
 
 Values use the *Vertical stretch* too. Without a scale, lengths are in pixels. The *Caliper* above the image in *Layers* adds a distance to the same list. Several images are measured with *Layers* only.
@@ -163,7 +165,7 @@ What is hidden with the buttons above the image is still drawn in the report. If
 | R | *Layers:* region |
 | J, X, O | *Grains:* join, split, leave out |
 | 1 to 8, X, B, O, E | *Areas:* choose a colour, leave out, brush, outline, erase |
-| D, P, L, A, O, E, G | *Dimensions:* distance, from line, path, angle, circle, ellipse, area |
+| D, P, H, V, L, A, O, E, G | *Dimensions:* distance, from line, horizontals, verticals, path, angle, circle, ellipse, area |
 | N | *Dimensions:* snap to edges on or off |
 | Arrows, Delete | Move the highlighted point (Shift: a tenth of a pixel), delete the measurement |
 | Esc | Cancel or deselect, then back to *Move* |

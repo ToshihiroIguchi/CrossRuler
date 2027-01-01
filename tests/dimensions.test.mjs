@@ -24,6 +24,21 @@ test('distance from a line, also beyond the drawn segment', () => {
   near(val('perpendicular', [[0, 0], [2, 1], [0, 2]], tall), 4.8);
 });
 
+test('distance between horizontal and between vertical lines', () => {
+  const points = [[3, 10], [40, 4]], image = { w: 100, h: 50 };
+  for (const q of [points, points.toReversed()]) {
+    near(val('horizontals', q), 6); near(val('horizontals', q, tall), 18);
+    near(val('verticals', q), 37); near(val('verticals', q, tall), 74);
+  }
+  const h = { kind: 'horizontals', points }, v = { kind: 'verticals', points };
+  assert.deepEqual(shapeOf(h, tall, image), { main: [[[40, 10], [40, 4]]], guide: [[[-0.5, 10], [99.5, 10]], [[-0.5, 4], [99.5, 4]]], label: [40, 7] });
+  assert.deepEqual(shapeOf(v, tall, image), { main: [[[3, 4], [40, 4]]], guide: [[[3, -0.5], [3, 49.5]], [[40, -0.5], [40, 49.5]]], label: [21.5, 4] });
+  assert.deepEqual(shapeOf({ ...h, points: [[3, 10]] }, one, image), { main: [], guide: [[[-0.5, 10], [99.5, 10]]], label: [3, 10] });
+  near(distanceTo(h, [90, 12], one, image), 2); // the lines can be hit anywhere
+  near(distanceTo(v, [5, 45], one, image), 2);
+  assert.deepEqual(readMeasurements({ measurements: [{ ...h, name: 'x' }] }), [{ ...h, name: 'x' }]);
+});
+
 test('angles are independent of point order and of scale', () => {
   for (const [a, b, deg] of [[[5, 0], [-3, 3], 135], [[5, 0], [0, 2], 90], [[5, 0], [-2, 0], 180], [[5, 0], [7, 0], 0]]) {
     for (const p of [one, half]) {
@@ -106,7 +121,7 @@ test('perimeter and units', () => {
   near(perimeterOf(m, half), 6);
   near(perimeterOf(m, tall), 6 + 12 + Math.hypot(6, 12));
   assert.equal(unitOf('angle', 'µm'), '°');
-  for (const kind of ['distance', 'perpendicular', 'path', 'circle', 'ellipse']) assert.equal(unitOf(kind, 'µm'), 'µm');
+  for (const kind of ['distance', 'perpendicular', 'horizontals', 'verticals', 'path', 'circle', 'ellipse']) assert.equal(unitOf(kind, 'µm'), 'µm');
   assert.equal(unitOf('area', 'µm'), 'µm²');
 });
 

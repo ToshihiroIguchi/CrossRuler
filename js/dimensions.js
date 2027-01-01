@@ -20,6 +20,8 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   S.dims = fresh();
 
   const near = (a, b, r = SAME) => Math.hypot(a[0] - b[0], a[1] - b[1]) * view.k <= r;
+  /** The same for point q of a measurement: a horizontal or vertical line is as near as the closest part of it. */
+  const reach = ({ kind }, p, q) => { const { across: c } = KINDS[kind]; return c === undefined ? Math.hypot(q[0] - p[0], q[1] - p[1]) : Math.abs(q[c] - p[c]); };
   const inside = ([x, y]) => [Math.min(S.img.w - 0.5, Math.max(-0.5, x)), Math.min(S.img.h - 0.5, Math.max(-0.5, y))];
   /** With Shift, a point is placed exactly beside or above the previous one. */
   const place = (p, from, e) => inside(!e?.shiftKey || !from ? p : Math.abs(p[0] - from[0]) > Math.abs(p[1] - from[1]) ? [p[0], from[1]] : [from[0], p[1]]);
@@ -29,6 +31,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
    * wanted. Only a distance can follow an edge and keep the direction that Shift gives it. The caliper of the layers never does, because it is there to check the edges found by the analysis.
    */
   function aim(p, m, i, from, e) {
+    if (KINDS[m.kind].across !== undefined) return { raw: inside(p), at: inside(p), edge: false }; // the line has its direction already, and follows the middle of an uneven edge
     const raw = place(p, from, e), wanted = snapping() && !(e?.shiftKey && from && m.kind !== 'distance');
     const at = wanted && snapPoint(S.img, m, i, raw, Math.min(24, SNAP / view.k), pixelSize());
     return { raw, at: at || raw, edge: !!at };
@@ -106,7 +109,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     t.begun = false;
     const last = t.raw.at(-1), q = aim(p, t, t.points.length, t.points.at(-1), e), { // compared where it was set, not where the edge is
       open, points } = KINDS[t.kind];
-    if (near(p, last) || (t.kind === 'area' && enough(t) && near(p, t.points[0]))) { if (open && enough(t)) finish(); return true; }
+    if (reach(t, p, last) * view.k <= SAME || (t.kind === 'area' && enough(t) && near(p, t.points[0]))) { if (open && enough(t)) finish(); return true; }
     add(t, q);
     if (!open && t.points.length === points) finish(); else view.render();
     return true;
@@ -136,9 +139,14 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   const shown = () => document.body.classList.contains('dims') || (!document.body.matches('.grains, .areas') && $('showDims').checked);
   /** Take hold of a point of the selected measurement. */
   function grab(p) {
-    const m = shown() && selected(), i = m ? m.points.findIndex((q) => near(p, q, HANDLE)) : -1;
+    const m = shown() && selected();
+    if (!m) return false;
+    let i = m.points.findIndex((q) => near(p, q, HANDLE)), q = m.points[i];
+    if (i < 0 && KINDS[m.kind].across !== undefined) { // a line can be held anywhere; its point comes along to the pointer
+      const far = m.points.map((a) => reach(m, p, a)), least = Math.min(...far);
+      if (least * view.k <= LINE) { i = far.indexOf(least); q = KINDS[m.kind].across ? [p[0], m.points[i][1]] : [m.points[i][0], p[1]]; }
+    }
     if (i < 0) return false;
-    const q = m.points[i];
     S.dims.point = i;
     S.dims.grabbed = { m, i, from: p, offset: [q[0] - p[0], q[1] - p[1]], moved: false };
     view.render();
@@ -147,9 +155,9 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   /** Select the measurement at a point of the image, or none. */
   function click(p) {
     if (!shown()) return;
-    const size = pixelSize(), [m, away] = S.dims.list.map((x) => [x, distanceTo(x, p, size) * view.k]).reduce((a, b) => (b[1] < a[1] ? b : a), [null, LINE]);
+    const size = pixelSize(), [m, away] = S.dims.list.map((x) => [x, distanceTo(x, p, size, S.img) * view.k]).reduce((a, b) => (b[1] < a[1] ? b : a), [null, LINE]);
     if (!m || away >= LINE) { select(null); return; }
-    const far = m.points.map((q) => Math.hypot(q[0] - p[0], q[1] - p[1]));
+    const far = m.points.map((q) => reach(m, p, q));
     select(m.id, far.indexOf(Math.min(...far)));
   }
   function remove(id) {
@@ -186,8 +194,8 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
   }
 
   // ---------- drawing ----------
-  function lines(ctx, list, color, px, dash) {
-    for (const [w, c] of dash ? [[1.5, color]] : [[4, '#000a'], [2, color]]) {
+  function lines(ctx, list, color, px, dash, thin) {
+    for (const [w, c] of dash ? [[1.5, color]] : thin ? [[2.5, '#000a'], [1, color]] : [[4, '#000a'], [2, color]]) {
       ctx.beginPath();
       for (const l of list) l.forEach((q, i) => (i ? ctx.lineTo(...q) : ctx.moveTo(...q)));
       ctx.setLineDash(dash ? [5 * px, 4 * px] : []); ctx.lineWidth = w * px; ctx.strokeStyle = c; ctx.lineJoin = 'round'; ctx.stroke();
@@ -195,9 +203,9 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
     ctx.setLineDash([]);
   }
   function drawOne(ctx, m, px, p, active, named = $('showNames').checked) {
-    const { main, guide, label } = shapeOf(m, p), color = active ? ACTIVE : COLOR;
-    lines(ctx, guide, color, px, true);
-    if (m.kind === 'distance' || m.kind === 'perpendicular') {
+    const { main, guide, label } = shapeOf(m, p, S.img), color = active ? ACTIVE : COLOR, parallel = KINDS[m.kind].across !== undefined;
+    lines(ctx, guide, color, px, !parallel, parallel);
+    if (m.kind === 'distance' || m.kind === 'perpendicular' || parallel) {
       for (const [a, b] of main) if (b) segment(ctx, { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, color, px);
     } else lines(ctx, main, color, px);
     if (enough(m)) tag(ctx, `${named && m.name ? `${m.name}: ` : ''}${text(m, p)}`, label[0] + 8 * px, label[1] - 11 * px, px);
@@ -221,6 +229,7 @@ export function initDimensions({ $, S, view, pixelSize, segment, tag, copy, base
       if (m) handles(ctx, m.points, px, d.point, m.snapped);
     }
     if (!t && d.aim?.edge && S.cursor && S.tool in KINDS) found(d.aim.at);
+    if (!t && S.cursor && KINDS[S.tool]?.across !== undefined) drawOne(ctx, { kind: S.tool, points: [inside(S.cursor)] }, px, p, true); // the first line follows the pointer
     if (!t) return;
     drawOne(ctx, { kind: t.kind, points: t.at && !near(t.at, t.points.at(-1), 1) ? [...t.points, t.at] : t.points }, px, p, true);
     handles(ctx, t.points, px, -1, t.snapped);

@@ -3,10 +3,13 @@
 import { summarize } from './stats.js';
 
 /** `points` is how many points a measurement has, or at least has if it is `open`. `power` is that of the length unit.
+ * `across` marks a pair of parallel lines through the points: it is the coordinate (0 for x, 1 for y) in which they differ.
  * `values` names the values of a kind that has several; all of them have the same unit. */
 export const KINDS = {
   distance: { name: 'Distance', points: 2, power: 1 },
   perpendicular: { name: 'Distance from line', points: 3, power: 1 },
+  horizontals: { name: 'Horizontal lines', points: 2, power: 1, across: 1 },
+  verticals: { name: 'Vertical lines', points: 2, power: 1, across: 0 },
   path: { name: 'Path length', points: 2, power: 1, open: true },
   angle: { name: 'Angle', points: 3, power: 0 },
   circle: { name: 'Circle diameter', points: 3, power: 1 },
@@ -83,6 +86,8 @@ export function valueOf({ kind, points }, p) {
   if (kind === 'ellipse') return valuesOf({ kind, points }, p)[0];
   const q = real(points, p);
   if (q.length < KINDS[kind].points) return NaN;
+  const { across } = KINDS[kind];
+  if (across !== undefined) return Math.abs(q[1][across] - q[0][across]);
   if (kind === 'perpendicular') return dist(q[0], q[1]) > 0 ? dist(foot(q), q[2]) : NaN;
   if (kind === 'circle') return 2 * (circle(q)?.r ?? NaN);
   if (kind === 'angle') {
@@ -99,13 +104,20 @@ export const perimeterOf = ({ points }, p) => length(real([...points, points[0]]
 
 /**
  * What to draw, as lists of image points: `main` is what is measured and `guide` what only explains it. `label` is
- * where the value belongs. An unfinished measurement is drawn as far as its points allow.
+ * where the value belongs. An unfinished measurement is drawn as far as its points allow. Horizontal and vertical lines
+ * cross the whole `image`, { w, h }.
  */
-export function shapeOf({ kind, points }, p) {
-  const last = points.at(-1), mean = (q) => [0, 1].map((i) => q.reduce((s, a) => s + a[i], 0) / q.length);
+export function shapeOf({ kind, points }, p, image = { w: 0, h: 0 }) {
+  const { across } = KINDS[kind], last = points.at(-1), mean = (q) => [0, 1].map((i) => q.reduce((s, a) => s + a[i], 0) / q.length);
   if (kind === 'ellipse' && points.length === 3) { // as if the missing point were opposite the third
     const [a, b, c] = points, { main, guide } = shapeOf({ kind, points: [a, b, c, [a[0] + b[0] - c[0], a[1] + b[1] - c[1]]] }, p);
     return main.length ? { main, guide, label: c } : { main: [[a, b]], guide: [], label: c };
+  }
+  if (across !== undefined && points.length) {
+    const guide = points.map(([x, y]) => (across ? [[-0.5, y], [image.w - 0.5, y]] : [[x, -0.5], [x, image.h - 0.5]]));
+    if (points.length < 2) return { main: [], guide, label: last };
+    const from = across ? [last[0], points[0][1]] : [points[0][0], last[1]]; // the arrow is where the second line was set
+    return { main: [[from, last]], guide, label: mean([from, last]) };
   }
   if (points.length < KINDS[kind].points) return { main: [points], guide: [], label: last };
   const q = real(points, p);
@@ -138,8 +150,8 @@ export function shapeOf({ kind, points }, p) {
 }
 
 /** Distance in pixels from a point to the drawn lines of a measurement. */
-export function distanceTo(m, [x, y], p) {
-  const { main, guide } = shapeOf(m, p);
+export function distanceTo(m, [x, y], p, image) {
+  const { main, guide } = shapeOf(m, p, image);
   let best = Infinity;
   for (const l of [...main, ...guide]) for (let i = 1; i < l.length; i++) {
     const [ax, ay] = l[i - 1], dx = l[i][0] - ax, dy = l[i][1] - ay;

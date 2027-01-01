@@ -175,6 +175,8 @@
       <div class="kinds">
           <button data-tool="distance" title="Between two points (D)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16 16 4M1.5 13.5l5 5M13.5 1.5l5 5"/></svg>Distance</button>
           <button data-tool="perpendicular" title="Shortest distance of a point from a line (P)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 16h16M10 3v13" /><path d="M10 12.5h3.5V16"/></svg>From line</button>
+          <button data-tool="horizontals" title="Distance between two horizontal lines across the image (H)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 4h16M2 16h16M10 4v12M7.5 6.5 10 4l2.5 2.5M7.5 13.5 10 16l2.5-2.5"/></svg>Horizontals</button>
+          <button data-tool="verticals" title="Distance between two vertical lines across the image (V)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 2v16M16 2v16M4 10h12M6.5 7.5 4 10l2.5 2.5M13.5 7.5 16 10l-2.5 2.5"/></svg>Verticals</button>
           <button data-tool="path" title="Length along several points (L)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 15 7 6l5 7 6-9"/></svg>Path</button>
           <button data-tool="angle" title="Between two lines from a common point (A)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M17 4 3 16h15M10 16a8 8 0 0 0-2-5"/></svg>Angle</button>
           <button data-tool="circle" title="Diameter of the circle through three points (O)"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M3 10h14"/></svg>Circle</button>
@@ -360,6 +362,7 @@
   <ol>
     <li>Choose what to measure on the left. Click from point to point, or drag. The magnifier helps to hit an edge exactly.</li>
     <li>A path ends with a double click or Enter, an area also with a click on its first point. Shift keeps a line horizontal or vertical, Backspace takes back the last point, and Esc cancels.</li>
+    <li><i>Horizontals</i> and <i>Verticals</i> draw two lines across the whole image and give the distance between them. Place each along the middle of an uneven edge. To correct one, select the measurement with <i>Move</i> and drag the line anywhere. For tilted layers use <i>From line</i>, because the result would be too large.</li>
     <li>For an ellipse, set the two ends of its longest diameter, then the two ends of its shortest one. The outline drawn passes through all four points. The values are the full lengths of the major and the minor axis.</li>
     <li><i>Snap to edges</i> moves the points of <i>Distance</i>, <i>From line</i>, <i>Circle</i>, <i>Ellipse</i> and <i>Area</i> onto the nearest clear edge, halfway between the brightness of its two sides. A blue square shows where the point will go; without one, it stays where you set it. Always check the edge that was chosen. The caliper under <i>Layers</i> does not snap, so that it stays an independent check.</li>
     <li>To correct a measurement, choose <i>Move</i>, click it and drag its points, or use the arrow keys.</li>
@@ -384,7 +387,7 @@
     <dt translate="no">S, R, C</dt><dd>Scale line, region, caliper</dd>
     <dt translate="no">J, X, O</dt><dd>Under <i>Grains</i>: join, split, leave out</dd>
     <dt translate="no">1 to 8, X, B, O, E</dt><dd>Under <i>Areas</i>: choose a colour, leave out, brush, outline, erase</dd>
-    <dt translate="no">D, P, L, A, O, E, G</dt><dd>Under <i>Dimensions</i>: distance, distance from a line, path, angle, circle, ellipse, area</dd>
+    <dt translate="no">D, P, H, V, L, A, O, E, G</dt><dd>Under <i>Dimensions</i>: distance, distance from a line, two horizontal lines, two vertical lines, path, angle, circle, ellipse, area</dd>
     <dt translate="no">N</dt><dd>Under <i>Dimensions</i>: snap to edges on or off</dd>
     <dt>Arrows, Delete</dt><dd>Move the highlighted point of the selected measurement (Shift: by a tenth of a pixel), delete the measurement</dd>
     <dt>Arrows, Home, End, Enter</dt><dd>On a border reached with Tab: change the size, smallest, largest, usual size</dd>
