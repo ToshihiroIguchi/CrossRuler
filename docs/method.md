@@ -90,17 +90,17 @@ Snapping to edges must stay within 0.05 px mean bias and 0.15 px scatter (RMS) u
 
 Areas are compared with synthetic images of three colours whose areas are known, also with strong noise, low contrast, hues of nearly equal brightness and shading. Shares must stay within 1 percentage point, and more than 97.5 % of the pixels must agree. They have not been compared with drawn areas in photographs.
 
-Grains were compared with drawn outlines in three photographs from one article, which were also looked at during development: about 75 % of the grains agree (more than half of their joint area in common), and the error of the mean diameter is between -4 and +5 %, that of the area-weighted mean between -5 and +5 %. In seven photographs that had not been used before and have no drawn outlines, the result looked right in three; the other four, with very faint, bright or wide boundaries, all gave the warning of low reliability.
+Grains were compared with drawn outlines in three photographs from one article, which were also looked at during development: about 70 % of the grains agree (more than half of their joint area in common), and the error of the mean diameter is between -4 and +6 %, that of the area-weighted mean between -1 and +13 %. Two of the three give the warning of low reliability, among them the one with +13 %. In seven photographs that had not been used before and have no drawn outlines, the result looked right in three; the other four, with very faint, bright or wide boundaries, all gave the warning of low reliability.
 
-Other kinds of images can be much worse. Parts of five more photographs, not used for training, were compared with outlines corrected by eye. An AI assistant corrected them, not a person, and started from an answer of the same network, so boundaries that the network misses altogether may be missing there too. Places that could not be judged were left out. Found is the share of the grains with a partner, right the share of the outlines with one:
+Other kinds of images can be much worse. Parts of five more photographs, not used for training, were compared with outlines corrected by eye. An AI assistant corrected them, not a person, and started from an answer of an earlier network, from which the present one was trained further, so boundaries that both miss altogether may be missing there too. Places that could not be judged were left out. Found is the share of the grains with a partner, right the share of the outlines with one:
 
 | Photograph | Found | Right | Error of the mean diameter | Error of the area-weighted mean |
 |---|---|---|---|---|
-| Fine grains, dark boundaries | 0.98 | 0.98 | 0 % | 0 % |
-| Polished, wide dark boundaries, striped grains | 0.87 | 0.92 | 2 % | 0 % |
-| Two phases, low contrast, pores | 0.97 | 0.72 | -22 % | -4 % |
-| Free surface with gaps between the grains | 0.95 | 0.73 | -14 % | 0 % |
-| Rough surface, cracks and debris | 0.97 | 0.49 | -40 % | -10 % |
+| Fine grains, dark boundaries | 0.98 | 0.94 | -4 % | 0 % |
+| Polished, wide dark boundaries, striped grains | 0.90 | 0.88 | -3 % | 1 % |
+| Two phases, low contrast, pores | 0.94 | 0.66 | -23 % | -6 % |
+| Free surface with gaps between the grains | 0.95 | 0.69 | -19 % | -2 % |
+| Rough surface, cracks and debris | 0.97 | 0.54 | -37 % | -11 % |
 
 Hardly any grain is missed, but small pieces at the rims of grains, in gaps and in debris are counted as grains. Whether such a piece is a grain is often a matter of judgement; in the outlines used here, most below 30 to 80 px in area were joined to a neighbour. They hardly change the area-weighted mean. None of these five photographs gives the warning of low reliability. Another warning appears if at least 20 % of the grains are narrower than a quarter of the area-weighted mean: it does for the last three of the five and for none of the other photographs with known outlines. It also appears where many small grains are real.
 
@@ -137,5 +137,6 @@ Some small fragments of the last group were not drawn, so that it cannot reach 1
 - Local measurements along one layer are correlated, so their number overstates the statistical certainty.
 - Grains: thin plates that lie close together, clusters of very fine grains and very rough surfaces are outlined less reliably. Dark grains can be taken for pores. Small spurious regions at rims, in gaps and in debris between the grains can pull the mean diameter down by a quarter or more; leave them out by hand, select a region without them, or use the area-weighted mean. Neighbours that differ only slightly in brightness can be taken for one grain. Where boundaries are hardly visible or grains are only some 10 px wide, a few of the smallest grains are joined to a neighbour, which makes it larger. Look at the median and the histogram too.
 - Large black grains between bright boundaries can be taken for pores, and wide bright boundaries for lettering.
+- *Grains* on heaps of particles that cover each other: many of the partly hidden ones are missed, mostly small ones, so the median comes out too large, by about a third in synthetic heaps.
 - Separate particles: a grainy background can give small false particles, and the rear ones in dense clusters are missed. Outlines tend to lie up to 1 px too far out in sharp images and further in blurred ones, which matters for small particles; below 20 px a warning appears. An image printed with lettering among round particles may have the lettering counted.
 - Grains cut by the edge are not counted. Large grains are cut more often, so the mean is slightly too small if the region is only a few grains wide.
