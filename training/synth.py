@@ -59,7 +59,7 @@ def text(r, n):
 
 THICK = ('arialbd.ttf', 'arial.ttf', 'ariblk.ttf', 'timesbd.ttf', 'calibrib.ttf', 'consolab.ttf', 'impact.ttf')
 def thick(r, n):
-    """Mask of large lettering and bars, as in images whose lettering is out of focus too or that are enlarged: strokes of some 4 to 30 pixels."""
+    """Mask of large lettering and bars, as in images with a large caption or that are enlarged: strokes of some 4 to 30 pixels."""
     im = Image.new('L', (n, n)); g = ImageDraw.Draw(im); f = ImageFont.truetype('C:/Windows/Fonts/' + str(r.choice(THICK)), int(np.exp(r.uniform(np.log(32), np.log(170)))))
     t = str(r.choice(['(a)', '(b)', 'c)', 'A', 'B', 'E', 'F2', 'H', 'Fig. 3', '10 µm', '500 nm', '1 mm', 'x200', 'T=40', 'N 7', 'SEM', '20 kV', 'L/K'])); x0, y0, x1, y1 = g.textbbox((0, 0), t, f); w, h = x1 - x0, y1 - y0
     g.text((r.uniform(-.5 * w, n - .5 * w) - x0, r.uniform(-.3 * h, n - .7 * h) - y0), t, 255, font=f)
@@ -74,10 +74,10 @@ def blobs(r, n):
         m |= np.abs(u / (big * r.uniform(.4, 1))) ** p + np.abs(v / (big * r.uniform(.3, 1))) ** p < 1 + rim
     return m
 
-def ink(r, g, cls, blur):
-    """Lay thick lettering, mostly black, over an image that is blurred afterwards by `blur`. Returns the image; `cls` is changed."""
-    t = thick(r, g.shape[0]); own = r.uniform(0, 2.5); lo, hi = g.min(), g.max(); d = hi - lo; f = lo - r.uniform(0, .3) * d if r.random() < .8 else hi + r.uniform(0, .3) * d
-    cls[nd.gaussian_filter(t, np.hypot(own, blur)) > .3] = 2; t = nd.gaussian_filter(t, own); return g * (1 - t) + f * t
+def ink(r, g, cls):
+    """Lay thick lettering, mostly black, over an image. It is added to the finished picture, so it is never out of focus. `cls` is changed."""
+    t = thick(r, g.shape[0]); lo, hi = g.min(), g.max(); d = hi - lo; f = lo - r.uniform(0, .3) * d if r.random() < .8 else hi + r.uniform(0, .3) * d
+    cls[nd.maximum_filter(t, 3) > .1] = 2; return g * (1 - t) + f * t
 
 def sample(r, n=256):
     """Returns the image (float, any scale), boundary target 0..1 and class mask: 0 grain, 1 pore, 2 lettering."""
@@ -113,18 +113,18 @@ def sample(r, n=256):
         for _ in range(r.integers(1, 5)):
             t = r.random() * np.pi; g += r.choice([-1, 1]) * amp * .5 * np.exp(-.5 * (((x - r.random() * n) * np.cos(t) + (y - r.random() * n) * np.sin(t)) / .8) ** 2)
     cls = np.zeros((n, n), np.uint8)
-    heavy = r.random() < .15                                                                  # thick lettering, often beside pores
+    heavy = r.random() < .12                                                                  # thick lettering, often beside pores
     if r.random() < (.8 if heavy else .45):                                                   # pores at junctions, and spots inside
         tri = (d[..., 2] - d[..., 0]) / 2; pore = tri + .1 * size * smooth(r, n, size / 2) * .5 < r.uniform(0, .12) * size * (smooth(r, n, size) > r.uniform(-.5, 1.5))
         if r.random() < .35: pore |= nd.gaussian_filter((r.random((n, n)) < r.uniform(.05, .6) / size ** 2).astype(float), .05 * size + .7) > .3 / (2 * np.pi * (.05 * size + .7) ** 2)
-        if r.random() < (.5 if heavy else .12): pore |= blobs(r, n)
+        if r.random() < (.5 if heavy else .25): pore |= blobs(r, n)
         g = np.where(pore, g.min() - r.uniform(0, 3) + r.uniform(0, .8) * smooth(r, n, r.uniform(2, 10)), g); cls[pore] = 1
         if r.random() < .4: g += r.uniform(.5, 2) * np.exp(-nd.distance_transform_edt(~pore) / 2) * ~pore
-    s = r.uniform(.3, 1.6) if r.random() < .7 else min(8, r.uniform(.04, .17) * typical(lab))
-    if heavy: g = ink(r, g, cls, s)
+    s = r.uniform(.3, 1.6) if r.random() < .7 else min(8, r.uniform(.04, .22) * typical(lab))
     g = nd.gaussian_filter(g, s)                                                              # some are far out of focus
     g = g + r.uniform(0, 1.2) * smooth(r, n, r.uniform(40, 120)); g = g * (1 + r.uniform(0, .5) * np.clip(smooth(r, n, 80), -1, 1))
     z = r.standard_normal((n, n)); z = nd.gaussian_filter(z, r.uniform(.3, .9)); g = g + np.exp(r.uniform(np.log(.03), np.log(.7))) * z / z.std()
+    if heavy: g = ink(r, g, cls)
     if r.random() < .35:
         t, box, val = text(r, n); lo, hi = g.min(), g.max(); lo, hi = lo - .2 * (hi - lo), hi + .2 * (hi - lo); f, k = (hi, lo) if val else (lo, hi)
         g = np.where(box, k, g); g = g * (1 - t) + f * t; cls[(nd.maximum_filter(t, 3) > .1) | box] = 2

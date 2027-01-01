@@ -70,12 +70,12 @@ def sample(r, n=256):
     hole = np.isin(lab, o[(np.cumsum(part[o]) < r.choice([0, r.uniform(0, .15)], p=[.2, .8]) * n * n) & (mean[o] > .45)]) | (lab == 0)
     g = np.where(hole, g - r.uniform(0, .8) * amp, g); cls[hole] = 1
     s = r.uniform(.03, .08) * size if soft else r.uniform(.4, max(.8, min(3, .05 * size)))
-    if r.random() < .15: g = ink(r, g, cls, s)
     g = nd.gaussian_filter(g, s)                     # out of focus
     g = g + r.uniform(0, .6) * smooth(r, n, r.uniform(40, 120)); g = g / g.std()
     if r.random() < .35: q = r.standard_normal((n, 1)); q = r.uniform(.1, .5) * (q if r.random() < .5 else np.abs(q)) * (r.random((n, 1)) < r.choice([r.uniform(.03, .2), r.uniform(.2, 1)])); g = g + (q if r.random() < .8 else nd.gaussian_filter1d(q, 1, axis=0))      # lines of the scan
     z = nd.gaussian_filter(r.standard_normal((n, n)), r.uniform(.3, .9)); g = g + np.exp(r.uniform(np.log(.05), np.log(.7))) * z / z.std()
     if r.random() < .15: g = np.clip(g, np.percentile(g, r.uniform(.5, 5)), np.percentile(g, r.uniform(93, 99.8)))    # too much contrast
+    if r.random() < .12: g = ink(r, g, cls)
     if r.random() < .2:
         t, box, val = text(r, n); lo, hi = g.min(), g.max(); lo, hi = lo - .2 * (hi - lo), hi + .2 * (hi - lo); f, k = (hi, lo) if val else (lo, hi)
         g = np.where(box, k, g); g = g * (1 - t) + f * t; cls[(nd.maximum_filter(t, 3) > .1) | box] = 2
