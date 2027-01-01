@@ -4,7 +4,7 @@ import { equivalentDiameter, joinRegions, measureRegions, outlinesOf, splitRegio
 import { areaWeighted, geometric, sizePercentiles, summarize } from './core/stats.js';
 import { distributionCharts, el, fmt } from './charts.js';
 import { csv, download } from './export.js';
-import { regionText } from './core/report.js';
+import { readNote, regionText } from './core/report.js';
 import { dot, legend, table } from './report.js';
 
 const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -117,6 +117,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       if (moved(g)) notes.push(`⚠ The region changed since the ${noun}s were found. Find them again to update.`);
       if (g.form !== form) notes.push(`⚠ These are the results for ${g.form === 'packed' ? 'densely packed grains' : 'separate particles'}. Press Find ${NOUN[form]}s to update.`);
       if (unit === 'px') notes.push('⚠ No scale is set, so lengths are in pixels.');
+      if (p.read) notes.push(readNote(p));
       if (grains.length && g.clarity < UNSURE[g.form]) notes.push(`⚠ Low reliability: many ${noun === 'grain' ? 'boundaries are hard to see in this image' : 'particles are hard to tell from the background or from each other'}. Compare the outlines with the image before you use the numbers.`);
       if (byArea.small >= 0.2) notes.push(`⚠ ${(100 * byArea.small).toFixed(0)} % of the ${noun}s are very small and cover only ${(100 * byArea.smallArea).toFixed(1)} % of the area of all. They pull mean and median down. Check in the image whether they are real; if not, leave them out or use the area-weighted mean.`);
       if (!grains.length) notes.push(`⚠ No ${noun}s were found.`);

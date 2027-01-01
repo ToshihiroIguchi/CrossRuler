@@ -15,7 +15,7 @@ import { initGrains } from './grains.js';
 import { initAreas } from './areas.js';
 import { initSizers } from './sizer.js';
 import { brushPixels } from './core/areas.js';
-import { layerSettings, regionText, scaleText } from './core/report.js';
+import { layerSettings, readNote, regionText, scaleText } from './core/report.js';
 import { copyOf, dot, legend, printReport } from './report.js';
 import { csv, gapCells, gapColumns, encodeLabels, decodeLabels, download } from './export.js';
 
@@ -139,7 +139,7 @@ async function setImage({ gray, rgba = null, chroma = null, width: w, height: h,
   canvas.getContext('2d').putImageData(new ImageData(toRgba({ gray, rgba }), w, h), 0, 0);
   const layer = new OffscreenCanvas(w, h);
   Object.assign(S, {
-    img: { gray, rgba, chroma, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], dims: dims.fresh(), grains: null, areas: areas.fresh(w * h), scale: null, read: null, pixel: null, fromFile: false, entered: false,
+    img: { gray, rgba, chroma, w, h, name, canvas }, strokes: layer, labels: new Uint8Array(w * h), undo: [], dims: dims.fresh(), grains: null, areas: areas.fresh(w * h), scale: null, read: null, auto: false, pixel: null, fromFile: false, entered: false,
     roi: { x: 0, y: 0, w, h }, angle: 0, result: null, excluded: new Set(), hover: null, drag: null,
   });
   $('fileName').translate = false; $('fileName').textContent = `${name} · ${w} × ${h} px`;
@@ -198,6 +198,7 @@ function applyProject(p) {
   if (Number.isFinite(p.angle)) S.angle = p.angle;
   setFields(p.options);
   $('voidLevel').value = p.options?.voidLevel ?? ''; // missing in older files
+  S.auto = p.lengthFrom === 'read' && +$('barLength').value > 0;
   if (Array.isArray(p.labels)) { S.labels = decodeLabels(p.labels, S.img.w * S.img.h); paintLabels(0, 0, S.img.w, S.img.h); }
   dims.load(p); areas.load(p);
 }
@@ -206,7 +207,7 @@ $('saveProject').onclick = async () => {
   const blob = await S.img.canvas.convertToBlob({ type: 'image/png' });
   const image = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
   download(`${base()}.crossruler.json`, JSON.stringify({
-    app: 'CrossRuler', version: 1, name: S.img.name, scale: S.scale, pixel: S.pixel, pixelFrom: S.pixel ? (S.fromFile ? 'file' : S.entered ? 'hand' : undefined) : undefined, roi: S.roi, angle: S.angle, options: fieldValues(),
+    app: 'CrossRuler', version: 1, name: S.img.name, scale: S.scale, pixel: S.pixel, pixelFrom: S.pixel ? (S.fromFile ? 'file' : S.entered ? 'hand' : undefined) : undefined, lengthFrom: S.auto ? 'read' : undefined, roi: S.roi, angle: S.angle, options: fieldValues(),
     measurements: dims.save(), areas: areas.save(), labels: encodeLabels(S.labels), image,
   }), 'application/json');
 };
@@ -232,7 +233,7 @@ async function openSample(v) {
       const r = await fetch('samples/nacre.jpg');
       if (!r.ok) throw new Error('The sample image could not be loaded.');
       await setImage(await decode(await r.blob()), 'nacre.jpg');
-      $('barLength').value = 2; $('unit').value = 'µm'; refresh();
+      $('barLength').value = 2; $('unit').value = 'µm'; S.auto = false; refresh();
     } else if (v === 'grains') {
       await setImage({ ...await ask('sample', { width: 900, height: 640, size: 46, spread: 0.35, line: -40, stripes: 0.2, relief: 12, noise: 9, blurSigma: 1.2, shade: 60, seed: 3 }), text: '' }, 'synthetic grains');
       setMode('grains'); grains.setForm('packed');
@@ -261,34 +262,49 @@ addEventListener('drop', (e) => {
 addEventListener('paste', (e) => { const f = [...e.clipboardData.files][0]; if (f) openFiles([f]); });
 
 // ---------- scale ----------
-/** Physical size of an image pixel, or pixels when no scale is known. */
+/** Physical size of an image pixel, or pixels when no scale is known. `read` is the length it rests on if that was only read from the image. */
 function pixelSize() {
   const sy = Math.max(0.01, +$('stretchY').value || 1);
   let p = S.pixel;
   if (!p && S.scale && +$('barLength').value > 0) {
     p = +$('barLength').value / Math.hypot(S.scale.x2 - S.scale.x1, S.scale.y2 - S.scale.y1);
   }
-  return p > 0 && Number.isFinite(p) ? { sx: p, sy: p * sy, unit: $('unit').value } : { sx: 1, sy, unit: 'px' };
+  return p > 0 && Number.isFinite(p) ? { sx: p, sy: p * sy, unit: $('unit').value, read: S.auto && !S.pixel ? `${$('barLength').value} ${$('unit').value}` : '' } : { sx: 1, sy, unit: 'px' };
 }
 const distance = (l, p = pixelSize()) => Math.hypot((l.x2 - l.x1) * p.sx, (l.y2 - l.y1) * p.sy);
 
-/** Read the length printed at the scale line. It is only offered, because one wrong character would change every result. */
+/** Take another scale line. A length that was only read belongs to the line before. */
+function setLine(l) {
+  S.scale = l;
+  if (S.auto) { S.auto = false; $('barLength').value = ''; }
+}
+/** Read the length printed at the scale line. */
 async function readLength() {
   const { img, scale } = S;
   S.read = null; showRead();
   if (!scale) return;
   const read = await ask('label', { line: scale }).catch(() => null); // it can still be entered
   if (S.img !== img || S.scale !== scale || !read) return;
-  S.read = read; refresh();
+  S.read = read; applyRead(); refresh();
+}
+/**
+ * Use the length that was read until somebody confirms or changes it. Anything entered by hand and the size stated by the file go
+ * first. An image of a batch that is being checked is there because its scale is in doubt, so it still has to be confirmed.
+ */
+function applyRead() {
+  const field = $('barLength');
+  if (!S.read || !S.scale || S.pixel || editing || field.value || field.validity.badInput) return;
+  S.auto = true; $('unit').value = S.read.unit; field.value = S.read.value;
+  if (document.activeElement === field) field.select(); // typing replaces it
 }
 /** The length read from the image, in the unit chosen. */
 const readValue = () => +((S.read.value * UNITS[S.read.unit]) / UNITS[$('unit').value]).toPrecision(6);
-/** Offer the length that was read, next to the text in the image, until it is entered. */
+/** Offer the length that was read, next to the text in the image, until it is entered or confirmed. */
 function showRead() {
-  const { read, img } = S, open = !!read && !(Math.abs(+$('barLength').value / readValue() - 1) < 1e-3);
+  const { read, img } = S, open = !!read && (S.auto || !(Math.abs(+$('barLength').value / readValue() - 1) < 1e-3));
   $('readRow').hidden = !open;
   if (!open) return;
-  $('readUse').textContent = `Use ${read.value} ${read.unit}`;
+  $('readUse').textContent = `${S.auto ? 'Confirm' : 'Use'} ${read.value} ${read.unit}`;
   // The box holds the middle of the letters only.
   const { x, y, w, h } = read.box, c = $('readPic'), sx = x - 1.2 * h, sy = y - h, sw = w + 2.4 * h, sh = 3 * h, k = Math.min(40 / sh, 180 / sw), dpr = devicePixelRatio || 1;
   c.width = Math.round(sw * k * dpr); c.height = Math.round(sh * k * dpr); c.style.width = `${sw * k}px`; c.style.height = `${sh * k}px`;
@@ -298,7 +314,7 @@ function showRead() {
 $('readUse').onclick = () => {
   const { value, unit } = S.read;
   if (S.pixel) { if (S.fromFile) S.pixel *= UNITS[$('unit').value] / UNITS[unit]; else S.pixel = null; }
-  $('unit').value = unit; $('barLength').value = value;
+  $('unit').value = unit; $('barLength').value = value; S.auto = false;
   refresh(); popup();
 };
 
@@ -307,17 +323,18 @@ $('detectBar').onclick = async () => {
   if (!bars.length) { $('scaleInfo').textContent = 'No scale bar found. Draw the scale line by hand.'; return; }
   // Repeated clicks step through the candidates. A pixel size from the file stays, to be compared with each of them.
   const i = bars.findIndex((b) => S.scale && Math.abs(b.x1 - S.scale.x1) < 0.5 && Math.abs(b.y1 - S.scale.y1) < 0.5);
-  S.scale = bars[(i + 1) % bars.length]; if (!S.fromFile) S.pixel = null; refresh(); $('barLength').focus(); readLength();
+  setLine(bars[(i + 1) % bars.length]); if (!S.fromFile) S.pixel = null; refresh(); $('barLength').focus(); readLength();
 };
 for (const id of ['barLength', 'unit', 'stretchY']) {
   $(id).oninput = () => {
+    if (id !== 'stretchY') S.auto = false;
     if (id === 'barLength' && !S.fromFile) S.pixel = null; // a pixel size from the file is only compared with this length
     if (id === 'unit' && S.pixel && S.unit) S.pixel *= UNITS[S.unit] / UNITS[$('unit').value];
     refresh();
   };
 }
 for (const id of ['barLength', 'pixelSize']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { $(id).blur(); popup(); } });
-$('pixelSize').onchange = () => { S.pixel = +$('pixelSize').value > 0 ? +$('pixelSize').value : null; S.fromFile = false; S.entered = !!S.pixel; refresh(); };
+$('pixelSize').onchange = () => { S.pixel = +$('pixelSize').value > 0 ? +$('pixelSize').value : null; S.fromFile = false; S.entered = !!S.pixel; applyRead(); refresh(); };
 
 // ---------- region and angle ----------
 for (const id of ['fullRoi', 'grainFullRoi', 'areaFullRoi']) $(id).onclick = () => { S.roi = { x: 0, y: 0, w: S.img.w, h: S.img.h }; refresh(); };
@@ -398,7 +415,7 @@ const view = new Viewer($('view'), {
     const l = line(d.a, d.b), len = Math.hypot(l.x2 - l.x1, l.y2 - l.y1);
     if (p === null) { view.render(); return; }
     if (len >= 3) {
-      if (S.tool === 'scale') { S.scale = l; S.pixel = null; S.fromFile = false; popup('scaleMenu'); $('barLength').focus(); readLength(); }
+      if (S.tool === 'scale') { setLine(l); S.pixel = null; S.fromFile = false; popup('scaleMenu'); $('barLength').focus(); readLength(); }
       if (S.tool === 'direction') S.angle = Math.round(normalizeAngle((Math.atan2(l.y2 - l.y1, l.x2 - l.x1) * 180) / Math.PI) * 100) / 100;
       if (S.tool === 'roi') S.roi = clampRoi({ x: Math.min(l.x1, l.x2), y: Math.min(l.y1, l.y2), w: Math.abs(l.x2 - l.x1) + 1, h: Math.abs(l.y2 - l.y1) + 1 }, S.img.w, S.img.h);
       setTool('pan');
@@ -645,6 +662,7 @@ function showResults() {
 
   const r = S.result, notes = [r.drawn === 'used' ? 'Measured between the coloured lines in the image. Their centres are taken as the interfaces.' : r.trained ? 'Phases learned from your strokes.' : r.reused ? 'Phases learned from the strokes on the reference image.' : 'Phases separated automatically by brightness.'];
   if (unit === 'px') notes.push('⚠ No scale is set, so lengths are in pixels.');
+  if (pixelSize().read) notes.push(readNote(pixelSize()));
   if (r.drawn === 'removed') notes.push('Coloured marks in the region were ignored, because they do not outline the layers. The layers were measured by brightness.');
   if (r.blurSigma) {
     notes.push(`Image blur: ${fmt(r.blurSigma, 2)} px (Gaussian σ).`);
@@ -748,13 +766,15 @@ const batch = initBatch({
   /** Whether the current image has a result that belongs to its present settings. */
   analyzed: () => !!S.result && signature() === S.result.signature,
   setup() {
-    const p = pixelSize();
+    // For other images, a length that was only read is none that was entered: theirs are then read and have to be confirmed.
+    const p = pixelSize(), fields = fieldValues(), each = $('batchScale').value === 'each';
+    if (S.auto) fields.barLength = '';
     return {
-      reference: S.img.name, ref: { w: S.img.w, h: S.img.h }, fields: fieldValues(), labels: S.labels.some((v) => v) ? S.labels.slice() : null, refAngle: S.angle, roi: S.roi, options: options(),
+      reference: S.img.name, ref: { w: S.img.w, h: S.img.h }, fields, labels: S.labels.some((v) => v) ? S.labels.slice() : null, refAngle: S.angle, roi: S.roi, options: options(),
       angle: $('batchAngle').value === 'same' ? S.angle : null,
       scaling: {
         mode: $('batchScale').value, pixel: p.sx, refPixel: p.unit === 'px' ? null : p.sx, stretchY: p.sy / p.sx,
-        unit: $('batchScale').value === 'each' ? $('unit').value : p.unit, barLength: +$('barLength').value || 0,
+        unit: each ? $('unit').value : p.unit, barLength: each && S.auto ? 0 : +$('barLength').value || 0, read: p.read,
       },
     };
   },
@@ -861,7 +881,7 @@ $('editSave').onclick = async () => {
 
 /** What a known pixel size means for the scale line, and how that agrees with the printed length if it was entered. */
 function compareScale(p) {
-  const length = distance(S.scale, p), entered = +$('barLength').value, printed = entered > 0 ? entered : S.read ? readValue() : 0;
+  const length = distance(S.scale, p), entered = S.auto ? 0 : +$('barLength').value, printed = entered > 0 ? entered : S.read ? readValue() : 0;
   const source = entered > 0 ? 'the length you entered' : `the length read from the image, ${S.read?.value} ${S.read?.unit}`;
   const text = `The green line would then be about ${+length.toPrecision(3)} ${p.unit} long.`;
   if (!(S.fromFile && printed > 0)) return `${text} Compare this with the length printed at the scale bar.`;
@@ -878,7 +898,7 @@ function refresh() {
   $('angle').value = S.angle;
   $('pixelSize').value = p.unit === 'px' ? '' : +p.sx.toPrecision(6);
   document.querySelectorAll('.unit').forEach((u) => { u.textContent = `${S.unit} per px`; });
-  $('scaleInfo').textContent = p.unit !== 'px' ? `1 px = ${fmt(p.sx)} ${p.unit}${S.pixel && S.fromFile ? ' (read from the file)' : ''}${S.pixel && S.scale ? `. ${compareScale(p)}` : ''}`
+  $('scaleInfo').textContent = p.unit !== 'px' ? `1 px = ${fmt(p.sx)} ${p.unit}${S.pixel && S.fromFile ? ' (read from the file)' : ''}${S.pixel && S.scale ? `. ${compareScale(p)}` : ''}${p.read ? `. Read from the image: the green line stands for ${p.read}. Check that it covers the scale bar and compare the length with the picture, then confirm it or enter another one.` : ''}`
     : S.scale ? `Scale line: ${fmt(Math.hypot(S.scale.x2 - S.scale.x1, S.scale.y2 - S.scale.y1))} px. ${S.read ? `The length printed there was read as ${S.read.value} ${S.read.unit}. Compare it with the picture, then use it or enter another one.` : 'Enter the length it stands for.'}` : 'No scale yet: results will be in pixels.';
   showRead();
   const has = [0, 0, 0, 0];
@@ -894,7 +914,8 @@ function refresh() {
   if (has[1] || has[2] || has[3]) for (let i = 0; i < S.labels.length; i++) if (S.labels[i]) hash = (Math.imul(hash, 31) + i * 4 + S.labels[i]) | 0;
   labelVersion = hash;
   batch.rename(); gate();
-  $('scaleOpen').textContent = p.unit === 'px' ? (S.read ? `⚠ Confirm scale: ${S.read.value} ${S.read.unit}?` : '⚠ Set scale') : `1 px = ${fmt(p.sx)} ${p.unit}`; $('scaleOpen').classList.toggle('stale', p.unit === 'px');
+  $('scaleOpen').textContent = p.unit === 'px' ? (S.read ? `⚠ Confirm scale: ${S.read.value} ${S.read.unit}?` : '⚠ Set scale') : `1 px = ${fmt(p.sx)} ${p.unit}${p.read ? ' (auto)' : ''}`; $('scaleOpen').classList.toggle('stale', p.unit === 'px' || !!p.read);
+  $('scaleOpen').title = p.read ? `Read from the image: ${p.read}. Check it here.` : '';
   if (S.result) showResults(); else showSummary();
   dims.show(); grains.show(); areas.show();
   view.render();
