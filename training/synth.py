@@ -7,6 +7,10 @@ from PIL import Image, ImageDraw, ImageFont
 def smooth(r, n, s):
     f = nd.gaussian_filter(r.standard_normal((n, n)), s, mode='wrap'); return f / (f.std() + 1e-9)
 
+def typical(lab):
+    """Median diameter of the labelled parts, without specks; 0 if there are none. Blur beyond a share of it hides the outlines."""
+    a = np.unique(lab, return_counts=True)[1]; a = a[a > 20]; return float(np.sqrt(4 * np.median(a) / np.pi)) if len(a) else 0.
+
 def seeds(r, n, size):
     """Random packing of discs: large ones first, on a hash grid."""
     spread = r.choice([0.15, 0.3, 0.5, 0.75], p=[.2, .4, .25, .15]); pad = 1.5 * size; L = n + 2 * pad
@@ -92,7 +96,8 @@ def sample(r, n=256):
         if r.random() < .35: pore |= nd.gaussian_filter((r.random((n, n)) < r.uniform(.05, .6) / size ** 2).astype(float), .05 * size + .7) > .3 / (2 * np.pi * (.05 * size + .7) ** 2)
         g = np.where(pore, g.min() - r.uniform(0, 3) + r.uniform(0, .8) * smooth(r, n, r.uniform(2, 10)), g); cls[pore] = 1
         if r.random() < .4: g += r.uniform(.5, 2) * np.exp(-nd.distance_transform_edt(~pore) / 2) * ~pore
-    g = nd.gaussian_filter(g, r.uniform(.3, 1.6)); g = g + r.uniform(0, 1.2) * smooth(r, n, r.uniform(40, 120)); g = g * (1 + r.uniform(0, .5) * np.clip(smooth(r, n, 80), -1, 1))
+    g = nd.gaussian_filter(g, r.uniform(.3, 1.6) if r.random() < .7 else min(8, r.uniform(.04, .17) * typical(lab)))    # some are far out of focus
+    g = g + r.uniform(0, 1.2) * smooth(r, n, r.uniform(40, 120)); g = g * (1 + r.uniform(0, .5) * np.clip(smooth(r, n, 80), -1, 1))
     z = r.standard_normal((n, n)); z = nd.gaussian_filter(z, r.uniform(.3, .9)); g = g + np.exp(r.uniform(np.log(.03), np.log(.7))) * z / z.std()
     if r.random() < .35:
         t, box, val = text(r, n); lo, hi = g.min(), g.max(); lo, hi = lo - .2 * (hi - lo), hi + .2 * (hi - lo); f, k = (hi, lo) if val else (lo, hi)

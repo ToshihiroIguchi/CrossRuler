@@ -5,7 +5,7 @@ For separate particles these are valp.npz and realp/, where 0 is the background.
 import sys, time, math, glob, numpy as np, torch, torch.nn.functional as F
 from scipy import ndimage as nd
 from net import Net
-from synth import normalise
+from synth import normalise, typical
 particles = '--particles' in sys.argv
 if particles: sys.argv.remove('--particles')
 out, minutes = sys.argv[1], float(sys.argv[2]); data = sys.argv[3] if len(sys.argv) > 3 else 'train.npz'; start = sys.argv[4] if len(sys.argv) > 4 else None
@@ -21,7 +21,7 @@ def real(n=256):
     y = y + r.uniform(0, max(0, H - n / z)); x = x + r.uniform(0, max(0, W - n / z)); per = lambda q, m: np.abs((q + m - 1) % (2 * m - 2) - (m - 1)) if m > 1 else q * 0
     y, x = (H - 1) - per(y, H), (W - 1) - per(x, W)
     q = nd.map_coordinates(nd.gaussian_filter(g, .4 / z) if z < 1 else g, [y, x], order=1); t = l[np.rint(y).astype(int), np.rint(x).astype(int)]
-    q = normalise(q); q = nd.gaussian_filter(q, r.uniform(0, 1.2)); u = nd.gaussian_filter(r.standard_normal((n, n)), r.uniform(.3, .9)); q = q + np.exp(r.uniform(np.log(.03), np.log(.8))) * u / u.std()
+    q = normalise(q); q = nd.gaussian_filter(q, r.uniform(0, 1.2) if particles or r.random() < .7 else r.uniform(1.2, max(1.2, min(5, .17 * typical(t[t < 65536]))))); u = nd.gaussian_filter(r.standard_normal((n, n)), r.uniform(.3, .9)); q = q + np.exp(r.uniform(np.log(.03), np.log(.8))) * u / u.std()
     if r.random() < .3: q = q + r.uniform(.5, 2) * nd.gaussian_filter(r.standard_normal((n, n)), 40) * 100
     if particles: return normalise(q), np.uint8(edges(t) + 2 * (t == 0))
     return normalise(q), np.uint8(edges(t & 0xffff) * (t < 65536) + 8 + 4 * (t >= 65536))
