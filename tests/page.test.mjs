@@ -17,6 +17,11 @@ test('the units offered are the known ones', () => {
   assert.deepEqual([...units.matchAll(/value="([^"]*)"/g)].map((m) => m[1]), Object.keys(UNITS));
 });
 
+test('the colours are chosen before the page is drawn, and every choice is offered', () => {
+  assert.match(page.split('</head>')[0], /<script src="js\/theme.js"><\/script>/, 'not a module and not deferred');
+  assert.deepEqual([...page.matchAll(/data-theme-choice="([^"]+)"/g)].map((m) => m[1]), ['system', 'light', 'dark']);
+});
+
 test('the page does not lead to other sites', () => assert.doesNotMatch(page, /(?:href|src)="(?:https?:)?\/\//));
 
 test('every element the scripts look up exists once', () => {
