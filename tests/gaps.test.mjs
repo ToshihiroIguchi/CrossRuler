@@ -1,7 +1,7 @@
 import './kernels.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { run } from './helpers.mjs';
+import { errors, run } from './helpers.mjs';
 import { findGaps, gapStats } from '../js/core/gaps.js';
 import { alongScale } from '../js/core/scale.js';
 import { analyze } from '../js/core/analyze.js';
@@ -250,4 +250,31 @@ test('the shortest reliable length is given for each layer', () => {
   const found = direct((i) => (i === 2 ? 115 : 170), 20, 0);
   assert.ok(found[2].resolution > found[0].resolution);
   assert.equal(found[0].resolution, 3);
+});
+
+/** One void of 13 px per layer, whose surroundings glow as in images with charging. */
+const glowing = (spec = {}, k = 1, glow = 45) => {
+  const places = Array.from({ length: 8 }, (_, i) => ({ layer: 2 * i + 1, from: (-60 + (i % 4) * 40) * k, to: (-47 + (i % 4) * 40) * k, level: VOID, glow, reach: 6 * k }));
+  return run({ width: 400 * k, height: 230 * k, layers: 17, thicknessA: 10 * k, thicknessB: 13 * k, spread: 0.05, levelA: 130, levelB: 100, blurSigma: 0.8 * k, noise: 2, breaks: places, ...spec }, { roi: { x: 10, y: 8, w: 400 * k - 20, h: 230 * k - 16 } });
+};
+for (const [name, spec, k] of [['bright layers', {}, 1], ['another stack', { seed: 5 }, 1], ['shaded and wavy', { shadeX: 30, waviness: 2 }, 1], ['dark layers', { levelA: 100, levelB: 130 }, 1], ['more pixels', {}, 2]]) {
+  test(`the glow around voids neither changes the thickness nor hides the voids: ${name}`, () => {
+    const { s, res } = glowing(spec, k), phase = spec.levelA === 100 ? 'B' : 'A', g = stats(res, phase);
+    assert.equal(g.count, g.layers);
+    assert.ok(g.layers >= 7 && Math.abs(g.void / g.layers - 13 * k) < 3 * k, `${g.void / g.layers} px of void per layer`);
+    assert.equal(stats(res, phase === 'A' ? 'B' : 'A').count, 0);
+    let lines = 0, wrong = 0;
+    for (const e of errors(s, res)) {
+      const { samples } = res.layers.find((l) => l.id === e.id);
+      assert.ok(Math.abs(e.got - e.truth) < 0.5 * k, `${e.id}: ${e.got} instead of ${e.truth}`);
+      lines += samples.length;
+      wrong += samples.filter((x) => Math.abs(x.thickness - e.truth) > 0.25 * e.truth).length;
+    }
+    assert.ok(wrong < 0.005 * lines, `${wrong} of ${lines} measurements are wrong`); // single lines right at the border of a void
+  });
+}
+
+test('measurements beside voids without glow are kept', () => {
+  const { res } = glowing({}, 1, 0), a = res.layers.filter((l) => l.phase === 'A');
+  for (const l of a) assert.ok(l.samples.length >= 200 * (1 - 13 / 380) - 3, `${l.samples.length} lines`);
 });

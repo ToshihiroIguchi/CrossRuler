@@ -5,6 +5,7 @@ import { rng } from './forest.js';
  * The image is rendered from exact interface positions, so the true thickness of every layer is known.
  * Lengths are in pixels; levels are grey values. `breaks` interrupts layers of phase A at known places along them, measured
  * from the image centre: { layer, from, to, level }, filled by phase B or, with a level, by something of that grey value.
+ * With `glow` its surroundings are brighter by that many grey levels at its border, falling by a factor of e every `reach` px.
  * `core` gives the middle of every layer of phase A another grey level, over a share of its thickness: { level, share }.
  */
 export function makeStack({
@@ -76,6 +77,11 @@ export function makeStack({
           if (v < edges[i] - cut || v > edges[i + 1] + cut) continue;
           extra += 0.5 * (erf((v - edges[i]) * k) - erf((v - edges[i + 1]) * k)) * toneAt(i, u);
         }
+      }
+      for (const b of breaks) {
+        if (!b.glow) continue;
+        const far = Math.hypot(Math.max(0, b.from - u, u - b.to), Math.max(0, edges[b.layer] - v, v - edges[b.layer + 1]));
+        if (far > 0) extra += b.glow * Math.exp(-far / b.reach);
       }
       const shade = (shadeX * dx) / width + (shadeY * dy) / height;
       if (grains) f += (1 - f) * grains[y * width + x];

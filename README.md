@@ -92,7 +92,7 @@ First open an image and set its scale with the buttons at the top. Then choose w
 
 *Details* below the image, folded away at first, has the distributions, the single layers and the CSV and PNG files. Clear the box of any layer there that should not count. Outermost layers that are much thicker than the others are left out at first; tick their box to include them. The same holds for surroundings of the stack that end without a visible interface; a warning then asks you to check the layers beside them. Layers of other materials beside the stack, such as a cover, are left out as well; those that lie completely inside the region are listed under the phase that alternates with their neighbour.
 
-Interruptions are marked with bars along the layer: magenta for voids, yellow where something else fills the gap, white if unclear. If voids are not recognised, open *Settings* and enter the grey level (0 to 255) below which something is a void. *Interruptions CSV* in *Details* lists every one with its length and position.
+Interruptions are marked with bars along the layer: magenta for voids, yellow where something else fills the gap, white if unclear. If voids are not recognised, open *Settings* and enter the grey level (0 to 255) below which something is a void. *Interruptions CSV* in *Details* lists every one with its length and position. The surroundings of a void can glow, which blurs the interfaces beside it. Lines on which that displaces an interface are left out of the thickness, so a few lines can be missing around a void.
 
 ### Images with drawn lines
 

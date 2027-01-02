@@ -259,8 +259,9 @@ function edgeWidth(lines) {
   return lo;
 }
 
-function refineAll(lines, o) {
-  const blur = estimateBlur(lines, o.reach);
+/** `clean` are the lines that tell the blur. */
+function refineAll(lines, o, clean = lines) {
+  const blur = estimateBlur(clean, o.reach);
   for (const l of lines) refineLine(l, l.g, 0, o.reach);
   // If the interfaces are clearly steeper than the blur allows, or hardly show at all, something else was taken for blur.
   const edge = edgeWidth(lines), sure = edge === null || (blur <= 2 * edge + 2 && edge <= 10 * blur + 2), sigma = o.blurCorrection && sure ? blur : 0;
@@ -395,6 +396,71 @@ function isLayer(samples, lines, share) {
   return samples.length >= 0.4 * open || aligned(samples);
 }
 
+/**
+ * Leave out measurements that the bright glow around a void has displaced. In the glow the darker phase passes the level
+ * midway between the phases on a gentle slope, away from the real interface. So a measurement is dropped if a void is near and one of
+ * its interfaces is both much less steep than usual and shifted into the darker phase, compared with sound places beside it.
+ * A layer that really becomes thicker beside a void keeps its steep interfaces and stays.
+ */
+function withoutGlow(samples, lines, { data, mask, frame: { w, h } }, width) {
+  const n = samples.length, near = (a, i) => median(a.slice(Math.max(0, i - 15), i + 16)), d = Math.max(1.5, 1.5 * width);
+  const core = (g, r) => { let sum = 0; for (let v = r.c0; v <= r.c1; v++) sum += g[v]; return sum / (r.c1 - r.c0 + 1); };
+  const own = [], next = [];
+  for (const s of samples) {
+    const { g, runs } = lines[s.line], k = runs.findIndex((r) => r.a === s.a && r.b === s.b), beside = [runs[k - 1], runs[k + 1]].filter(Boolean);
+    own.push(core(g, s));
+    next.push(beside.length ? beside.reduce((t, r) => t + core(g, r), 0) / beside.length : own.at(-1));
+  }
+  const bright = median(own) > median(next) ? 1 : -1, size = median(samples.map((s) => s.end - s.start)), limit = Math.max(1, 0.1 * size);
+  const doubtful = new Uint8Array(n), inVoid = new Uint8Array(n);
+  /** Grey level of voids: as far below the darker phase as the brighter one is above it. */
+  const darkAt = (i) => { const a = near(own, i), b = near(next, i); return Math.min(a, b) - Math.max(8, Math.abs(a - b)); };
+  for (const [key, side] of [['start', -1], ['end', 1]]) {
+    const at = (g, x) => { const c = Math.max(0, Math.min(h - 1, x)), v = Math.min(h - 2, Math.floor(c)); return g[v] + (c - v) * (g[v + 1] - g[v]); };
+    const rise = samples.map((s) => { const { g } = lines[s.line]; return bright * side * (at(g, s[key] - d) - at(g, s[key] + d)); }), usual = median(rise);
+    const place = samples.map((s) => s[key]), steep = samples.map((_, i) => i).filter((i) => rise[i] >= 0.6 * usual && Math.abs(place[i] - near(place, i)) < size / 3);
+    if (!(usual > 0) || !steep.length) continue;
+    const shift = samples.map((s, i) => {
+      const k = steep.findIndex((j) => j > i), m = k < 0 ? steep.length : k;
+      const places = [steep.slice(Math.max(0, m - 5), m), steep.slice(m, m + 5)].filter((x) => x.length).map((x) => median(x.map((j) => samples[j][key])));
+      return bright * side * (s[key] - places.reduce((p, q) => p + q) / places.length);
+    });
+    // Noise also flattens and moves interfaces, but not by more than it usually does and not on several lines in a row.
+    // Lines on which the layer was lost altogether count too. Right at the void the glow can be steep, so a third is enough.
+    const far = Math.max(limit, 4 * 1.4826 * median(shift.map(Math.abs)));
+    for (let i = 0, j; i < n; i = j + 1) {
+      j = i;
+      if (shift[i] <= far) continue;
+      while (j + 1 < n && shift[j + 1] > far) j++;
+      const before = i ? samples[i - 1].line : -1, after = j + 1 < n ? samples[j + 1].line : lines.length;
+      if (after - before > 3 && 3 * rise.slice(i, j + 1).filter((x) => x < 0.6 * usual).length >= j + 1 - i) doubtful.fill(1, i, j + 1);
+    }
+    // Where the glow hides the layer behind a void, the void looks like a part of the darker phase.
+    if (bright < 0) samples.forEach((s, i) => {
+      if (-shift[i] <= far) return;
+      const { g } = lines[s.line], [a, b] = [s[key], s[key] + side * shift[i]].sort((p, q) => p - q);
+      let sum = 0, count = 0;
+      for (let v = Math.max(0, Math.ceil(a)); v <= Math.min(h - 1, b); v++) { sum += g[v]; count++; }
+      if (count && sum / count < darkAt(i)) inVoid[i] = 1;
+    });
+  }
+  if (!doubtful.includes(1) && !inVoid.includes(1)) return samples;
+  /** Whether something clearly darker than both phases lies within about two layers. */
+  const reach = Math.ceil(2 * size);
+  const voidNear = (i) => {
+    const dark = darkAt(i), { start, end } = samples[i], u = lines[samples[i].line].u;
+    for (let v = Math.max(1, Math.floor(start) - reach); v <= Math.min(h - 2, end + reach); v++) for (let x = Math.max(1, u - reach); x <= Math.min(w - 2, u + reach); x++) {
+      const c = v * w + x;
+      if (!mask[c] || data[c] >= dark) continue;
+      let sum = 0, count = 0; // a single dark pixel can be noise
+      for (let q = -w; q <= w; q += w) for (let p = -1; p <= 1; p++) if (mask[c + q + p]) { sum += data[c + q + p]; count++; }
+      if (count > 4 && sum / count < dark) return true;
+    }
+    return false;
+  };
+  return samples.filter((_, i) => !inVoid[i] && !(doubtful[i] && voidNear(i)));
+}
+
 /** Put layers in their order across the stack and name them by phase and number. */
 export function numberLayers(layers) {
   const no = { A: 0, B: 0 };
@@ -409,7 +475,7 @@ export function numberLayers(layers) {
  */
 export const measure = (region, opts = {}) => withProfiles([region.prob, region.data], region.mask, region.frame.w, region.frame.h, (profileAt) => measureLayers(region, profileAt, opts));
 
-function measureLayers({ prob, data, frame }, profileAt, opts) {
+function measureLayers({ prob, data, mask, frame }, profileAt, opts) {
   const { w, h } = frame;
   const o = {
     lines: 200, halfBand: 1, minThickness: null, defaultMin: 3, refine: true, blurCorrection: true, minContinuity: 0.15, ...opts,
@@ -446,17 +512,33 @@ function measureLayers({ prob, data, frame }, profileAt, opts) {
   if (fill.size) lines = scan(o.minThickness, fill);
   skipBridges(lines, real, maxGap);
 
-  const { blur, blurSure } = o.refine ? refineAll(lines, o) : { blur: null, blurSure: true }; // known even if it is not corrected for
-  const blurSigma = o.blurCorrection && blurSure ? blur : null;
-  for (const l of lines) l.runs = l.runs.filter((r) => r.phase && r.end > r.start);
-
-  const tracks = track(lines, maxGap);
+  const scanned = lines.map((l) => l.runs);
+  const follow = (clean) => {
+    lines.forEach((l, i) => { l.runs = scanned[i]; for (const r of l.runs) if (!r.skip) r.merged = false; });
+    const { blur, blurSure } = o.refine ? refineAll(lines, o, clean) : { blur: null, blurSure: true }; // known even if it is not corrected for
+    for (const l of lines) l.runs = l.runs.filter((r) => r.phase && r.end > r.start);
+    // The glow around voids also passes for a wide blur, so the steepness of the interfaces tells how wide they are.
+    const width = o.refine ? Math.min(blur, edgeWidth(lines) ?? blur) : 0, found = [], glow = new Set();
+    let dropped = 0;
+    for (const t of track(lines, maxGap)) {
+      const all = applyShift(t.samples.filter((s) => s.complete));
+      if (!all.length) continue;
+      if (!isLayer(all, lines, o.minContinuity)) { dropped++; continue; }
+      const good = o.refine ? withoutGlow(all, lines, { data, mask, frame }, width) : all;
+      if (good.length < all.length) { const kept = new Set(good); for (const s of all) if (!kept.has(s)) glow.add(s.line); }
+      if (good.length) found.push({ t, good });
+    }
+    return { blur, blurSure, found, dropped, glow };
+  };
+  let result = follow(lines);
+  // Glow makes the blur look wider than it is, so the blur is estimated again without the lines that show it.
+  if (result.glow.size) {
+    const clean = lines.filter((_, i) => !result.glow.has(i));
+    if (clean.length >= 0.25 * lines.length) result = follow(clean);
+  }
+  const { blur, blurSure, found, dropped } = result, blurSigma = o.blurCorrection && blurSure ? blur : null;
   const layers = [];
-  let dropped = 0;
-  for (const t of tracks) {
-    const good = applyShift(t.samples.filter((s) => s.complete));
-    if (!good.length) continue;
-    if (!isLayer(good, lines, o.minContinuity)) { dropped++; continue; }
+  for (const { t, good } of found) {
     // Lines on which this layer could have been measured, judged at its nearest known position.
     let possible = 0, inside = 0, j = 0;
     for (let i = 0; i < lines.length; i++) {
