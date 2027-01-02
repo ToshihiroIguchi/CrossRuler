@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import './kernels.mjs';
 import { compareGrains, loadModel } from './grain-helpers.mjs';
 import { BACKGROUND, GRAIN, LETTERING } from '../js/core/grains.js';
-import { blurOf, confirms, findParticlesSteps, firstUseful, kindsOf } from '../js/core/particles.js';
+import { better, blurOf, findParticlesSteps, firstUseful, kindsOf, look } from '../js/core/particles.js';
 import { blur } from '../js/core/image.js';
 import { runSteps } from '../js/core/steps.js';
 import { makeParticles } from '../js/core/synthetic-grains.js';
@@ -62,6 +62,27 @@ test('the blur of faint particles in strong noise is not measured as sharp', () 
   assert.ok(!(blurOf(s.gray, 400, 300) < 1.5)); // it may be unknown
 });
 
+test('very strong blur is recognised', () => {
+  for (const blurSigma of [8, 12, 16]) {
+    const s = makeParticles({ width: 600, height: 450, size: 150, cover: 0.3, blurSigma, rough: 1, noise: 3, rim: 0, seed: 5 }), found = blurOf(s.gray, 600, 450);
+    assert.ok(found > 3, JSON.stringify({ blurSigma, found })); // measured too small, but far above the limit of 1.5
+  }
+});
+
+test('black parts and rows or columns of varying brightness do not hide the blur', () => {
+  const w = 600, h = 450, plain = (spec) => makeParticles({ width: w, height: h, size: 60, cover: 0.3, rim: 0, noise: 3, seed: 5, blurSigma: 4, ...spec }).gray;
+  for (const rows of [200, 300]) assert.ok(blurOf(plain().fill(0, 0, rows * w), w, h) > 2.5, 'margin');
+  const dark = plain({ noise: 6 }), cut = dark.toSorted()[Math.floor(0.3 * dark.length)];
+  assert.ok(blurOf(dark.map((v) => Math.max(0, v - cut)), w, h) > 2, 'cut off at black');
+  const jitter = makeParticles({ width: 600, height: 1, cover: 0, noise: 6, blurSigma: 0, seed: 3 }).gray, mean = jitter.reduce((s, v) => s + v, 0) / 600;
+  for (const along of [(i) => Math.floor(i / w), (i) => i % w]) {
+    const add = (v, i) => v + jitter[along(i)] - mean;
+    assert.ok(!(blurOf(plain({ size: 40, cover: 0.02, noise: 2 }).map(add), w, h) < 1.5));
+    assert.ok(blurOf(plain({ size: 150, noise: 2 }).map(add), w, h) > 2);
+    assert.ok(Number.isNaN(blurOf(plain({ cover: 0, noise: 2 }).map(add), w, h)), 'nothing but noise');
+  }
+});
+
 test('shading is no blurred edge', () => {
   for (const shade of [40, 80]) for (const noise of [0, 1, 6]) {
     const s = makeParticles({ width: 600, height: 450, cover: 0, shade, noise });
@@ -92,18 +113,21 @@ test('sizes at which particles vanish are left out', () => {
   assert.equal(firstUseful([blind, few]), 1, 'a few particles count too');
 });
 
-test('other outlines replace the usual ones only if they show more than specks', () => {
-  const of = (...boxes) => { // boxes: [x, y, width, height] in an image of 40 x 40 pixels
+test('other outlines replace the usual ones, or add to them, only if they show more than specks', () => {
+  const of = (typical, ...boxes) => { // boxes: [x, y, width, height] in an image of 40 x 40 pixels
     const labels = new Int32Array(1600); boxes.forEach(([x, y, w, h], l) => { for (let v = y; v < y + h; v++) labels.fill(l + 1, v * 40 + x, v * 40 + x + w); });
-    return { labels, kind: [BACKGROUND, ...boxes.map(() => GRAIN)], typical: 18 };
+    return { labels, kind: [BACKGROUND, ...boxes.map(() => GRAIN)], sure: [0, ...boxes.map(() => 0.9)], typical };
   };
-  const one = of([2, 2, 16, 16]);
-  assert.equal(confirms(one, of([2, 2, 16, 16], [30, 2, 3, 3], [30, 20, 3, 3], [5, 30, 3, 3])), true, 'the same with specks');
-  assert.equal(confirms(one, of([2, 2, 16, 16], [20, 20, 16, 16])), false, 'a particle was missed');
-  const large = of([0, 0, 25, 25]); large.typical = 14;
-  assert.equal(confirms(large, { ...of([0, 0, 25, 25], [28, 28, 10, 10]), typical: 14 }), false, 'a small one was missed');
-  assert.equal(confirms(one, of([2, 2, 7, 16], [10, 2, 8, 16])), false, 'two were joined');
-  assert.equal(confirms(of(), one), false);
+  const one = of(18, [2, 2, 16, 16]), specks = [[30, 2, 3, 3], [30, 20, 3, 3], [5, 30, 3, 3]], missed = of(18, [2, 2, 16, 16], [20, 20, 16, 16]), joined = of(8, [2, 2, 7, 16], [10, 2, 8, 16]);
+  assert.equal(better(one, of(18, [2, 2, 16, 16], ...specks)), one, 'the same with specks');
+  assert.equal(better(one, missed), missed, 'a particle was missed');
+  assert.equal(better(one, joined), joined, 'two were joined');
+  assert.equal(better(of(0), one), one);
+  const large = of(28, [0, 0, 25, 25]), other = of(14, [0, 0, 24, 25], [28, 28, 10, 10], ...specks.map(([x, y, w, h]) => [x, y + 1, w, h])), both = better(large, other);
+  assert.deepEqual(both.kind, [BACKGROUND, GRAIN, GRAIN], 'a small one is added, without the specks');
+  assert.deepEqual([both.labels[0], both.labels[24], both.labels[30 * 40 + 30], both.labels[4 * 40 + 31]], [1, 1, 2, 0], 'the others stay as they were');
+  other.sure[2] = 0.3;
+  assert.equal(better(large, other), large, 'what may be background is not added');
 });
 
 test('an image without particles has none', () => {
@@ -118,4 +142,12 @@ test('regions that look like lettering count as such only if most of them are no
   const all = new Float32Array(w * h).fill(0.9), some = all.map((v, i) => (labels[i] === 3 ? v : 0));
   assert.deepEqual(kindsOf(labels, 4, all, w), [BACKGROUND, LETTERING, LETTERING, LETTERING]);
   assert.deepEqual(kindsOf(labels, 4, some, w), [BACKGROUND, GRAIN, GRAIN, GRAIN]);
+});
+
+test('lettering among round regions is known, so that it can be left out when the blur is measured', () => {
+  const w = 40, labels = new Int32Array(w * 20), box = (l, x, y, a, b) => { for (let v = y; v < y + b; v++) labels.fill(l, v * w + x, v * w + x + a); };
+  box(1, 2, 2, 3, 12); box(2, 12, 2, 7, 7); box(3, 24, 2, 7, 7);
+  const { kind, letters } = look(labels, 4, Float32Array.from(labels, (l) => (l ? 0.9 : 0)), w);
+  assert.deepEqual(kind, [BACKGROUND, GRAIN, GRAIN, GRAIN]);
+  assert.deepEqual(letters, [1]);
 });
