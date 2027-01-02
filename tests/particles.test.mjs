@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import './kernels.mjs';
 import { compareGrains, loadModel } from './grain-helpers.mjs';
 import { BACKGROUND, GRAIN, LETTERING } from '../js/core/grains.js';
-import { blurOf, findParticlesSteps, firstUseful, kindsOf } from '../js/core/particles.js';
+import { blurOf, confirms, findParticlesSteps, firstUseful, kindsOf } from '../js/core/particles.js';
 import { runSteps } from '../js/core/steps.js';
 import { makeParticles } from '../js/core/synthetic-grains.js';
 
@@ -34,6 +34,23 @@ test('the blur of an image is measured from its edges', () => {
   }
 });
 
+test('noise does not hide the blur of an image with few edges', () => {
+  for (const noise of [2, 6]) for (const spec of [{ size: 200, cover: 0.3 }, { size: 40, cover: 0.02 }]) {
+    const s = makeParticles({ ...spec, width: 800, height: 600, blurSigma: 4, rough: 1, noise, seed: 5 }), found = blurOf(s.gray, s.width, s.height);
+    assert.ok(found > 3 && found < 4.5, JSON.stringify({ ...spec, noise, found }));
+  }
+  const noise = makeParticles({ width: 300, height: 200, cover: 0, noise: 6 });
+  assert.equal(blurOf(noise.gray, 300, 200), 0, 'noise alone has no edges');
+  assert.equal(blurOf(new Float32Array(300 * 200).fill(90), 300, 200), 0);
+});
+
+test('sharp lettering can be left out when the blur is measured', () => {
+  const s = makeParticles({ ...lying, size: 70, cover: 0.3, blurSigma: 4, noise: 2 }), { width: w, height: h } = s, skip = new Uint8Array(w * h);
+  for (let y = h - 60; y < h; y++) for (let x = 0; x < w; x++) { skip[y * w + x] = 1; if (y > h - 52 && y < h - 8 && x % 12 < 5 && y % 15 < 9) s.gray[y * w + x] = 255; }
+  assert.ok(blurOf(s.gray, w, h) < 1.5);
+  assert.ok(Math.abs(blurOf(s.gray, w, h, skip) - 4) < 1);
+});
+
 test('blurred particles are not lost in the background', () => { // without leaving sizes out, a third of them is
   const s = makeParticles({ ...lying, size: 70, rough: 1, cover: 0.3, blurSigma: 5 }), out = runSteps(findParticlesSteps(net, s.gray, s.width, s.height)), r = compareGrains(s, out);
   assert.equal(out.blurred, true);
@@ -46,6 +63,20 @@ test('sizes at which particles vanish are left out', () => {
   assert.equal(firstUseful([blind, part, sees]), 1);
   assert.equal(firstUseful([part, sees]), 0);
   assert.equal(firstUseful([blind, plain]), 0, 'nothing is lost where nothing is seen');
+  const few = at(60, (x) => (x < 0.02 ? 0.1 : 0.9));
+  assert.equal(firstUseful([blind, few]), 1, 'a few particles count too');
+});
+
+test('other outlines replace the usual ones only if they show more than specks', () => {
+  const of = (...boxes) => { // boxes: [x, y, width, height] in an image of 40 x 40 pixels
+    const labels = new Int32Array(1600); boxes.forEach(([x, y, w, h], l) => { for (let v = y; v < y + h; v++) labels.fill(l + 1, v * 40 + x, v * 40 + x + w); });
+    return { labels, kind: [BACKGROUND, ...boxes.map(() => GRAIN)] };
+  };
+  const one = of([2, 2, 16, 16]);
+  assert.equal(confirms(one, of([2, 2, 16, 16], [30, 2, 3, 3], [30, 20, 3, 3], [5, 30, 3, 3])), true, 'the same with specks');
+  assert.equal(confirms(one, of([2, 2, 16, 16], [20, 20, 16, 16])), false, 'a particle was missed');
+  assert.equal(confirms(one, of([2, 2, 7, 16], [10, 2, 8, 16])), false, 'two were joined');
+  assert.equal(confirms(of(), one), false);
 });
 
 test('an image without particles has none', () => {

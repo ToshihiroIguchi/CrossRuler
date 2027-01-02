@@ -60,7 +60,7 @@ Coloured lines along the interfaces of a grey image replace steps 2, 3, 5 and 6.
 
 The first two steps are the same, with a network of its own (`js/core/particles.model`), which marks boundary, background and lettering. The rest differs:
 
-1. **Averaging.** The probabilities found at all sizes of the image are averaged instead of choosing one size. Sizes in which the particles are less than some 12 px wide blur the outlines. They are left out in a second pass, once the typical diameter is known (half of the area belongs to larger particles). In a blurred image the network takes particles for background if it looks too closely. The blur is measured at the clearest edges, from how much more they are flattened by strong than by weak smoothing. Above 1.5 px, the largest sizes are left out as long as they lose more than a fifth of what a smaller size surely sees as particles, and smaller sizes are added. The result is used only if it does not have fewer particles, and a warning appears then.
+1. **Averaging.** The probabilities found at all sizes of the image are averaged instead of choosing one size. Sizes in which the particles are less than some 12 px wide blur the outlines. They are left out in a second pass, once the typical diameter is known (half of the area belongs to larger particles). In a blurred image the network takes particles for background if it looks too closely. The blur is measured at the clearest edges that stand out from the noise, away from lettering, from how much more they are flattened by strong than by weak smoothing. Above 1.5 px, the largest sizes are left out as long as they lose more than a fifth of what a smaller size surely sees as particles, and smaller sizes are added. The result is used only if it does not have fewer particles and does more than confirm the usual one, that is, if more than a fifth of the area of its particles was background before, or more than a fifth of the area of the particles of before is outlined differently. A warning appears whenever the blur is above 1.5 px.
 2. **Background.** Its probability is averaged over small regions without a boundary inside; those of 0.6 and more are background.
 3. **Outlines.** What is not background is split by a watershed of the boundary probabilities, and parts are merged across their weakest boundary up to a probability of 0.6. The limit rises to 0.8 for particles between 25 and 80 px, because large ones show the structure of their surface.
 4. **Lettering.** Small bright particles can look like lettering to the network. Regions count as lettering only if most of those that look like it are not round. Regions below 28 px in area are dropped.
@@ -110,7 +110,7 @@ Separate particles were compared with outlines drawn by others in 39 photographs
 |---|---|---|
 | Round particles with a structured surface, touching and overlapping (5) | 0.81 | 3 % |
 | Particles of various shapes, some tiny, spread or in clusters (24) | 0.89 | 7 % |
-| Irregular fragments on a filter with holes (10) | 0.48 | 22 % |
+| Irregular fragments on a filter with holes (10) | 0.50 | 21 % |
 
 Some small fragments of the last group were not drawn, so that it cannot reach 1. Seven of its ten photographs give the warning of low reliability.
 
