@@ -8,7 +8,7 @@ import { findGrainsSteps } from './core/grains.js';
 import { readLabelSteps } from './core/labels.js';
 import { heightAboveLegend } from './core/legend.js';
 import { readModel } from './core/network.js';
-import { findParticlesSteps } from './core/particles.js';
+import { findParticlesSteps, looksPackedSteps } from './core/particles.js';
 import { detectScaleBars } from './core/scale.js';
 import { makeAreas, makeGrains, makeParticles } from './core/synthetic-grains.js';
 import { createPool } from './pool.js';
@@ -51,6 +51,8 @@ async function handle({ id, type, payload }) {
       const { x, y, w, h } = payload.roi, part = new Float32Array(w * h), separate = payload.form === 'separate', net = await modelOf(separate ? 'particles' : 'grains');
       for (let v = 0; v < h; v++) for (let u = 0; u < w; u++) part[v * w + u] = img.gray[(y + v) * img.w + x + u];
       result = await run((separate ? findParticlesSteps : findGrainsSteps)(net, part, w, h, {}, (value) => postMessage({ id, progress: value })));
+      // Only a hint, so the results do not depend on it.
+      if (separate) result.packed = await modelOf('grains').then((grains) => run(looksPackedSteps(grains, part, w, h, result))).catch(() => false);
     } else if (type === 'areas') result = await run(colourAreasSteps(payload, (value) => postMessage({ id, progress: value })));
     else if (type === 'analyze') {
       // An image of a batch keeps what was learned from the reference image.

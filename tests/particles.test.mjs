@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import './kernels.mjs';
 import { compareGrains, loadModel } from './grain-helpers.mjs';
 import { BACKGROUND, GRAIN, LETTERING } from '../js/core/grains.js';
-import { better, blurOf, findParticlesSteps, firstUseful, kindsOf, look } from '../js/core/particles.js';
+import { better, blurOf, findParticlesSteps, firstUseful, kindsOf, look, looksPackedSteps } from '../js/core/particles.js';
 import { blur } from '../js/core/image.js';
 import { runSteps } from '../js/core/steps.js';
-import { makeParticles } from '../js/core/synthetic-grains.js';
+import { makeGrains, makeParticles } from '../js/core/synthetic-grains.js';
 
 const net = loadModel('particles');
 const lying = { width: 340, height: 260, size: 36, seed: 7 };
@@ -128,6 +128,17 @@ test('other outlines replace the usual ones, or add to them, only if they show m
   assert.deepEqual([both.labels[0], both.labels[24], both.labels[30 * 40 + 30], both.labels[4 * 40 + 31]], [1, 1, 2, 0], 'the others stay as they were');
   other.sure[2] = 0.3;
   assert.equal(better(large, other), large, 'what may be background is not added');
+});
+
+test('particles that fill the image are recognised, also if many were taken for background', () => {
+  const grains = loadModel('grains'), packed = (s, found) => runSteps(looksPackedSteps(grains, s.gray, s.width, s.height, { w: s.width, h: s.height, ...found }));
+  const heap = makeGrains({ width: 240, height: 180, size: 18, line: -60, relief: 30, tone: 12, seed: 7 }), kind = [BACKGROUND, ...heap.grains.map(() => GRAIN)];
+  for (const every of [1, 3]) assert.equal(packed(heap, { labels: heap.labels.map((l) => (l % every ? 0 : l + 1)), kind, typical: 18 }), true, `one of ${every} found`);
+  for (const spec of [{}, { cover: 0.6, overlap: 0.2 }]) {
+    const s = makeParticles({ ...lying, width: 240, height: 180, ...spec });
+    assert.equal(packed(s, runSteps(findParticlesSteps(net, s.gray, s.width, s.height))), false, JSON.stringify(spec));
+  }
+  assert.equal(packed(heap, { labels: new Int32Array(240 * 180), kind: [BACKGROUND], typical: 0 }), false, 'nothing found');
 });
 
 test('an image without particles has none', () => {

@@ -50,7 +50,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     try {
       const r = await ask('grains', { roi, form: wanted }, (v) => { bar.firstElementChild.value = v; bar.lastElementChild.textContent = `${Math.round(100 * v)} %`; });
       if (now !== token()) return;
-      S.grains = { roi, form: wanted, w: r.w, h: r.h, labels: r.labels, kind: r.kind, clarity: r.clarity, blurred: r.blurred, blur: r.blur, omitted: new Set(), excluded: S.grains?.excluded ?? [], undo: [], edits: 0 }; // what is excluded belongs to the image and stays
+      S.grains = { roi, form: wanted, w: r.w, h: r.h, labels: r.labels, kind: r.kind, clarity: r.clarity, blurred: r.blurred, blur: r.blur, packed: r.packed, omitted: new Set(), excluded: S.grains?.excluded ?? [], undo: [], edits: 0 }; // what is excluded belongs to the image and stays
       update(); show();
     } catch (e) { fail(e); } finally { setBusy(false); bar.hidden = true; }
   }
@@ -172,6 +172,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       const notes = [];
       if (moved(g)) notes.push(`⚠ The region changed since the ${noun}s were found. Find them again to update.`);
       if (g.form !== form) notes.push(`⚠ These are the results for ${g.form === 'packed' ? 'densely packed grains' : 'separate particles'}. Press Find ${NOUN[form]}s to update.`);
+      if (g.packed) notes.push('⚠ The particles seem to fill the image, as in a heap. Then many are missed or split. Try Densely packed, which suits such images better, and compare the outlines.');
       if (unit === 'px') notes.push('⚠ No scale is set, so lengths are in pixels.');
       if (p.read) notes.push(readNote(p));
       if (grains.length && g.clarity < UNSURE[g.form]) notes.push(`⚠ Low reliability: many ${noun === 'grain' ? 'boundaries are hard to see in this image' : 'particles are hard to tell from the background or from each other'}. Compare the outlines with the image before you use the numbers.`);

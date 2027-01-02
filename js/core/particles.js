@@ -1,6 +1,6 @@
 // Outlines of separate, touching or overlapping particles on a background. A network of its own marks boundaries, background
 // and lettering. The particles are the parts that are not background, split where a boundary runs through them.
-import { BACKGROUND, GRAIN, LETTERING, cutAt, flattenLocal, mergeOrder, sizesFor, watershed } from './grains.js';
+import { BACKGROUND, GRAIN, LETTERING, cutAt, findGrainsSteps, flattenLocal, mergeOrder, sizesFor, watershed } from './grains.js';
 import { blur } from './image.js';
 import { networkTiles, resample } from './network.js';
 import { job } from './steps.js';
@@ -9,6 +9,7 @@ const SMALLEST = 28; // pixels; anything smaller is noise
 const SHARP = 1.5; // pixels; the network has learned from images with this much blur (standard deviation) at most
 const BLIND = 0.2; // part of the particles seen in a smaller size that may be taken for background
 const SURE = 0.5; // probability of being no background that a region needs if only some sizes show it
+const FILLED = 0.7, EXPLAINED = 0.4; // for `looksPackedSteps`: most photographs of separate particles stay far below at least one of them
 const FEW = 30; // pixels at a smaller size; what it sees on less says nothing
 
 /** The probability of background, averaged over small regions within which nothing changes: single pixels are too uncertain. */
@@ -265,4 +266,24 @@ export function* findParticlesSteps(net, gray, width, height, { longest = 1600 }
   onProgress(0.95);
   const result = yield* particlesFromSizes(net, runs, usual, w, h, img);
   return { ...result, blurred: result.blur > SHARP, w, h };
+}
+
+/**
+ * Whether the particles in `found`, the result of `findParticlesSteps` for an image, rather fill it, as in a heap: then the network for
+ * densely packed grains, `net`, outlines grains of a similar size in most of what was taken for background, if there is any, and its
+ * outlines explain the boundaries it sees. This is tested in the middle of the image only, which is enough and takes little time.
+ */
+export function* looksPackedSteps(net, gray, width, height, found, { size = 24, longest = 300 } = {}) {
+  const { labels, kind, typical, w, h } = found; if (!typical) return false;
+  const f = Math.min(1, size / typical), W = Math.max(1, Math.round(w * f)), H = Math.max(1, Math.round(h * f)), img = resample(gray, width, height, W, H);
+  const cw = Math.min(W, longest), ch = Math.min(H, longest), x0 = (W - cw) >> 1, y0 = (H - ch) >> 1, part = new Float32Array(cw * ch);
+  for (let y = 0; y < ch; y++) part.set(img.subarray((y + y0) * W + x0, (y + y0) * W + x0 + cw), y * cw);
+  const packed = yield* findGrainsSteps(net, part, cw, ch), area = new Float64Array(packed.kind.length); for (const l of packed.labels) area[l]++;
+  const similar = area.map((a, l) => { const d = Math.sqrt(4 * a / Math.PI) / (f * typical); return packed.kind[l] === GRAIN && d > 0.3 && d < 1.5 ? 1 : 0; });
+  let back = 0, filled = 0;
+  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+    const i = Math.min(h - 1, Math.floor((y + y0 + 0.5) * h / H)) * w + Math.min(w - 1, Math.floor((x + x0 + 0.5) * w / W));
+    if (kind[labels[i]] === BACKGROUND) { back++; filled += similar[packed.labels[y * cw + x]]; }
+  }
+  return packed.score > EXPLAINED && (back < 0.05 * cw * ch || filled > FILLED * back);
 }
