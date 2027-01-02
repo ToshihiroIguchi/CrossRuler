@@ -665,7 +665,7 @@ function showResults() {
   hint(ths[7], 'RMS deviation of the interfaces from a straight line'); hint(ths[8], 'Share of measurement lines on which the layer is present, also counting lines beyond its ends');
   hint(ths[9], 'Interrupted share of the layer between its ends'); hint(ths[10], 'Share of the interrupted length that is void');
 
-  const r = S.result, notes = [r.drawn === 'used' ? 'Measured between the coloured lines in the image. Their centres are taken as the interfaces.' : r.trained ? 'Phases learned from your strokes.' : r.reused ? 'Phases learned from the strokes on the reference image.' : 'Phases separated automatically by brightness.'];
+  const r = S.result, notes = [r.drawn === 'used' ? 'Measured between the coloured lines in the image. Their centres are taken as the interfaces.' : r.trained ? 'Phases learned from your strokes.' : r.reused ? 'Phases learned from the strokes on the reference image.' : r.quality.reasons.includes('network') ? '⚠ The phases are too much alike in brightness, so a neural network followed the layers. The interfaces themselves were measured by brightness. Compare the overlay with the image.' : 'Phases separated automatically by brightness.'];
   if (unit === 'px') notes.push('⚠ No scale is set, so lengths are in pixels.');
   if (pixelSize().read) notes.push(readNote(pixelSize()));
   if (r.drawn === 'removed') notes.push('Coloured marks in the region were ignored, because they do not outline the layers. The layers were measured by brightness.');
@@ -691,7 +691,7 @@ function showResults() {
     const worse = used.filter((l) => l.interruptions?.resolution > r.gapResolution), most = Math.max(...worse.map((l) => l.interruptions.resolution));
     notes.push(`Interruptions shorter than about ${fmt(r.gapResolution * ku, 2)} ${unit} can be missed${worse.length ? `, and up to ${fmt(most * ku, 2)} ${unit} in ${worse.slice(0, 8).map((l) => l.id).join(', ')}${worse.length > 8 ? ', …' : ''}` : ''}.`);
   }
-  if (used.some((l) => !l.gaps.layers || l.interruptions.faint)) notes.push('⚠ Interruptions could not be judged in some layers or parts of them, because their contrast is too low.');
+  if (used.some((l) => !l.gaps.layers || l.interruptions.faint || l.interruptions.onlyVoids)) notes.push('⚠ Interruptions could not be judged in some layers or parts of them, because their contrast is too low.');
   if (!r.blurSure) notes.push('⚠ The blur of the image could not be determined. Thicknesses are not corrected for it, and short interruptions are uncertain.');
   if (!r.voids && used.some((l) => l.gaps.count)) notes.push('⚠ Voids cannot be told from the darker phase, so interruptions are listed as unclear. Set a grey level for voids in Settings if you can see a difference.');
   if (r.hiddenThin) notes.push(`⚠ ${r.hiddenThin === 1 ? 'One continuous layer is' : `${r.hiddenThin} continuous layers are`} thinner than the limit in Settings and not measured. Clear “Ignore layers thinner than” to set the limit automatically.`);

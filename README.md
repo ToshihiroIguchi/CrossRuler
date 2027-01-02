@@ -87,6 +87,8 @@ First open an image and set its scale with the buttons at the top. Then choose w
 2. **Phases.** Press *Analyze* first without strokes. If the phases are confused, open *If the phases are confused*, paint a few short strokes inside layers of both phases and analyze again. *Exclude defects* removes defects from the measurement.
 
    If single layers look like two, because their middle is darker or brighter than their edges, choose their phase at *Layers that look double* and analyze again. Each is then measured as one layer, from edge to edge; a warning points to such layers. The middle must be thinner than the layers of the other phase, and its edges should be at least 4 px wide. Strokes are not needed for this, and painting over the middle can make the result worse.
+
+   Where the phases are so much alike in brightness that the layers cannot be followed, a small neural network follows them instead, and a warning says so. It runs in the browser like everything else. Compare its result with the image. It is not used with strokes.
 3. **Analyze.** The summary at the right shows the mean ± SD of all measurements of each phase, the interrupted share of its layers, and the warnings; *Copy as table* copies the values. It can be folded away. Turn on *Phases* and *Lines* above the image to check the measurement by eye.
 4. **More images.** See [Several images](#several-images).
 
@@ -209,6 +211,6 @@ rustup target add wasm32-unknown-unknown
 npm run build
 ```
 
-The networks that outline grains and particles, `js/core/grains.model` and `js/core/particles.model`, are part of the repository as well; [training/README.md](training/README.md) tells how they were trained.
+The networks that outline grains and particles and follow faint layers, `js/core/grains.model`, `js/core/particles.model` and `js/core/layers.model`, are part of the repository as well; [training/README.md](training/README.md) tells how they were trained.
 
 Sample image sources and licences are listed in [samples/README.md](samples/README.md).

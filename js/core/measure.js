@@ -400,9 +400,15 @@ function isLayer(samples, lines, share) {
  * Leave out measurements that the bright glow around a void has displaced. In the glow the darker phase passes the level
  * midway between the phases on a gentle slope, away from the real interface. So a measurement is dropped if a void is near and one of
  * its interfaces is both much less steep than usual and shifted into the darker phase, compared with sound places beside it.
- * A layer that really becomes thicker beside a void keeps its steep interfaces and stays.
+ * A layer that really becomes thicker beside a void keeps its steep interfaces and stays. `voids` is a map of voids that were
+ * filled in `data`; measurements across them are left out as well.
  */
-function withoutGlow(samples, lines, { data, mask, frame: { w, h } }, width) {
+function withoutGlow(samples, lines, { data, mask, frame: { w, h }, voids }, width) {
+  if (voids) { // known and filled: only what reaches around them counts
+    const inside = ({ line, start, end }) => { for (let v = Math.ceil(start) + 1; v < end - 1; v++) if (voids[v * w + lines[line].u]) return true; return false; };
+    samples = samples.filter((s) => !inside(s));
+    if (!samples.length) return samples;
+  }
   const n = samples.length, near = (a, i) => median(a.slice(Math.max(0, i - 15), i + 16)), d = Math.max(1.5, 1.5 * width);
   const core = (g, r) => { let sum = 0; for (let v = r.c0; v <= r.c1; v++) sum += g[v]; return sum / (r.c1 - r.c0 + 1); };
   const own = [], next = [];
@@ -448,9 +454,10 @@ function withoutGlow(samples, lines, { data, mask, frame: { w, h } }, width) {
   /** Whether something clearly darker than both phases lies within about two layers. */
   const reach = Math.ceil(2 * size);
   const voidNear = (i) => {
-    const dark = darkAt(i), { start, end } = samples[i], u = lines[samples[i].line].u;
+    const dark = voids ? 0 : darkAt(i), { start, end } = samples[i], u = lines[samples[i].line].u;
     for (let v = Math.max(1, Math.floor(start) - reach); v <= Math.min(h - 2, end + reach); v++) for (let x = Math.max(1, u - reach); x <= Math.min(w - 2, u + reach); x++) {
       const c = v * w + x;
+      if (voids) { if (voids[c]) return true; continue; }
       if (!mask[c] || data[c] >= dark) continue;
       let sum = 0, count = 0; // a single dark pixel can be noise
       for (let q = -w; q <= w; q += w) for (let p = -1; p <= 1; p++) if (mask[c + q + p]) { sum += data[c + q + p]; count++; }
@@ -475,7 +482,7 @@ export function numberLayers(layers) {
  */
 export const measure = (region, opts = {}) => withProfiles([region.prob, region.data], region.mask, region.frame.w, region.frame.h, (profileAt) => measureLayers(region, profileAt, opts));
 
-function measureLayers({ prob, data, mask, frame }, profileAt, opts) {
+function measureLayers({ prob, data, mask, frame, voids = null }, profileAt, opts) {
   const { w, h } = frame;
   const o = {
     lines: 200, halfBand: 1, minThickness: null, defaultMin: 3, refine: true, blurCorrection: true, minContinuity: 0.15, ...opts,
@@ -524,7 +531,7 @@ function measureLayers({ prob, data, mask, frame }, profileAt, opts) {
       const all = applyShift(t.samples.filter((s) => s.complete));
       if (!all.length) continue;
       if (!isLayer(all, lines, o.minContinuity)) { dropped++; continue; }
-      const good = o.refine ? withoutGlow(all, lines, { data, mask, frame }, width) : all;
+      const good = o.refine ? withoutGlow(all, lines, { data, mask, frame, voids }, width) : all;
       if (good.length < all.length) { const kept = new Set(good); for (const s of all) if (!kept.has(s)) glow.add(s.line); }
       if (good.length) found.push({ t, good });
     }
@@ -541,13 +548,14 @@ function measureLayers({ prob, data, mask, frame }, profileAt, opts) {
   for (const { t, good } of found) {
     // Lines on which this layer could have been measured, judged at its nearest known position.
     let possible = 0, inside = 0, j = 0;
+    const filled = (i, v) => voids && v >= 0 && v < frame.h && voids[v * w + lines[i].u]; // a void, so the layer could not be there
     for (let i = 0; i < lines.length; i++) {
       while (j < good.length - 1 && Math.abs(good[j + 1].line - i) <= Math.abs(good[j].line - i)) j++;
       const v = Math.round((good[j].start + good[j].end) / 2);
       const run = lines[i].runs.find((r) => r.start <= v && r.end >= v);
       if (run && (run.complete || run.merged || run.phase !== t.phase)) possible++;
       const { lo, hi } = lines[i];
-      if (lo < good[j].start - 1 && hi > good[j].end + 1 && (good[j].line === i || !hidden(lines[i], good[j]))) inside++;
+      if (lo < good[j].start - 1 && hi > good[j].end + 1 && (good[j].line === i || !(hidden(lines[i], good[j]) || filled(i, v)))) inside++;
     }
     const x = good.map((s) => lines[s.line].u);
     layers.push({

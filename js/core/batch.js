@@ -121,9 +121,10 @@ export function legendNotes({ gray, w, h }, roi) {
  * @param setup { ref: {w, h, gray}, roi, angle (null = estimate), refAngle, labels, forest, workScale, options,
  *                scaling: { mode: 'same' | 'each', pixel, refPixel, unit, barLength, stretchY, refBar } }
  * @param net the network that reads printed lengths (core/labels.js); without it they have to be entered
+ * @param layerNet the network that follows layers which brightness cannot tell apart (core/layers.model)
  * The reference image itself keeps its own strokes, angle and scale.
  */
-export function* analyzeItemSteps(img, setup, net = null) {
+export function* analyzeItemSteps(img, setup, net = null, layerNet = null) {
   const warnings = [], minor = [], { ref, scaling } = setup;
   const whole = setup.roi.w === ref.w && setup.roi.h === ref.h;
   if (img.w !== ref.w || img.h !== ref.h) minor.push(`Image size differs (${img.w} × ${img.h} px)`);
@@ -136,7 +137,7 @@ export function* analyzeItemSteps(img, setup, net = null) {
   if (Number.isFinite(setup.refAngle) && Math.abs(normalizeAngle(angle - setup.refAngle)) > 10) {
     warnings.push(`The estimated angle ${+angle.toFixed(2)}° is far from ${+setup.refAngle.toFixed(2)}° in the reference image. If it is wrong, set Angle to "same as the current image"`);
   }
-  const r = yield* analyzeSteps({ gray: img.gray, chroma: img.chroma, w: img.w, h: img.h, roi, angle, labels: own ? setup.labels : null, forest: setup.forest, workScale: setup.workScale, options: setup.options });
+  const r = yield* analyzeSteps({ gray: img.gray, chroma: img.chroma, w: img.w, h: img.h, roi, angle, labels: own ? setup.labels : null, forest: setup.forest, workScale: setup.workScale, options: setup.options, net: layerNet });
   if (!r.layers.length) throw new Error(['No complete layers were found', ...warnings, ...minor].join('. ') + '.');
   if (setup.workScale && r.frame.scale > 1.05 * setup.workScale) minor.push('Large region, measured at a lower resolution than the reference image');
   return { ...itemResult(r, { roi, angle, pixel, bar, stretchY: scaling.stretchY, warnings, minor, scaleDoubt }), own };
@@ -162,6 +163,7 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
     reasons.includes('stripes') && `Layers were probably missed: thinner layers show ${striped.length ? `inside ${list(striped)}` : 'where nothing was measured'}`,
     r.quality.double && doubleNote(r.quality.double),
     reasons.includes('gaps') && `A layer could be followed through only ${seen} % of the region on average`,
+    reasons.includes('network') && 'The phases are too much alike in brightness, so a neural network followed the layers',
     r.quality.level === 'check' && reasons.includes('phases') && 'The two phases are hard to tell apart',
     open.length && `Probably surroundings of the stack: ${list(open)}. The layers beside them may include a part of them`,
     unsure.length && `Outermost layers that may be surroundings of the stack: ${list(unsure)}`,
@@ -178,14 +180,14 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
     thick.length && `Thick outermost layers: ${thick.join(', ')}`,
     r.inside && 'Only the stack of fine layers was measured, without its thicker surroundings',
     r.surrounded && `Surroundings with a grey level of their own were left out${others.length ? `: ${list(others)}` : ''}`,
-    stack.some((l) => !l.gaps.layers || l.interruptions.faint) && 'Interruptions could not be judged in some layers or parts of them, because their contrast is too low',
+    stack.some((l) => !l.gaps.layers || l.interruptions.faint || l.interruptions.onlyVoids) && 'Interruptions could not be judged in some layers or parts of them, because their contrast is too low',
     !r.voids && stack.some((l) => l.gaps.count) && 'Voids cannot be told from the darker phase',
     r.fragments > stack.length && `${r.fragments} layer fragments left out`,
   ].filter(Boolean);
   return { roi, angle, pixel, bar, layers, open, outer, odd, frame: r.frame, drawn: r.drawn === 'used', blurSigma: r.blurSigma, fragments: r.fragments, warnings: [...serious, ...notes], serious: serious.length, doubtful: poor || scaleDoubt };
 }
 
-export const analyzeItem = (img, setup, net = null) => runSteps(analyzeItemSteps(img, setup, net));
+export const analyzeItem = (img, setup, net = null, layerNet = null) => runSteps(analyzeItemSteps(img, setup, net, layerNet));
 
 /** Statistics of one phase over a set of layers. */
 export function phaseStats(layers, phase) {

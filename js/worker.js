@@ -34,6 +34,8 @@ const modelOf = (name) => (models[name] ??= fetch(new URL(`./core/${name}.model`
   if (!r.ok) throw new Error(`${name}.model could not be loaded (${r.status}).`);
   return readModel(await r.arrayBuffer());
 }).catch((e) => { delete models[name]; throw e; }));
+/** The network that follows layers is only a fallback, so the analysis goes on without it if it cannot be loaded. */
+const layerNet = () => modelOf('layers').catch(() => null);
 const loaded = load();
 loaded.catch(() => {}); // reported with the first request
 
@@ -57,7 +59,7 @@ async function handle({ id, type, payload }) {
     else if (type === 'analyze') {
       // An image of a batch keeps what was learned from the reference image.
       const inputs = payload.inBatch ? ownInputs(setup, img.w, payload) : payload;
-      result = await run(analyzeSteps({ ...img, ...inputs }, (value, text) => postMessage({ id, progress: value, text })));
+      result = await run(analyzeSteps({ ...img, ...inputs, net: inputs.forest ? null : await layerNet() }, (value, text) => postMessage({ id, progress: value, text })));
       result.reused = !!inputs.forest;
       delete result.forest;
     } else if (type === 'prepare') {
@@ -67,7 +69,7 @@ async function handle({ id, type, payload }) {
     } else if (type === 'item') {
       // Without the network, lengths have to be entered.
       const net = setup.scaling.mode === 'each' ? await modelOf('labels').catch(() => null) : null;
-      result = await run(analyzeItemSteps(payload, setup, net));
+      result = await run(analyzeItemSteps(payload, setup, net, setup.forest ? null : await layerNet()));
     }
     postMessage({ id, result });
   } catch (e) {

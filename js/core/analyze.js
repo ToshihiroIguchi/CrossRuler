@@ -6,6 +6,9 @@ import { job, runSteps } from './steps.js';
 import { acrossStack, haloLayers, hiddenStack, openLayers } from './hidden.js';
 import { surroundedStack } from './surround.js';
 import { readDrawn } from './drawn.js';
+import { followSteps } from './follow.js';
+import { detectScaleBars } from './scale.js';
+import { fillVoids, findFrame, findVoids } from './voids.js';
 import { evenOut, findPairs, joinLabels, suspectDouble } from './double.js';
 
 export const MAX_PIXELS = 2.5e6;
@@ -21,15 +24,21 @@ export function clampRoi(roi, w, h) {
  * or the model failed and a threshold was used; 'gaps', layers are followed through part of the region only; 'stripes', a
  * stack of thinner layers was missed, across which the layers in `striped` were laid; 'double', layers of one phase look
  * like two each, see suspectDouble.
+ * 'network', the layers were followed by a network, because brightness alone did not tell the phases apart.
  * coverage is the mean share of lines per layer, among the lines that cross the layer inside the region.
  */
-export function judge(layers, { field, simple }, stack = null, striped = [], double = null) {
+export function judge(layers, { field, simple }, stack = null, striped = [], double = null, followed = false) {
   const coverage = layers.length ? layers.reduce((t, l) => t + l.seen, 0) / layers.length : 0;
   const weak = simple || (!!field && (field.cost < 1 || field.margin < 0.4));
-  const reasons = [weak && 'phases', coverage >= 0.6 && coverage < 0.75 && 'gaps', stack && 'stripes', double && 'double'].filter(Boolean);
+  const reasons = [weak && 'phases', coverage >= 0.6 && coverage < 0.75 && 'gaps', stack && 'stripes', double && 'double', followed && 'network'].filter(Boolean);
   return { level: coverage < 0.6 ? 'poor' : reasons.length ? 'check' : 'ok', coverage, reasons, striped, double };
 }
 
+const POOR = 0.6, FOLLOWED = 0.8; // coverage below which the network is asked, and that it has to reach
+const FEW = 0.003; // share of the region below which voids are too few to hide layers
+const WELL = 0.95; // coverage that filling the voids can hardly raise
+const FINE = 12; // px, thickness of layers below which the network needs an enlarged image
+const BETTER = 0.03, MUCH_BETTER = 0.15; // gain in coverage for which voids are filled, and for which the network is used
 const DOUBTFUL_BLUR = 3; // px, the most that is assumed for interruptions if the blur of the image could not be determined
 const COVERS = 5, MANY = 8; // more regular layers than COVERS are given up only for MANY times as many fine ones
 const SURE = 0.5; // share of the lines on which each layer between surroundings has to be found
@@ -178,6 +187,42 @@ function measureDouble({ result, seg }, al, settings, phase) {
   return { result: { ...next, layers: numberLayers(next.layers.filter((l) => !part(l))) }, seg: { ...seg, prob }, data, joined: pairs.length };
 }
 
+/** Labels in which the printed frame around a scale bar is left out, where the user has not painted. */
+function withoutFrame(gray, w, h, labels) {
+  const frame = findFrame(gray, w, h, detectScaleBars(gray, w, h));
+  if (!frame) return labels;
+  const out = labels ? Uint8Array.from(labels) : new Uint8Array(w * h);
+  for (let y = frame.y; y < frame.y + frame.h; y++) for (let x = frame.x; x < frame.x + frame.w; x++) out[y * w + x] ||= LABEL.IGNORE;
+  return out;
+}
+
+/**
+ * Other ways to measure a region in which voids interrupt the layers or the phases are equally bright: with the voids filled, and
+ * with the layers followed by the network `net`. Each has to follow the layers clearly better than the one before.
+ */
+function* betterSteps(first, al, options, settings, net, onProgress) {
+  const { w, h } = al.frame, { mask } = first.seg, cover = ({ seg, result }) => judge(result.layers, seg).coverage;
+  const voids = findVoids(al.data, mask, w, h), data = voids ? fillVoids(al.data, mask, voids, w, h) : al.data;
+  let best = first, known = cover(first);
+  if (voids && known < WELL && voids.reduce((a, b) => a + b, 0) >= FEW * mask.reduce((a, b) => a + b, 0)) {
+    const { seg } = yield* solveSteps({ ...al, data }, options, settings), result = measure({ prob: seg.prob, mask: seg.mask, data, frame: al.frame, voids }, settings), next = { seg, result, data, voids };
+    if (cover(next) >= known + BETTER && result.layers.length >= 0.8 * first.result.layers.length) { best = next; known = cover(next); }
+  }
+  if (!net || known >= POOR) return best;
+  if (onProgress) onProgress(0.9, 'Following the layers');
+  let top = known + MUCH_BETTER;
+  let thin = null; // thickness of the thinner kind of layers
+  for (const zoom of [1, 0.5, 2]) {
+    if (zoom > 1 && thin > FINE) continue;
+    const next = yield* followSteps(net, { data, mask, frame: al.frame, voids }, settings, { zoom, brightIsA: options.brightIsA !== false });
+    if (next && zoom === 1) thin = Math.min(...next.result.layers.map((l) => l.stats.median).sort((a, b) => a - b).slice(next.result.layers.length >> 2));
+    if (!next || next.result.layers.length < 3 || cover(next) < Math.max(FOLLOWED, top)) continue;
+    best = { ...next, voids, followed: true }; top = cover(next);
+    if (top > 0.85) break;
+  }
+  return best;
+}
+
 /** Result measured between drawn lines. Checks for layers missed by brightness, surroundings and blur do not apply to it. */
 function drawnResult(al, { result, gaps, seg }) {
   result.layers.forEach((l, i) => { l.interruptions = gaps.layers[i]; });
@@ -190,11 +235,13 @@ function drawnResult(al, { result, gaps, seg }) {
 /**
  * Full pipeline. Option lengths are image pixels; result lengths are working-frame pixels (see frame.scale). With `chroma`,
  * the colourfulness of an image that is not grey, layers are measured between coloured lines drawn along the interfaces.
+ * `net` is the network for layers that brightness cannot tell apart (core/layers.model). Without it they are measured by brightness all the same, and the quality is poor.
  */
-export function* analyzeSteps({ gray, chroma = null, w, h, roi, angle = 0, labels = null, options = {}, forest = null, workScale = 0 }, onProgress = null) {
+export function* analyzeSteps({ gray, chroma = null, w, h, roi, angle = 0, labels = null, options = {}, forest = null, workScale = 0, net = null }, onProgress = null) {
   const r = clampRoi(roi, w, h);
   const scale = Math.max(1, workScale, Math.sqrt((r.w * r.h) / MAX_PIXELS));
   if (onProgress) onProgress(0.05, 'Aligning region');
+  labels = withoutFrame(gray, w, h, labels);
   let al = alignRegion(gray, w, h, r, angle, scale, labels);
   const settings = {
     lines: options.lines ?? 200,
@@ -207,7 +254,11 @@ export function* analyzeSteps({ gray, chroma = null, w, h, roi, angle = 0, label
   const drawn = chroma && readDrawn(al, alignRegion(chroma, w, h, r, angle, scale).data, settings, options);
   if (drawn?.solve) return drawnResult(al, drawn.solve);
   if (drawn) al = { ...al, data: drawn.data };
-  let { seg, result, inside = false, around = null, others = [] } = solveSurrounded(al, { ...options, forest }, settings) ?? (yield* solveSteps(al, { ...options, forest }, settings, onProgress));
+  const surrounded = solveSurrounded(al, { ...options, forest }, settings), seen = al.data; // as the image shows it, with the voids
+  let found = surrounded ?? (yield* solveSteps(al, { ...options, forest }, settings, onProgress));
+  if (!surrounded && !found.seg.trained && !found.seg.forest) found = yield* betterSteps(found, al, { ...options, forest }, settings, net, onProgress);
+  let { seg, result, inside = false, around = null, others = [], voids = null, followed = false } = found;
+  if (found.data) al = { ...al, data: found.data };
   const phase = options.double === 'A' || options.double === 'B' ? options.double : null;
   let joined = null;
   if (phase && result.layers.length) {
@@ -215,19 +266,19 @@ export function* analyzeSteps({ gray, chroma = null, w, h, roi, angle = 0, label
     ({ seg, result, joined } = one);
     al = { ...al, data: one.data };
   }
-  const double = phase ? null : suspectDouble(result.layers, al.data, seg.mask, al.frame, result.lines);
+  const double = phase || followed ? null : suspectDouble(result.layers, al.data, seg.mask, al.frame, result.lines);
   const layers = numberLayers([...result.layers, ...others]); // names first, because the checks below report them
   // Wider stripes are only reported: with merged rows they are found, but not located well enough to solve them alone.
   const left = (step) => hiddenStack(al.data, seg.mask, al.frame.w, al.frame.h, result.layers, { step }), stack = left(1) ?? left(3) ?? left(6);
   // Surroundings of another grey level say nothing about what a layer looks like where it is missing.
-  const gaps = findGaps(result.layers, al.data, around ? seg.mask.map((m, i) => (around[i] ? 0 : m)) : seg.mask, al.frame, {
-    blurSigma: result.blurSure ? result.blur : Math.min(result.blur, DOUBTFUL_BLUR), limit: options.voidLevel > 0 ? options.voidLevel : null, relative: options.voidRelative ?? null,
+  const gaps = findGaps(result.layers, voids ? seen : al.data, around ? seg.mask.map((m, i) => (around[i] ? 0 : m)) : seg.mask, al.frame, {
+    blurSigma: result.blurSure ? result.blur : Math.min(result.blur, DOUBTFUL_BLUR), limit: options.voidLevel > 0 ? options.voidLevel : null, relative: options.voidRelative ?? null, around: voids,
   });
   result.layers.forEach((l, i) => { l.interruptions = gaps.layers[i]; });
   others.forEach((l) => { l.interruptions = null; });
   const open = openLayers(result.layers, al.data, seg.mask, al.frame.w, al.frame.h);
   const classes = classMap(seg, around);
-  return { ...result, layers, drawn: drawn?.found ? 'removed' : null, joined, open, others: others.map((l) => l.id), inside, surrounded: !!around, voids: gaps.voids, gapResolution: gaps.resolution, levels: gaps.levels, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w), double), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
+  return { ...result, layers, drawn: drawn?.found ? 'removed' : null, joined, open, others: others.map((l) => l.id), inside, surrounded: !!around, voids: gaps.voids, gapResolution: gaps.resolution, levels: gaps.levels, quality: judge(result.layers, seg, stack, acrossStack(result.layers, stack, al.frame.w), double, followed), frame: al.frame, classes, trained: seg.trained, forest: seg.forest, period: seg.period, flattenSigma: seg.flattenSigma };
 }
 
 export const analyze = (...args) => runSteps(analyzeSteps(...args));

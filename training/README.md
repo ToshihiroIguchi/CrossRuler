@@ -36,4 +36,15 @@ python train_labels.py labels2 labels.pt 60 first.pt
 python export.py labels.pt ../js/core/labels.model
 ```
 
+`js/core/layers.model` marks the interfaces of layers whose phases are equally bright, for images in which brightness fails. It learns from synthetic layers only (`layers.py`): both phases smooth, noisy, speckled or grainy, with little or no difference in brightness, and with interfaces that are bright or dark lines, partly broken, interrupted or beside pores. Only the plane of the interfaces is used.
+
+```
+python layers.py vall.npz 96 90000000
+python layers.py trainl.npz 6000 1000
+python train_layers.py layers.pt 60 model.pt
+python export.py layers.pt ../js/core/layers.model
+```
+
+`model.pt` holds the weights to start from, here those of the network for grains. The layers in training are 6 to 75 px thick. The thickness that the app measures does not come from the network, which only says where the layers run.
+
 A few images with known labels do not show whether a new network is better. Above all, compare how many labels it reads wrongly.

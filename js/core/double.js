@@ -80,9 +80,10 @@ export function joinLabels(prob, { w }, pairs, phase, lines) {
 
 /**
  * Brightness inside a layer, by the distance from either interface and averaged along the layer. For every column the
- * brightest place (for a dark layer the darkest) of the upper and of the lower half is taken for the edge of the layer.
+ * brightest place (for a dark layer the darkest) of the upper and of the lower half is taken for the edge of the layer. Without `exact` narrow edges come out a
+ * little too faint, which is enough to recognise uneven layers and keeps noise from looking like an edge.
  */
-function inner(layer, data, mask, { w, h }, gap) {
+function inner(layer, data, mask, { w, h }, gap, exact = true) {
   const { samples } = layer, from = samples[0].u, n = samples.at(-1).u - from + 1;
   const start = new Float64Array(n).fill(NaN), end = new Float64Array(n).fill(NaN);
   columns(samples, gap, (u, f, i) => {
@@ -90,18 +91,25 @@ function inner(layer, data, mask, { w, h }, gap) {
     start[u - from] = p.start * (1 - f) + q.start * f; end[u - from] = p.end * (1 - f) + q.end * f;
   });
   const deep = Math.ceil(layer.stats.max / 2) + 1, out = 3;
+  /** Grey value between rows y and y + 1, by a cubic (Catmull-Rom): straight lines would cut off the top of a narrow edge. */
+  const between = (y, u, f) => {
+    const i = y * w + u, b = data[i], c = data[i + w];
+    if (!exact) return b * (1 - f) + c * f;
+    const a = y > 0 && mask[i - w] ? data[i - w] : 2 * b - c, d = y + 2 < h && mask[i + 2 * w] ? data[i + 2 * w] : 2 * c - b;
+    return b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+  };
   /** Running mean of the brightness at distance d behind the interface of one side. */
   const means = (side) => Array.from({ length: deep + out + 1 }, (_, k) => {
     const d = k - out, sum = new Float64Array(n + 1), num = new Float64Array(n + 1);
     for (let j = 0; j < n; j++) {
       const v = side ? end[j] - d : start[j] + d, y = Math.floor(v), u = from + j;
       const ok = y >= 0 && y + 1 < h && d <= (end[j] - start[j]) / 2 + 1 && mask[y * w + u] && mask[(y + 1) * w + u];
-      sum[j + 1] = sum[j] + (ok ? data[y * w + u] * (1 - v + y) + data[(y + 1) * w + u] * (v - y) : 0);
+      sum[j + 1] = sum[j] + (ok ? between(y, u, v - y) : 0);
       num[j + 1] = num[j] + (ok ? 1 : 0);
     }
     return Float64Array.from({ length: n }, (_, j) => { const a = Math.max(0, j - NEAR), b = Math.min(n, j + NEAR + 1); return (sum[b] - sum[a]) / (num[b] - num[a]); });
   });
-  return { from, n, start, end, out, sides: [means(0), means(1)] };
+  return { from, n, start, end, out, exact, sides: [means(0), means(1)] };
 }
 
 /** Brightness at distance d in column j, between the whole distances of the table. */
@@ -113,6 +121,9 @@ function look({ out }, side, d, j) {
 function edgeOf(p, side, half, sign, j) {
   let d = 0, level = -Infinity;
   for (let k = 0; k <= half; k++) { const g = sign * look(p, side, k, j); if (g > level) { level = g; d = k; } }
+  // The brightest place lies between whole distances: take the top of a parabola.
+  const p0 = sign * look(p, side, d - 1, j), p1 = sign * look(p, side, d + 1, j), bend = p0 + p1 - 2 * level;
+  if (p.exact && d > 0 && d < half && bend < 0) { const x = Math.max(-0.5, Math.min(0.5, (p0 - p1) / (2 * bend))); level -= ((p0 - p1) ** 2) / (8 * bend); d += x; }
   return { d, level: sign * level };
 }
 
@@ -167,7 +178,7 @@ export function evenOut(layers, data, mask, frame, phase, lines, blur = 0) {
 
 /** Share of the contrast by which the middle of a typical layer of `phase` lies below its edges. */
 export function middleDip(layers, data, mask, frame, phase, lines) {
-  const parts = layers.filter((l) => l.phase === phase && l.stats.median >= 6).map((l) => inner(l, data, mask, frame, spacing(lines)));
+  const parts = layers.filter((l) => l.phase === phase && l.stats.median >= 6).map((l) => inner(l, data, mask, frame, spacing(lines), false));
   if (!parts.length) return 0;
   const sign = signOf(parts);
   return median(parts.map((p) => {

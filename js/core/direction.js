@@ -2,9 +2,12 @@
 import { alignRegion, estimateAngle, normalizeAngle } from './image.js';
 import { MAX_PIXELS, judge, solve } from './analyze.js';
 import { hiddenStack } from './hidden.js';
+import { detectScaleBars } from './scale.js';
 import { job, runSteps } from './steps.js';
+import { findFrame, plainImage } from './voids.js';
 
 const AREA = 40000, SPAN = 12, FOUND = 0.2, SURE = 0.75, MIN_SHARE = 0.1, SETTINGS = { lines: 80, blurCorrection: false };
+const FAR = 3, NEAR = 0.75; // degrees between the estimate from the grey values and the direction of the labelled layers
 
 /** Share of the label variance that remains when the region is averaged along lines tilted by deg: 1 for perfect layers. */
 function layering({ w, h, x, mask }, deg) {
@@ -79,6 +82,17 @@ function* stackDirectionSteps(image, roi, tiles, angle, sure) {
  * better, and cover at least the share FOUND of the region; small differences are left to the finer grey-value estimate.
  */
 export function* findDirectionSteps(gray, w, h, roi) {
+  const found = yield* directionSteps(gray, w, h, roi);
+  if (found.sure || found.moved <= FAR) return found.angle;
+  // Rows of voids can look like layers of another direction. Labels that are not sure but far from the grey values are
+  // suspicious: the direction without voids is taken instead if both agree on it.
+  const plain = plainImage(gray, w, h, roi, findFrame(gray, w, h, detectScaleBars(gray, w, h)));
+  if (plain === gray) return found.angle;
+  const next = yield* directionSteps(plain, w, h, roi);
+  return next.moved < NEAR ? next.angle : found.angle;
+}
+
+function* directionSteps(gray, w, h, roi) {
   const image = { gray, w, h }, tiles = tileJobs(image, roi);
   yield tiles; // they need nothing from below, so other workers can start them at once
   const scale = Math.max(1, Math.sqrt((roi.w * roi.h) / AREA)), first = estimateAngle(gray, w, h, roi);
@@ -95,7 +109,8 @@ export function* findDirectionSteps(gray, w, h, roi) {
     now = next;
   }
   const angle = Math.abs(now.angle - first) < 0.75 ? first : now.angle;
-  return normalizeAngle(Math.round(((yield* stackDirectionSteps(image, roi, tiles, angle, now.sure)) ?? angle) * 100) / 100);
+  const final = (yield* stackDirectionSteps(image, roi, tiles, angle, now.sure)) ?? angle;
+  return { angle: normalizeAngle(Math.round(final * 100) / 100), sure: now.sure, moved: Math.abs(normalizeAngle(final - first)) };
 }
 
 export const findDirection = (...args) => runSteps(findDirectionSteps(...args));
