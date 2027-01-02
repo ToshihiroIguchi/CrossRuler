@@ -352,12 +352,15 @@ const HELP = {
   angle: 'Click a point on one line, the corner, then a point on the other line.', circle: 'Click three points on the circle.',
   ellipse: 'Click the two ends of the longest diameter, then the two ends of the shortest one, or drag along each.', join: 'Drag from one grain or particle into the next to make them one.', split: 'Drag a line across a grain or particle to cut it in two.', omit: 'Click grains or particles to leave them out, or to count them again.', exclude: 'Drag a rectangle around lettering, a scale bar or dirt. Click one to take it away.', area: 'Click around the outline. Click the first point again, double-click or press Enter to finish.',
 };
+const ONCE = ['pan', 'scale', 'roi', 'direction']; // these end by themselves
+/** Without a tool, which is called 'pan', dragging moves the image and a click selects. */
 function setTool(t) {
   if (t !== S.tool) { dims.leave(); areas.leave(); }
   S.tool = t; view.panTool = t === 'pan';
   document.querySelectorAll('[data-tool]').forEach((b) => { b.classList.toggle('on', b.dataset.tool === t); b.setAttribute('aria-pressed', b.dataset.tool === t); });
   $('view').style.cursor = t === 'pan' ? 'grab' : 'crosshair';
-  $('status').textContent = HELP[t];
+  $('status').textContent = ONCE.includes(t) ? HELP[t] : `${HELP[t]} To stop, press Esc or the button again.`;
+  if (mode === 'grains') grains.point(S.cursor, true);
   if (t === 'scale') popup(); // the menu would cover the image; it comes back when the line is drawn
   if (t === 'A' || t === 'B') $('paint').open = true; // also when chosen by key
   showBrush(); view.render();
@@ -387,7 +390,7 @@ const line = (a, b) => ({ x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
 
 const view = new Viewer($('view'), {
   draw,
-  grab: (p) => dims.grab(p), click: (p) => dims.click(p), overlay: (ctx) => dims.loupe(ctx),
+  grab: (p) => dims.grab(p), click: (p) => (mode === 'grains' ? grains : dims).click(p), overlay: (ctx) => dims.loupe(ctx),
   down(p, e) {
     if (dims.down(p, e) || areas.down(p)) return;
     S.drag = { a: p, b: p };
@@ -441,7 +444,7 @@ function setMode(m) {
   if (S.img && m === 'dims') $('status').textContent = 'Choose on the left what to measure.';
 }
 document.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => setMode(b.dataset.mode); });
-$('view').addEventListener('pointerleave', () => { S.cursor = null; view.render(); });
+$('view').addEventListener('pointerleave', () => { S.cursor = null; if (mode === 'grains') grains.point(null); view.render(); });
 
 $('undo').onclick = undo;
 function undo() {
@@ -471,6 +474,7 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || $('steps').disabled) return;
   if (dims.key(e)) { e.preventDefault(); return; }
   if (mode === 'areas' && areas.key(e)) return;
+  if (mode === 'grains' && grains.key(e)) { e.preventDefault(); return; }
   if (mode === 'dims' && e.key === 'n') { $('snap').click(); return; }
   const t = { ...KEYS[mode], ...(['grains', 'areas'].includes(mode) ? {} : { c: 'distance' }), s: 'scale', Escape: 'pan' }[e.key];
   if (t) setTool(t);

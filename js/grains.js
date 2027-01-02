@@ -18,7 +18,9 @@ const NOUN = { packed: 'grain', separate: 'particle' };
  * without the areas excluded by hand; these are rectangles of the image in `excluded`. `shown` is what results from both.
  */
 export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, base, tick, token }) {
-  let hover = -1, form = 'packed', marked = null; // the one whose point in the plot is under the pointer, as { labels, path, at, r }
+  let form = 'packed', under = -1; // the region under the pointer
+  // Outlined in the image, as from `framed`: the one whose point in the plot is under the pointer, the one under the pointer itself, and the one selected by a click.
+  let marked = null, pointed = null, chosen = null;
   const scale = (g) => [g.roi.w / g.w, g.roi.h / g.h];
   const toLabels = (g, [x, y]) => { const [fx, fy] = scale(g); return [(x + 0.5 - g.roi.x) / fx - 0.5, (y + 0.5 - g.roi.y) / fy - 0.5]; };
   function regionAt(p) {
@@ -31,7 +33,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
   function update() {
     const g = S.grains;
     const { regions, ...shown } = measureAround(g, g.w, g.h, g.excluded.map((b) => boxInLabels(b, g.roi, g.w, g.h)).filter(Boolean));
-    Object.assign(g, { regions, shown }); hover = -1;
+    Object.assign(g, { regions, shown });
     g.path = new Path2D(); const o = outlinesOf(shown.labels, g.w, g.h);
     for (let i = 0; i < o.length; i += 4) { g.path.moveTo(o[i], o[i + 1]); g.path.lineTo(o[i + 2], o[i + 3]); }
     paint();
@@ -114,15 +116,15 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       ctx.imageSmoothingEnabled = false;
       if (all || $('showFill').checked) ctx.drawImage(g.fill, -0.5, -0.5);
       if (all || $('showOutlines').checked) { ctx.lineWidth = 1.5 * px / Math.sqrt(fx * fy); ctx.strokeStyle = OUTLINE; ctx.stroke(g.path); }
-      if (!plain && marked?.labels === g.shown.labels) {
+      if (!plain) for (const [m, wide] of [[pointed, 2], [chosen, 3], [marked, 3]]) if (holds(m)) {
         const fine = px / Math.sqrt(fx * fy);
-        for (const [width, colour] of [[6, '#000c'], [3, '#ffd34d']]) { ctx.lineWidth = width * fine; ctx.strokeStyle = colour; ctx.stroke(marked.path); }
+        for (const [width, colour] of [[2 * wide, '#000c'], [wide, '#ffd34d']]) { ctx.lineWidth = width * fine; ctx.strokeStyle = colour; ctx.stroke(m.path); }
       }
       ctx.restore();
       if (all || $('showFill').checked || (!plain && S.tool === 'exclude')) for (const b of g.excluded) {
         for (const [width, colour] of [[3, '#000a'], [1.5, '#fff']]) { ctx.lineWidth = width * px; ctx.strokeStyle = colour; ctx.strokeRect(b.x - 0.5, b.y - 0.5, b.w, b.h); }
       }
-      if (!plain && marked?.labels === g.shown.labels) { // a ring, so that small ones are found too
+      if (!plain && holds(marked)) { // a ring, so that small ones are found too
         for (const [width, colour] of [[4, '#000a'], [2, '#ffd34d']]) { ctx.beginPath(); ctx.arc(...marked.at, marked.r + 12 * px, 0, 7); ctx.lineWidth = width * px; ctx.strokeStyle = colour; ctx.stroke(); }
       }
     }
@@ -137,18 +139,17 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     const used = grains.filter((r) => r.used), of = (k) => g.regions.reduce((s, r) => s + (r.kind === k ? r.area : 0), 0);
     return { grains, used, unit, stats: summarize(used.map((r) => r.diameter)), byArea: areaWeighted(used.map((r) => r.diameter)), percentiles: sizePercentiles(used.map((r) => r.diameter)), porosity: of(PORE) / (of(PORE) + of(GRAIN) || 1), cover: of(GRAIN) / (of(GRAIN) + of(BACKGROUND) || 1), excluded: of(EXCLUDED) / (g.w * g.h) };
   }
-  /** Show in the image which grain a point of the plot stands for. */
-  function mark(r) {
-    const g = S.grains;
-    if (!r) marked = null;
-    else {
-      const o = outlineOf(g.shown.labels, g.w, g.h, r.id), path = new Path2D(), [fx, fy] = scale(g), at = [g.roi.x + (r.x + 0.5) * fx - 0.5, g.roi.y + (r.y + 0.5) * fy - 0.5];
-      let far = 0;
-      for (let i = 0; i < o.length; i += 4) { path.moveTo(o[i], o[i + 1]); path.lineTo(o[i + 2], o[i + 3]); far = Math.max(far, Math.hypot((o[i] - r.x) * fx, (o[i + 1] - r.y) * fy)); }
-      marked = { labels: g.shown.labels, path, at, r: far };
-    }
-    view.render();
+  /** What is needed to draw one region: its outline, and the centre and radius of a circle around it. */
+  function framed(r) {
+    const g = S.grains, o = outlineOf(g.shown.labels, g.w, g.h, r.id), path = new Path2D(), [fx, fy] = scale(g), at = [g.roi.x + (r.x + 0.5) * fx - 0.5, g.roi.y + (r.y + 0.5) * fy - 0.5];
+    let far = 0;
+    for (let i = 0; i < o.length; i += 4) { path.moveTo(o[i], o[i + 1]); path.lineTo(o[i + 2], o[i + 3]); far = Math.max(far, Math.hypot((o[i] - r.x) * fx, (o[i + 1] - r.y) * fy)); }
+    return { id: r.id, labels: g.labels, excluded: g.excluded, path, at, r: far };
   }
+  /** Whether a region framed earlier still has this outline. */
+  const holds = (m) => !!m && m.labels === S.grains?.labels && m.excluded === S.grains.excluded;
+  /** Show in the image which grain a point of the plot stands for. */
+  function mark(r) { marked = r ? framed(r) : null; view.render(); }
   /** Links the points of the probability plot with the grains. Needs them in the order of their size. */
   function linked(used, left) {
     const of = (rank, out) => (rank === null ? null : (out ? left : used)[rank]);
@@ -196,18 +197,49 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       $('grainPores').hidden = g.form !== 'packed';
       $('grainExcluded').hidden = !areasIn(g);
       $('grainUndo').disabled = !g.undo.length;
+      if (document.body.classList.contains('grains')) point(S.cursor, true);
     }
     view.render();
   }
-  /** What is under the pointer. */
-  function point(p) {
-    const id = regionAt(p), g = S.grains;
-    if (id === hover) return; hover = id;
+  // ---------- pointing and selecting ----------
+  const regionOf = (id) => (id >= 0 ? S.grains.regions.find((r) => r.id === id) : undefined);
+  function describe(r) {
+    if (r.kind !== GRAIN) return r.kind === PORE ? 'Pore' : r.kind === BACKGROUND ? 'Background' : r.kind === EXCLUDED ? 'Excluded area' : 'Lettering or margin';
+    const g = S.grains, p = pixelSize(), [fx, fy] = scale(g), out = g.omitted.has(r.id);
+    return `Diameter ${fmt(equivalentDiameter(r.area * fx * fy * p.sx * p.sy))} ${p.unit}${r.cut ? ', cut and not counted' : out ? ', left out' : ''}${holds(chosen) && chosen.id === r.id && !r.cut ? `. Selected; Delete ${out ? 'counts it again' : 'leaves it out'}.` : ''}`;
+  }
+  /** Say what is under the pointer, or else what is selected. The tools have their own text there. */
+  function tell() {
     if (S.tool !== 'pan') return;
-    const r = id >= 0 && g.regions.find((x) => x.id === id);
-    if (!r) { $('status').textContent = ''; return; }
-    const { grains, unit } = results(), grain = grains.find((x) => x.id === id);
-    $('status').textContent = grain ? `Diameter ${fmt(grain.diameter)} ${unit}${r.cut ? ', cut and not counted' : g.omitted.has(id) ? ', left out' : ''}` : r.kind === PORE ? 'Pore' : r.kind === BACKGROUND ? 'Background' : r.kind === EXCLUDED ? 'Excluded area' : 'Lettering or margin';
+    const r = regionOf(under) ?? (holds(chosen) ? regionOf(chosen.id) : undefined);
+    $('status').textContent = r ? describe(r) : '';
+  }
+  /** Frame what a click at p would act on. `again` also if the pointer is still over the same region, after a change. */
+  function point(p, again = false) {
+    if (!S.grains) return;
+    const { tool, drag: d } = S, at = tool === 'split' && d ? [(d.a[0] + d.b[0]) / 2, (d.a[1] + d.b[1]) / 2] : p; // a line splits what is under its middle
+    const id = ['pan', 'join', 'split', 'omit'].includes(tool) ? regionAt(at) : -1;
+    if (id === under && !again) return;
+    under = id;
+    const r = regionOf(id);
+    pointed = r && (tool === 'pan' ? r.kind === GRAIN : r.kind !== BACKGROUND && r.kind !== EXCLUDED) ? framed(r) : null;
+    if (tool !== 'pan') chosen = null;
+    tell(); view.render();
+  }
+  /** Select the grain at p; a click on the selected one or beside all of them selects none. */
+  function click(p) {
+    if (!S.grains) return;
+    const r = regionOf(regionAt(p));
+    chosen = r?.kind === GRAIN && !(holds(chosen) && chosen.id === r.id) ? framed(r) : null;
+    tell(); view.render();
+  }
+  /** Handle a key; returns whether it was used. */
+  function key(e) {
+    if (!holds(chosen)) return false;
+    if (e.key === 'Escape') { chosen = null; tell(); view.render(); return true; }
+    if (document.activeElement !== view.canvas || (e.key !== 'Delete' && e.key !== 'Backspace')) return false;
+    if (!e.repeat && !regionOf(chosen.id).cut) toggle(chosen.id);
+    return true;
   }
 
   function setForm(f) {
@@ -258,5 +290,5 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
         ['Geometric SD', 'a factor: the standard deviation of the logarithms, converted back']],
     };
   }
-  return { report, show, setForm, draw, drag, undo, point };
+  return { report, show, setForm, draw, drag, undo, point, click, key };
 }

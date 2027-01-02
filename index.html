@@ -201,7 +201,7 @@
       <div class="row"><label><input id="showNames" type="checkbox"> Names in the image</label></div>
     </section>
     <section>
-      <h2>Correct <span class="q" tabindex="0" role="note" data-hint="Choose Move and click a measurement to select it, then drag its points. The arrow keys move the highlighted point by one pixel, with Shift by a tenth." aria-label="Choose Move and click a measurement to select it, then drag its points. The arrow keys move the highlighted point by one pixel, with Shift by a tenth.">?</span></h2>
+      <h2>Correct <span class="q" tabindex="0" role="note" data-hint="Press Esc to put the tool away. Then click a measurement to select it, and drag its points. The arrow keys move the highlighted point by one pixel, with Shift by a tenth." aria-label="Press Esc to put the tool away. Then click a measurement to select it, and drag its points. The arrow keys move the highlighted point by one pixel, with Shift by a tenth.">?</span></h2>
       <div class="row"><button id="dimUndo" disabled>Undo</button><button id="dimDelete" disabled>Delete</button><button id="dimClear" disabled>Delete all</button></div>
     </section>
     </fieldset>
@@ -218,9 +218,7 @@
       <canvas id="view" tabindex="0" aria-label="Image view"></canvas>
       <div id="drop"><p>Drop or paste an image here, or press <b>Open</b>.<br><small>PNG, JPEG and TIFF. Files stay on your computer.</small></p></div>
       <div id="toolbar" hidden>
-        <button data-tool="pan" title="Move the image (hold Space), or click a measurement to select it">Move</button>
-        <button data-tool="distance" class="layer-only" title="Measure a single distance">Caliper</button>
-        <span class="sep"></span>
+        <span class="group layer-only"><button data-tool="distance" title="Measure a single distance">Caliper</button><span class="sep"></span></span>
         <button id="zoomOut" title="Zoom out" aria-label="Zoom out">−</button>
         <button id="fit" title="Fit to window">Fit</button>
         <button id="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
@@ -360,8 +358,8 @@
   <h3>Grains</h3>
   <ol>
     <li><b>Region.</b> The yellow frame should contain grains or particles only, without margins or an information bar.</li>
-    <li><b>Find the outlines.</b> Choose <i>Densely packed</i> if grains fill the image, or <i>Separate particles</i> if they lie on a background; these may touch or overlap. Choose <i>Densely packed</i> also for heaps with hardly any background. The outlines are found automatically. Compare them with the image before you use the numbers, above all if the page warns of low reliability. Point at a grain or particle to see its size.</li>
-    <li><b>Correct, if needed.</b> <i>Join</i>: drag from one into the next. <i>Split</i>: drag a line across one. <i>Leave out</i>: click one, and again to count it. <i>Exclude area</i>: drag a rectangle around lettering, a scale bar or dirt that was not recognised; click it to take it away. What is inside counts neither as grain nor as pore. Corrections are not kept in a project file.</li>
+    <li><b>Find the outlines.</b> Choose <i>Densely packed</i> if grains fill the image, or <i>Separate particles</i> if they lie on a background; these may touch or overlap. Choose <i>Densely packed</i> also for heaps with hardly any background. The outlines are found automatically. Compare them with the image before you use the numbers, above all if the page warns of low reliability. Point at a grain or particle to frame it and see its size.</li>
+    <li><b>Correct, if needed.</b> <i>Join</i>: drag from one into the next. <i>Split</i>: drag a line across one. <i>Leave out</i>: click one, and again to count it. Without a tool, click one to select it, then press Delete. <i>Exclude area</i>: drag a rectangle around lettering, a scale bar or dirt that was not recognised; click it to take it away. What is inside counts neither as grain nor as pore. Corrections are not kept in a project file.</li>
   </ol>
   <p>The diameter is that of a circle with the same area. In the area-weighted mean every grain counts by its area: it is larger than the mean, but small false grains hardly change it. D10, D50 and D90 in the summary are by number; <i>Copy as table</i> and the report also have them by area, and D100, the largest diameter. Grains and particles cut by the edge of the region, by lettering or by an excluded area are dimmed and not counted; pores are blue. Of particles that overlap, only the visible part is measured. In the probability plot, sizes with a log-normal distribution lie on the line.</p>
   <p>Every point of the probability plot stands for one grain or particle. Point at it to see that one framed in yellow in the image, and click it to leave it out. What was left out stays on the axis as a hollow circle; click that to count it again. Many grains share the plot, so not every one has a point; <i>Leave out</i> in the image reaches all of them. Leave out only what the image shows to be wrong, not whatever lies off the line.</p>
@@ -376,17 +374,18 @@
   <ol>
     <li>Choose what to measure on the left. Click from point to point, or drag. The magnifier helps to hit an edge exactly.</li>
     <li>A path ends with a double click or Enter, an area also with a click on its first point. Shift keeps a line horizontal or vertical, Backspace takes back the last point, and Esc cancels.</li>
-    <li><i>Horizontals</i> and <i>Verticals</i> draw two lines across the whole image and give the distance between them. Place each along the middle of an uneven edge. To correct one, select the measurement with <i>Move</i> and drag the line anywhere. For tilted layers use <i>From line</i>, because the result would be too large.</li>
+    <li><i>Horizontals</i> and <i>Verticals</i> draw two lines across the whole image and give the distance between them. Place each along the middle of an uneven edge. To correct one, press Esc, click the measurement and drag the line anywhere. For tilted layers use <i>From line</i>, because the result would be too large.</li>
     <li>For an ellipse, set the two ends of its longest diameter, then the two ends of its shortest one. The outline drawn passes through all four points. The values are the full lengths of the major and the minor axis.</li>
     <li><i>Snap to edges</i> moves the points of <i>Distance</i>, <i>From line</i>, <i>Circle</i>, <i>Ellipse</i> and <i>Area</i> onto the nearest clear edge, halfway between the brightness of its two sides. A blue square shows where the point will go; without one, it stays where you set it. Always check the edge that was chosen. The caliper under <i>Layers</i> does not snap, so that it stays an independent check.</li>
-    <li>To correct a measurement, choose <i>Move</i>, click it and drag its points, or use the arrow keys.</li>
+    <li>To correct a measurement, put the tool away with Esc or its button, click the measurement and drag its points, or use the arrow keys.</li>
     <li>The list on the right shows every value, with mean and standard deviation of each kind. The names can be changed.</li>
   </ol>
   <h3>PDF report</h3>
   <p><i>PDF report</i> at the top puts the results shown now on paper: values, warnings, the image with what was measured, distributions and settings. Choose <i>Save as PDF</i> in the print window of the browser. <i>Layers</i>, <i>Grains</i>, <i>Areas</i>, <i>Dimensions</i> and the results of several images each have a report of their own. Every single value is in the CSV files.</p>
+  <h3>Moving the image, and selecting</h3>
+  <p>While no tool is chosen, drag the image to see another part of it, and click a measurement made by hand, a grain or a particle to select it. Esc or a second press on its button puts a tool away. With a tool in use, hold Space or the right mouse button and drag to move the image.</p>
   <h3>Buttons above the image</h3>
   <dl>
-    <dt>Move</dt><dd>Drag the image to see another part of it. This is the normal state. Click a measurement made by hand to select it, then drag its points.</dd>
     <dt>Caliper</dt><dd>Measure a distance by hand, for example to check a result. It does not change the analysis. The measurement is also listed under <i>Dimensions</i>.</dd>
     <dt>− and +</dt><dd>Zoom out and in. The mouse wheel does the same.</dd>
     <dt>Fit</dt><dd>Show the whole image again.</dd>
@@ -405,9 +404,10 @@
     <dt translate="no">1 to 8, X, B, O, E</dt><dd>Under <i>Areas</i>: choose a colour, leave out, brush, outline, erase</dd>
     <dt translate="no">D, P, H, V, L, A, O, E, G</dt><dd>Under <i>Dimensions</i>: distance, distance from a line, two horizontal lines, two vertical lines, path, angle, circle, ellipse, area</dd>
     <dt translate="no">N</dt><dd>Under <i>Dimensions</i>: snap to edges on or off</dd>
-    <dt>Arrows, Delete</dt><dd>Move the highlighted point of the selected measurement (Shift: by a tenth of a pixel), delete the measurement</dd>
+    <dt>Arrows, Delete</dt><dd>Move the highlighted point of the selected measurement (Shift: by a tenth of a pixel), delete the measurement. Under <i>Grains</i>, Delete leaves the selected one out or counts it again</dd>
     <dt>Arrows, Home, End, Enter</dt><dd>On a border reached with Tab: change the size, smallest, largest, usual size</dd>
-    <dt translate="no">Esc</dt><dd>Cancel the measurement being drawn, clear the selection, then back to Move</dd>
+    <dt translate="no">Esc</dt><dd>Cancel the measurement being drawn, clear the selection, put the tool away</dd>
+    <dt>Space + drag</dt><dd>Move the image while a tool is in use</dd>
     <dt translate="no">Ctrl+Z</dt><dd>Undo the last change: under <i>Dimensions</i> of a measurement, under <i>Layers</i> of a stroke or a measurement, under <i>Areas</i> of the colours</dd>
   </dl>
 </dialog>
