@@ -1,10 +1,13 @@
 // Outlines of separate, touching or overlapping particles on a background. A network of its own marks boundaries, background
 // and lettering. The particles are the parts that are not background, split where a boundary runs through them.
 import { BACKGROUND, GRAIN, LETTERING, cutAt, flattenLocal, mergeOrder, sizesFor, watershed } from './grains.js';
+import { blur } from './image.js';
 import { networkTiles, resample } from './network.js';
 import { job } from './steps.js';
 
 const SMALLEST = 28; // pixels; anything smaller is noise
+const SHARP = 1.5; // pixels; the network has learned from images with this much blur (standard deviation) at most
+const BLIND = 0.2; // part of the particles seen in a smaller size that may be taken for background
 
 /** The probability of background, averaged over small regions within which nothing changes: single pixels are too uncertain. */
 export function evenBackground(edge, back, w, h, limit = 0.5) {
@@ -78,21 +81,46 @@ export function kindsOf(labels, count, lettering, w) {
 }
 
 /**
- * Outlines of the particles in an image. The probabilities found at several sizes of the image are averaged. Sizes in which the
- * particles are less than some 12 pixels wide blur the outlines; they are left out once it is known how large the particles are.
- * Returns `labels`, the number of the region at every pixel of an image of w x h pixels, and `kind`, what each region is.
+ * Blur of an image, as the standard deviation in pixels, from its clearest edges: smoothing flattens a blurred edge less than a sharp one.
+ * The direction is taken from the smoother image, so that noise averages out.
  */
-export function* findParticlesSteps(net, gray, width, height, { longest = 1600 } = {}, onProgress = () => {}) {
-  const f = Math.min(1, longest / Math.max(width, height)), w = Math.max(1, Math.round(width * f)), h = Math.max(1, Math.round(height * f)), n = w * h;
-  const img = resample(gray, width, height, w, h);
-  const runs = sizesFor(w, h).map(([W, H]) => ({ W, H, ...networkTiles(net, flattenLocal(resample(img, w, h, W, H), W, H, Math.max(W, H) / 8), W, H) }));
-  const all = runs.reduce((s, r) => s + r.jobs.length, 0); let done = 0;
-  yield runs.flatMap((r) => r.jobs);
-  for (const r of runs) {
-    const tiles = [];
-    for (const j of r.jobs) { tiles.push(yield j); onProgress(0.9 * ++done / all); }
-    r.small = r.join(tiles);
+export function blurOf(gray, w, h, fine = 1.5, coarse = 3) {
+  const a = blur(gray, w, h, fine), b = blur(gray, w, h, coarse), size = new Float32Array(w * h), peaks = [];
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; size[i] = Math.hypot(b[i + 1] - b[i - 1], b[i + w] - b[i - w]); }
+  for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+    const i = y * w + x; let top = size[i] > 0;
+    for (let v = -2; top && v <= 2; v++) for (let u = -2; u <= 2; u++) if (size[i + v * w + u] > size[i]) { top = false; break; }
+    if (top) peaks.push(i);
   }
+  if (!peaks.length) return 0;
+  const strong = Float32Array.from(peaks, (i) => size[i]).sort()[Math.floor(0.95 * (peaks.length - 1))], clear = peaks.filter((i) => size[i] >= 0.5 * strong);
+  const ratio = clear.map((i) => ((a[i + 1] - a[i - 1]) * (b[i + 1] - b[i - 1]) + (a[i + w] - a[i - w]) * (b[i + w] - b[i - w])) / size[i] ** 2).sort((p, q) => p - q)[clear.length >> 1];
+  return ratio > 1 ? Math.sqrt(Math.max(0, coarse ** 2 - (ratio * fine) ** 2) / (ratio ** 2 - 1)) : Infinity;
+}
+
+/** The sizes of `sizesFor`, and still smaller ones for blurred images: [[width, height]]. `usual` is the number of the former. */
+function sizesWithBlur(w, h) {
+  const sizes = sizesFor(w, h), usual = sizes.length;
+  for (let s = sizes.at(-1)[0] / w / 1.5; s * Math.max(w, h) >= 100; s /= 1.5) sizes.push([Math.max(16, Math.round(w * s)), Math.max(16, Math.round(h * s))]);
+  return { sizes, usual };
+}
+
+/**
+ * In a blurred image the network takes particles for background if it looks too closely. Returns the first size, from the largest,
+ * at which hardly anything is background that some smaller size is sure to be a particle.
+ */
+export function firstUseful(runs) {
+  return runs.findIndex(({ W, H, small }, z) => runs.slice(z + 1).every((other) => {
+    const n = other.W * other.H, back = resample(small.subarray(W * H, 2 * W * H), W, H, other.W, other.H, true);
+    let seen = 0, gone = 0;
+    for (let i = 0; i < n; i++) if (other.small[n + i] < 0.3) { seen++; if (back[i] > 0.7) gone++; }
+    return seen < 0.02 * n || gone <= BLIND * seen;
+  }));
+}
+
+/** Outlines from what the network found at all sizes, [{ W, H, small }] from the largest to the smallest; `usual` of them suit a sharp image. */
+export function* particlesFromSizes(net, runs, usual, w, h, blurred) {
+  const n = w * h;
   const outline = (some) => {
     const planes = new Float32Array(3 * n);
     for (const { W, H, small } of some) for (let p = 0; p < 3; p++) {
@@ -101,9 +129,34 @@ export function* findParticlesSteps(net, gray, width, height, { longest = 1600 }
     }
     return job('particles', particleJob, net, { planes, w, h });
   };
-  let result = yield outline(runs);
+  function* average(some) {
+    const result = yield outline(some), fine = some.filter((r) => result.typical * r.W / w >= 12);
+    return result.typical && fine.length < some.length ? yield outline(fine.length ? fine : some.slice(0, 1)) : result;
+  }
+  const first = blurred ? firstUseful(runs) : 0, result = yield* average(runs.slice(0, usual));
+  if (!first) return result;
+  const other = yield* average(runs.slice(first, Math.max(usual, first + 3))), found = (r) => r.kind.filter((k) => k === GRAIN).length;
+  return found(other) < found(result) ? result : { ...other, blurred: true };
+}
+
+/**
+ * Outlines of the particles in an image. The probabilities found at several sizes of the image are averaged. Sizes in which the
+ * particles are less than some 12 pixels wide blur the outlines; they are left out once it is known how large the particles are.
+ * If the image itself is blurred, the large sizes in which particles get lost are left out instead, and smaller ones are added.
+ * Returns `labels`, the number of the region at every pixel of an image of w x h pixels, and `kind`, what each region is; also
+ * `blurred` if sizes were left out, because outlines are less exact then.
+ */
+export function* findParticlesSteps(net, gray, width, height, { longest = 1600 } = {}, onProgress = () => {}) {
+  const f = Math.min(1, longest / Math.max(width, height)), w = Math.max(1, Math.round(width * f)), h = Math.max(1, Math.round(height * f));
+  const img = resample(gray, width, height, w, h), { sizes, usual } = sizesWithBlur(w, h);
+  const runs = sizes.map(([W, H]) => ({ W, H, ...networkTiles(net, flattenLocal(resample(img, w, h, W, H), W, H, Math.max(W, H) / 8), W, H) }));
+  const all = runs.reduce((s, r) => s + r.jobs.length, 0); let done = 0;
+  yield runs.flatMap((r) => r.jobs);
+  for (const r of runs) {
+    const tiles = [];
+    for (const j of r.jobs) { tiles.push(yield j); onProgress(0.9 * ++done / all); }
+    r.small = r.join(tiles);
+  }
   onProgress(0.95);
-  const fine = runs.filter((r) => result.typical * r.W / w >= 12);
-  if (result.typical && fine.length < runs.length) result = yield outline(fine.length ? fine : runs.slice(0, 1));
-  return { ...result, w, h };
+  return { ...(yield* particlesFromSizes(net, runs, usual, w, h, blurOf(img, w, h) > SHARP)), w, h };
 }
