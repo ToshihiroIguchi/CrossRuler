@@ -15,7 +15,7 @@ import { initGrains } from './grains.js';
 import { initAreas } from './areas.js';
 import { initSizers } from './sizer.js';
 import { brushPixels } from './core/areas.js';
-import { layerSettings, readNote, regionText, scaleText } from './core/report.js';
+import { doubleNote, layerSettings, readNote, regionText, scaleText } from './core/report.js';
 import { copyOf, dot, legend, printReport } from './report.js';
 import { csv, gapCells, gapColumns, encodeLabels, decodeLabels, download } from './export.js';
 
@@ -181,7 +181,7 @@ async function openFile(file) {
   } catch (e) { fail(e); }
 }
 
-const OPTION_IDS = ['lines', 'lineWidth', 'minThickness', 'smoothAlong', 'flattenSigma', 'voidLevel', 'bright', 'nameA', 'nameB', 'unit', 'barLength', 'stretchY'];
+const OPTION_IDS = ['lines', 'lineWidth', 'minThickness', 'smoothAlong', 'flattenSigma', 'voidLevel', 'bright', 'double', 'nameA', 'nameB', 'unit', 'barLength', 'stretchY'];
 const CHECK_IDS = ['flatten', 'blurCorrection'];
 
 const fieldValues = () => Object.fromEntries([...OPTION_IDS.map((id) => [id, $(id).value]), ...CHECK_IDS.map((id) => [id, $(id).checked])]);
@@ -197,7 +197,7 @@ function applyProject(p) {
   if (p.roi && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(p.roi[k]))) S.roi = clampRoi(p.roi, S.img.w, S.img.h);
   if (Number.isFinite(p.angle)) S.angle = p.angle;
   setFields(p.options);
-  $('voidLevel').value = p.options?.voidLevel ?? ''; // missing in older files
+  for (const id of ['voidLevel', 'double']) $(id).value = p.options?.[id] ?? ''; // missing in older files
   S.auto = p.lengthFrom === 'read' && +$('barLength').value > 0;
   if (Array.isArray(p.labels)) { S.labels = decodeLabels(p.labels, S.img.w * S.img.h); paintLabels(0, 0, S.img.w, S.img.h); }
   dims.load(p); areas.load(p);
@@ -580,7 +580,7 @@ const options = () => ({
   lines: Math.min(2000, Math.max(1, Math.round(+$('lines').value) || 200)), lineWidth: Math.max(1, +$('lineWidth').value || 5),
   minThickness: Math.max(0, +$('minThickness').value || 0), smoothAlong: Math.max(0, +$('smoothAlong').value || 0),
   flatten: $('flatten').checked, flattenSigma: Math.max(0, +$('flattenSigma').value || 0), voidLevel: Math.max(0, +$('voidLevel').value || 0),
-  blurCorrection: $('blurCorrection').checked, brightIsA: $('bright').value === '1',
+  blurCorrection: $('blurCorrection').checked, brightIsA: $('bright').value === '1', double: $('double').value,
 });
 /** Identifies the inputs of an analysis, to tell when a result is out of date. */
 let labelVersion = 0;
@@ -676,7 +676,10 @@ function showResults() {
     const out = r.others.filter((id) => S.excluded.has(id));
     notes.push(`Surroundings with a grey level of their own were ${r.others.length && !out.length ? 'recognised' : 'left out'}${out.length ? `: ${out.join(', ')}. Tick the box in the layer table to include them` : ''}.`);
   }
-  const { reasons, striped, coverage } = r.quality;
+  const { reasons, striped, coverage, double } = r.quality;
+  if (double) notes.push(`⚠ ${doubleNote(double)}. If these are single layers, choose phase ${double.phase} at “Layers that look double” under Phases and analyze again.`);
+  if (r.joined) notes.push(`${r.joined} layers that look double were measured as one layer each, from edge to edge.`);
+  if (r.joined === 0) notes.push('No layer was found in two parts. Layers with an uneven middle were measured by the brightness of their edges.');
   if (reasons.includes('stripes')) notes.push(`⚠ Layers were probably missed: a regular pattern of thinner layers shows ${striped.length ? `inside ${striped.slice(0, 8).join(', ')}${striped.length > 8 ? ', …' : ''}` : 'where nothing was measured'}. Choose a region inside the stack without its surroundings, or paint strokes on the thin layers.`);
   if (reasons.includes('gaps')) notes.push(`⚠ On average a layer could be followed through only ${Math.round(coverage * 100)} % of the region. Compare the overlay with the image.`);
   if (r.quality.level === 'check' && reasons.includes('phases')) notes.push('⚠ The two phases are hard to tell apart in this image. Compare the overlay with the image, or paint strokes.');

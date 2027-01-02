@@ -85,6 +85,8 @@ First open an image and set its scale with the buttons at the top. Then choose w
 
 1. **Region and direction.** Select the area to measure, without printed text or surroundings. An information bar at the bottom edge (magnification, voltage and so on) is recognised and left out at the start, whatever its scale bar looks like; its text is not read. Check that the yellow frame ends above it. The dashed lines must run along the layers.
 2. **Phases.** Press *Analyze* first without strokes. If the phases are confused, open *If the phases are confused*, paint a few short strokes inside layers of both phases and analyze again. *Exclude defects* removes defects from the measurement.
+
+   If single layers look like two, because their middle is darker or brighter than their edges, choose their phase at *Layers that look double* and analyze again. Each is then measured as one layer, from edge to edge; a warning points to such layers. The middle must be thinner than the layers of the other phase, and its edges should be at least 4 px wide. Strokes are not needed for this, and painting over the middle can make the result worse.
 3. **Analyze.** The summary at the right shows the mean ± SD of all measurements of each phase, the interrupted share of its layers, and the warnings; *Copy as table* copies the values. It can be folded away. Turn on *Phases* and *Lines* above the image to check the measurement by eye.
 4. **More images.** See [Several images](#several-images).
 

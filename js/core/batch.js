@@ -8,6 +8,7 @@ import { readLabelSteps } from './labels.js';
 import { findLegend } from './legend.js';
 import { UNITS, acrossScale, alongScale, detectScaleBars, pixelSizeFromText } from './scale.js';
 import { addGaps, gapStats } from './gaps.js';
+import { doubleNote } from './report.js';
 import { doubtfulOuterLayers, outerLayers, summarize, unusualLayers } from './stats.js';
 
 const matchingBar = (bars, length) => bars.find((b) => Math.abs(b.length / length - 1) < 0.02);
@@ -159,6 +160,7 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
     poor && `Low reliability: a layer could be followed through only ${seen} % of the region on average`,
     ...before,
     reasons.includes('stripes') && `Layers were probably missed: thinner layers show ${striped.length ? `inside ${list(striped)}` : 'where nothing was measured'}`,
+    r.quality.double && doubleNote(r.quality.double),
     reasons.includes('gaps') && `A layer could be followed through only ${seen} % of the region on average`,
     r.quality.level === 'check' && reasons.includes('phases') && 'The two phases are hard to tell apart',
     open.length && `Probably surroundings of the stack: ${list(open)}. The layers beside them may include a part of them`,
@@ -171,6 +173,7 @@ export function itemResult(r, { roi, angle, pixel, bar = null, stretchY, warning
   const notes = [
     ...minor,
     r.drawn === 'used' && 'Measured between the coloured lines in the image',
+    r.joined && `Layers that look double were measured as one layer each: ${r.joined}`,
     r.drawn === 'removed' && 'Coloured marks in the region were ignored, because they do not outline the layers',
     thick.length && `Thick outermost layers: ${thick.join(', ')}`,
     r.inside && 'Only the stack of fine layers was measured, without its thicker surroundings',

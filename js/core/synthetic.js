@@ -5,11 +5,12 @@ import { rng } from './forest.js';
  * The image is rendered from exact interface positions, so the true thickness of every layer is known.
  * Lengths are in pixels; levels are grey values. `breaks` interrupts layers of phase A at known places along them, measured
  * from the image centre: { layer, from, to, level }, filled by phase B or, with a level, by something of that grey value.
+ * `core` gives the middle of every layer of phase A another grey level, over a share of its thickness: { level, share }.
  */
 export function makeStack({
   width = 640, height = 480, layers = 24, thicknessA = 10, thicknessB = 22, spread = 0.08, angle = 0,
   waviness = 0, levelA = 170, levelB = 90, blurSigma = 1.2, noise = 6, shadeX = 0, shadeY = 0,
-  gaps = 0, mottle = 0, pores = 0, halo = 0, grain = 0, breaks = [], seed = 1,
+  gaps = 0, mottle = 0, pores = 0, halo = 0, grain = 0, breaks = [], core = null, seed = 1,
 } = {}) {
   const rand = rng(seed);
   const normal = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
@@ -61,6 +62,7 @@ export function makeStack({
           if (v < edges[i] - cut || v > edges[i + 1] + cut) continue;
           if (holes[i] && Math.abs(u - holes[i][0]) < holes[i][1]) continue;
           let band = 0.5 * (erf((v - edges[i]) * k) - erf((v - edges[i + 1]) * k));
+          const whole = band, rim = core ? ((edges[i + 1] - edges[i]) * (1 - core.share)) / 2 : 0;
           for (const b of breaks) {
             if (b.layer !== i) continue;
             const part = band * 0.5 * (erf((u - b.from) * k) - erf((u - b.to) * k));
@@ -68,6 +70,7 @@ export function makeStack({
             if (b.level !== undefined) extra += (b.level - levelB) * part;
           }
           f += band;
+          if (core && whole > 1e-6) extra += ((core.level - levelA) * 0.5 * (erf((v - edges[i] - rim) * k) - erf((v - edges[i + 1] + rim) * k)) * band) / whole;
         }
         for (let i = 0; mottle && i < layers; i++) {
           if (v < edges[i] - cut || v > edges[i + 1] + cut) continue;

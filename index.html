@@ -90,6 +90,8 @@
       <div class="row"><i class="dot a"></i><input id="nameA" value="Phase A" maxlength="40" aria-label="Name of phase A">
         <i class="dot b"></i><input id="nameB" value="Phase B" maxlength="40" aria-label="Name of phase B"></div>
       <div class="row" id="autoRow"><label for="bright">Phase A is</label><select id="bright"><option value="1">brighter</option><option value="0">darker</option></select></div>
+      <div class="row"><label for="double">Layers that look double</label><select id="double"><option value="">none</option><option value="A">phase A</option><option value="B">phase B</option></select>
+        <span class="q" tabindex="0" role="note" data-hint="Choose this if single layers look like two because their middle is darker or brighter than their edges. Each is then measured as one layer, from its upper to its lower edge." aria-label="Choose this if single layers look like two because their middle is darker or brighter than their edges. Each is then measured as one layer, from its upper to its lower edge.">?</span></div>
       <p id="mode" class="info"></p>
       <details id="paint">
         <summary>If the phases are confused</summary>
@@ -352,6 +354,7 @@
     <li>Press <i>Analyze</i> without painting. The phases are then told apart by brightness. <i>Phase A is brighter / darker</i> decides which of them is called A.</li>
     <li>Turn on <i>Phases</i> above the image to see the result: blue is phase A, orange is phase B.</li>
     <li>If they are confused, open <i>If the phases are confused</i>, choose <i>Paint A</i> and draw a few short strokes inside layers of phase A. Do the same with <i>Paint B</i> for phase B, then analyze again. The strokes are examples to learn from, so there is no need to fill whole layers.</li>
+    <li>If single layers look like two, because their middle is darker or brighter than their edges, choose their phase at <i>Layers that look double</i> and analyze again. Each is then measured as one layer. The middle must be thinner than the layers of the other phase. Do not paint for this.</li>
   </ol>
   <p><i>Exclude defects</i> paints over areas to leave out of the measurement. The brush size, <i>Erase</i> and <i>Undo</i> appear while you paint. The two names can be changed; they appear in the results and in the CSV files.</p>
   <h3>Grains</h3>

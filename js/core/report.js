@@ -26,6 +26,10 @@ export function scaleText(p, { fromFile, entered, bar, barLength }) {
   return `1 px = ${size(p.sx)} ${p.unit}${source && `, ${source}`}${stretch}`;
 }
 
+/** Says that layers may have been measured wrongly because their middle has another brightness; see suspectDouble. */
+export const doubleNote = ({ phase, split }) => (split ? `Each layer of phase ${phase} may have been measured as two: thin and thick spaces take turns between them`
+  : `The middle of the layers of phase ${phase} differs from their edges, so they may come out too thick`);
+
 /** Settings of a layer analysis as pairs of name and value. `painted` tells which strokes there are. With `drawn`,
  * the layers were measured between coloured lines in the image, where smoothing and the corrections do not apply. */
 export function layerSettings(o, painted = {}, drawn = false) {
@@ -34,6 +38,7 @@ export function layerSettings(o, painted = {}, drawn = false) {
   return [
     ['Phases', drawn ? `measured between coloured lines, ${painted.phases ? 'named by the strokes' : bright}` : painted.phases ? 'learned from strokes' : `split by brightness, ${bright}`],
     ...(painted.ignored ? [['Defects', 'areas painted over were left out']] : []),
+    ...(o.double && !drawn ? [['Layers that look double', `phase ${o.double}, measured as one layer each`]] : []),
     ['Measurement lines', drawn ? `${o.lines}` : `${o.lines}, each ${o.lineWidth} px wide`],
     ['Ignore layers thinner than', auto(o.minThickness, 'px')],
     ...(drawn ? [['Smoothing and corrections', 'none, the centres of the coloured lines are the interfaces']] : [

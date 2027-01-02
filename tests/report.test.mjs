@@ -36,6 +36,8 @@ test('settings of the layer analysis are written out', () => {
   assert.equal(get(s, 'Ignore layers thinner than'), 'automatic');
   assert.equal(get(s, 'Remove shading'), 'yes, radius automatic');
   assert.equal(get(s, 'Defects'), undefined);
+  assert.equal(get(s, 'Layers that look double'), undefined);
+  assert.equal(get(layerSettings({ ...o, double: 'A' }), 'Layers that look double'), 'phase A, measured as one layer each');
   const d = layerSettings(o, {}, true);
   assert.match(get(d, 'Phases'), /between coloured lines, phase A is darker/);
   for (const name of ['Smoothing along layers', 'Remove shading', 'Correct for image blur']) assert.equal(get(d, name), undefined, name);
