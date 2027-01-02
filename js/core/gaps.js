@@ -6,6 +6,7 @@ const SURE = 4; // a grey level counts as different beyond this many standard de
 const LOCAL = 2.5; // the same for single places along a layer, where several columns in a row have to agree
 const SMOOTHING = [0, 1, 2, 3, 5, 8, 12]; // half widths tried along the layer, in px
 const TRACE = 0.25; // share of the contrast that a layer keeps at least where it is much thinner than the blur
+const GLOW = 20; // px, the farthest that the glow of a void is expected to reach
 const LAYER = 0, FILLED = 1, VOID = 2, UNCLEAR = 3, SKIP = 4, FAINT = 5; // from SKIP on nothing is judged: excluded areas and too little contrast
 const KIND = { [FILLED]: 'filled', [VOID]: 'void', [UNCLEAR]: 'unclear' };
 
@@ -248,29 +249,58 @@ function keepThin(state, p, voids, blur) {
   }
 }
 
-/** Columns of a layer in which voids of `map` take up a good part of its thickness. Debris inside a void does not divide it. */
+/**
+ * How far the interruption by a void goes in column u of a layer with this centre and thickness: 2 if the void takes up a good
+ * part of the thickness, 1 if it reaches into the layer, otherwise 0. `dark` tells the pixels of voids.
+ */
+function coverage(dark, u, centre, size, h) {
+  const from = Math.max(0, Math.round(centre - size / 2)), to = Math.min(h - 1, Math.round(centre + size / 2));
+  let count = 0, first = -1, last = -1;
+  for (let v = from; v <= to; v++) if (dark(u, v)) { count++; if (first < 0) first = v; last = v; }
+  if (count < 0.2 * size) return 0;
+  const n = last - first + 1; // from edge to edge, because bright debris can lie in between
+  let all = n; // with the parts beyond the layer: a void that mainly lies in the next layer only reaches into this one
+  for (let v = from - 1; v >= 0 && dark(u, v); v--) all++;
+  for (let v = to + 1; v < h && dark(u, v); v++) all++;
+  if (n < 0.5 * all && count < 0.8 * size) return 0;
+  return n >= 0.4 * size ? 2 : 1;
+}
+
+/** Columns in which a layer is interrupted by a void. Debris inside a void does not divide it. */
 function coveredBy(p, map, w, h) {
-  const out = Uint8Array.from({ length: p.cols }, (_, i) => {
-    const from = Math.max(0, Math.round(p.centre[i] - p.size[i] / 2)), to = Math.min(h - 1, Math.round(p.centre[i] + p.size[i] / 2));
-    let dark = 0, first = -1, last = -1;
-    for (let v = from; v <= to; v++) if (map[v * w + p.from + i]) { dark++; if (first < 0) first = v; last = v; }
-    const n = dark ? last - first + 1 : 0; // from edge to edge, because bright debris can lie in between
-    if (n < 0.4 * p.size[i] || dark < 0.2 * p.size[i]) return 0;
-    let all = n; // with the parts beyond the layer: a void that mainly lies in the next layer only reaches into this one
-    for (let v = from - 1; v >= 0 && map[v * w + p.from + i]; v--) all++;
-    for (let v = to + 1; v < h && map[v * w + p.from + i]; v++) all++;
-    return n >= 0.5 * all || dark >= 0.8 * p.size[i] ? 1 : 0;
-  });
+  const depth = Uint8Array.from({ length: p.cols }, (_, i) => coverage((u, v) => map[v * w + u], p.from + i, p.centre[i], p.size[i], h));
+  const out = new Uint8Array(p.cols);
+  // A void counts up to where it hardly reaches into the layer any more, if it takes up a good part of it somewhere.
+  for (const [k, a, b] of stretches(depth.map((x) => (x ? 1 : 0)))) if (k && depth.subarray(a, b).filter((x) => x === 2).length >= 0.4 * p.size[a]) out.fill(1, a, b);
   const all = stretches(out);
   all.forEach(([k, a, b], j) => { if (!k && j > 0 && j < all.length - 1 && b - a <= 0.5 * p.size[a]) out.fill(1, a, b); });
   for (const [k, a, b] of stretches(out)) if (k && b - a < 0.4 * p.size[a]) out.fill(0, a, b); // only touched by a void
   return out;
 }
 
-/** Whether a void of `map` lies above or below the columns a to b - 1 of a layer, closer than the layer is thick. */
+/**
+ * The void in which a layer leaves the region, beyond its first (dir -1) or last measurement (dir 1): { from, to } in
+ * columns, or null. Without a void that reaches the border, the layer may simply have ended.
+ */
+function voidAtBorder(p, dir, dark, mask, w, h) {
+  const end = dir < 0 ? 0 : p.cols - 1, near = Array.from({ length: Math.min(NEAR, p.cols) }, (_, k) => end - dir * k);
+  const centre = median(near.map((i) => p.centre[i])), size = median(near.map((i) => p.size[i])), row = Math.max(0, Math.min(h - 1, Math.round(centre)));
+  const inside = (u) => u >= 0 && u < w && mask[row * w + u];
+  let first = null, last = null;
+  for (let u = p.from + end + dir; inside(u); u += dir) {
+    if (coverage(dark, u, centre, size, h) === 2) { first ??= u; last = u; } else if (Math.abs(u - (last ?? p.from + end)) > (first === null ? 1.5 : 0.5) * size) break;
+  }
+  if (first === null || Math.abs(last - first) + 1 < Math.max(3, 0.2 * size)) return null;
+  let border = last;
+  while (inside(border + dir)) border += dir;
+  if (Math.abs(border - last) > 0.5 * size) return null;
+  return { from: Math.min(first, border), to: Math.max(first, border), centre };
+}
+
+/** Whether a void of `map` lies above or below the columns a to b - 1 of a layer, closer than the layer is thick and within reach of its glow. */
 function besideVoid(p, a, b, map, w, h) {
   for (let i = a; i < b; i++) {
-    const from = Math.max(0, Math.round(p.centre[i] - 1.5 * p.size[i])), to = Math.min(h - 1, Math.round(p.centre[i] + 1.5 * p.size[i]));
+    const far = p.size[i] / 2 + Math.min(p.size[i], GLOW), from = Math.max(0, Math.round(p.centre[i] - far)), to = Math.min(h - 1, Math.round(p.centre[i] + far));
     for (let v = from; v <= to; v++) if (map[v * w + p.from + i]) return true;
   }
   return false;
@@ -280,7 +310,8 @@ function besideVoid(p, a, b, map, w, h) {
 const missing = (state) => stretches(state.map((k) => (k > LAYER && k < SKIP ? 1 : 0))).filter(([k]) => k).map(([, a, b]) => [a, b]);
 
 /**
- * Interruptions of every layer between its first and its last measurement; beyond them the layer may simply have ended.
+ * Interruptions of every layer between its first and its last measurement. Beyond them the layer may simply have ended, so
+ * only a void that lies there at the border of the region counts.
  * @param limit grey level below which something is a void, or null to find it from the image
  * @param relative the same as a place on the scale from the darker phase (0) to the brighter one (1), or null
  * @param around map of voids. Their glow can make a darker layer beside them look interrupted, so nothing is judged there
@@ -337,11 +368,23 @@ export function findGaps(layers, data, mask, { w, h }, { blurSigma = 0, limit = 
     const size = (g) => g.parts.reduce((t, x) => t + x.end - x.start, 0), kept = gaps.filter((g) => size(g) >= least(g.certain ? 0 : r));
     // Blur makes a short void look like the other phase.
     for (const g of kept) if (size(g) < sure(g.certain ? 0 : r) && g.parts.every((x) => x.kind !== 'void')) for (const x of g.parts) x.kind = 'unclear';
+    const ends = [-1, 1].map((dir) => {
+      if (around) return voidAtBorder(p, dir, (u, v) => around[v * w + u], mask, w, h);
+      if (!voids) return null;
+      const i = dir < 0 ? 0 : p.cols - 1, level = voids.limit ?? Math.min(p.level[i], p.beyond[i]) - voids.depth; // as bright as the layers are at this end
+      return voidAtBorder(p, dir, (u, v) => data[v * w + u] < level, mask, w, h);
+    });
     groups[n].forEach((k, i) => {
       const from = layers[k].samples[0].u, next = groups[n][i + 1], to = next === undefined ? p.from + p.cols : layers[next].samples[0].u;
       let length = 0, faint = 0;
       for (let u = from; u < to; u++) { const s = state[u - p.from]; if (s < SKIP) length++; else if (s === FAINT) faint++; }
-      found[k] = { length, faint, resolution: sure(r), ...(!judged && { onlyVoids: true }), gaps: kept.filter((g) => g.start >= from - 0.5 && g.start < to - 0.5) };
+      const gaps = kept.filter((g) => g.start >= from - 0.5 && g.start < to - 0.5);
+      ends.forEach((e, side) => {
+        if (!e || i !== (side ? groups[n].length - 1 : 0)) return;
+        const gap = { start: e.from - 0.5, end: e.to + 0.5, certain: true, parts: [{ kind: 'void', start: e.from - 0.5, end: e.to + 0.5, v0: e.centre, v1: e.centre }] };
+        if (side) { gaps.push(gap); length += e.to - (p.from + p.cols - 1); } else { gaps.unshift(gap); length += p.from - e.from; }
+      });
+      found[k] = { length, faint, resolution: sure(r), ...(!judged && { onlyVoids: true }), gaps };
     });
   });
   return { layers: found, voids: !!voids || !!around, resolution: resolutions.length ? median(resolutions) : null, levels };

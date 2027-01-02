@@ -646,7 +646,7 @@ function showResults() {
   const kind = (k, text) => el('span', {}, el('i', { class: `dot ${k}` }), text);
   $('gaps').replaceChildren(head([`Interruptions (${unit})`, 'Layers', 'Length checked', 'Interruptions', 'Interrupted', 'Mean length', kind('void', 'Void'), kind('filled', 'Filled'), kind('unclear', 'Unclear')]), gapBody);
   const gh = $('gaps').querySelectorAll('th');
-  hint(gh[2], 'Total length of the layers between their first and last measurement'); hint(gh[4], 'Interrupted length divided by the length checked');
+  hint(gh[2], 'Total length of the layers between their first and last measurement, and of voids in which they leave the region'); hint(gh[4], 'Interrupted length divided by the length checked');
   hint(gh[6], 'Share of the interrupted length that is void'); hint(gh[7], 'Share of the interrupted length that is filled by something other than the layer'); hint(gh[8], 'Share of the interrupted length that could not be judged');
   if (used.length) charts.append(layerChart(used, nm, unit, highlight));
 
@@ -715,7 +715,7 @@ function showResults() {
 /** The interrupted share of a phase, and how much of it is void where that could be judged. */
 function interruptedLine({ gaps: g }) {
   const line = el('span', { class: 'interrupted' }, 'Interrupted ', el('strong', { translate: 'no' }, pct(g.rate)), g.count && g.unclear < g.gap ? ` · ${pct(g.voidShare)} of it void` : '');
-  hint(line, 'Interrupted length of the layers divided by the length checked, from the first to the last measurement of each layer. Details has the number and kinds of interruptions.');
+  hint(line, 'Interrupted length of the layers divided by the length checked, from the first to the last measurement of each layer and through a void at the border of the region. Details has the number and kinds of interruptions.');
   return line;
 }
 
@@ -803,7 +803,7 @@ const batch = initBatch({
 // ---------- report ----------
 const TERMS = [
   ['SD', 'standard deviation of all single measurements of a phase, within and between its layers'], ['Continuity', 'share of the measurement lines on which a layer is present, also counting lines beyond its ends'],
-  ['Interrupted', 'interrupted length of the layers divided by the length checked, from the first to the last measurement of each layer'], ['Void share', 'share of the interrupted length that is void'],
+  ['Interrupted', 'interrupted length of the layers divided by the length checked, from the first to the last measurement of each layer and through a void at the border of the region'], ['Void share', 'share of the interrupted length that is void'],
 ];
 const layerKey = () => { const nm = names(); return legend(dot('a', nm.A), dot('b', nm.B), 'Interruptions:', dot('void', 'Void'), dot('filled', 'Filled'), dot('unclear', 'Unclear')); };
 function reportLayers() {

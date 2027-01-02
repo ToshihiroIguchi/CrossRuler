@@ -3,6 +3,7 @@ import { commonLevel } from './legend.js';
 
 const LONGEST = 0.35; // a void is shorter than this share of the longer side of the image; layers are longer
 const SMALLEST = 8, MOST = 0.3; // px of a void; share of the image that voids and their margins can cover
+const RIM = 3; // px, the widest blurred rim of a void
 const MARGIN = 2; // px around a void that are blurred or glow most
 
 /** Connected parts of the pixels for which test(i) holds: [[pixel, ...], ...]. */
@@ -45,12 +46,44 @@ export function findVoids(data, mask, w, h) {
     if (part.length < SMALLEST) continue;
     const { x0, y0, x1, y1 } = spanOf(part, w);
     if (Math.max(x1 - x0, y1 - y0) + 1 > LONGEST * Math.max(w, h)) return null; // something else is as dark as the voids
+    if (!isSharp(part, data, mask, w, limit + (mid - limit) / 2)) continue;
     for (const p of part) map[p] = 1;
     count += part.length;
   }
   if (!count) return null;
+  addRims(map, data, mask, w, h, s, limit);
   // Dark specks all over the image are its texture.
   return widen(map, w, h).reduce((a, b) => a + b, 0) < MOST * s.length * step ? map : null;
+}
+
+/** Whether the image is brighter than `level` a few pixels to the left and right of a part. In a shaded corner it fades instead. */
+function isSharp(part, data, mask, w, level) {
+  const own = new Set(part), beside = [];
+  for (const p of part) for (const dir of [-1, 1]) {
+    if (own.has(p + dir)) continue;
+    const x = (p % w) + dir * (RIM + 1), q = p + dir * (RIM + 1);
+    if (x >= 0 && x < w && (!mask || mask[q]) && !own.has(q)) beside.push(data[q]);
+  }
+  return !beside.length || beside.filter((g) => g > level).length >= 0.5 * beside.length;
+}
+
+/**
+ * Blur makes the rim of a void brighter than its middle. The void ends halfway between its own level and that of the darker
+ * phase, so connected pixels up to there are added, a few pixels deep at most. `sorted` holds grey levels of the region.
+ */
+function addRims(map, data, mask, w, h, sorted, limit) {
+  const rest = sorted.findIndex((g) => g >= limit), dark = sorted[rest + Math.floor(0.1 * (sorted.length - rest))], inner = [];
+  for (let i = 0; i < w * h; i++) if (map[i]) inner.push(data[i]);
+  const half = (Float32Array.from(inner).sort()[inner.length >> 1] + dark) / 2;
+  for (let k = 0; k < RIM; k++) {
+    const add = [];
+    for (let i = 0; i < w * h; i++) {
+      if (map[i] || data[i] >= half || (mask && !mask[i])) continue;
+      const x = i % w;
+      if ((x > 0 && map[i - 1]) || (x < w - 1 && map[i + 1]) || map[i - w] || map[i + w]) add.push(i);
+    }
+    for (const i of add) map[i] = 1;
+  }
 }
 
 /** The map with every marked pixel widened by r px. */

@@ -7,6 +7,8 @@ import { alongScale } from '../js/core/scale.js';
 import { analyze } from '../js/core/analyze.js';
 import { rng } from '../js/core/forest.js';
 import { makeFrame } from '../js/core/image.js';
+import { goesOn } from '../js/core/measure.js';
+import { makeStack } from '../js/core/synthetic.js';
 
 const every = (...places) => Array.from({ length: 12 }, (_, i) => places.map((p) => ({ layer: 2 * i + 1, ...p }))).flat();
 const VOID = 5;
@@ -277,4 +279,42 @@ for (const [name, spec, k] of [['bright layers', {}, 1], ['another stack', { see
 test('measurements beside voids without glow are kept', () => {
   const { res } = glowing({}, 1, 0), a = res.layers.filter((l) => l.phase === 'A');
   for (const l of a) assert.ok(l.samples.length >= 200 * (1 - 13 / 380) - 3, `${l.samples.length} lines`);
+});
+
+const edgeRoi = { x: 5, y: 5, w: 350, h: 210 };
+/** Bright layers of 14 px. Layer 11 begins and layer 13 ends in something of the given level; the region cuts both off. */
+const cutOff = (level, more = {}, seed = 1) => {
+  const s = makeStack({ width: 360, height: 220, layers: 25, thicknessA: 14, thicknessB: 14, spread: 0.05, levelA: 140, levelB: 108, blurSigma: 0.8, noise: 3, breaks: [{ layer: 11, from: -200, to: -150, level, ...more }, { layer: 13, from: 20, to: 60, level, ...more }, { layer: 13, from: 160, to: 200, level, ...more }], seed });
+  return analyze({ gray: s.gray, w: 360, h: 220, roi: edgeRoi, angle: 0 });
+};
+for (const [name, more] of [['sharp', {}], ['glowing', { glow: 30, reach: 5 }]]) {
+  test(`voids at the border of the region count as interruptions: ${name}`, () => {
+    for (const seed of [1, 2]) {
+      const r = cutOff(3, more, seed), a = gapStats(r.layers.filter((l) => l.phase === 'A')), b = gapStats(r.layers.filter((l) => l.phase === 'B'));
+      assert.equal(a.count, 3);
+      assert.ok(Math.abs(a.gap - 80) < 4, `${a.gap} px instead of 25 + 40 + 15 px`);
+      assert.equal(a.voidShare, 1);
+      assert.equal(b.count, 0);
+      for (const l of r.layers) for (const g of l.interruptions.gaps) assert.ok(g.start >= -0.5 && g.end <= r.frame.w - 0.5 && g.end - g.start <= l.interruptions.length);
+    }
+  });
+}
+
+test('a layer that ends inside the other phase is not interrupted there', () => {
+  const r = cutOff(108), a = gapStats(r.layers.filter((l) => l.phase === 'A'));
+  assert.equal(a.count, 1);
+  assert.ok(Math.abs(a.gap - 40) < 4, `${a.gap} px`);
+});
+
+test('a patchy piece belongs to a layer that goes on at the same depth and thickness', () => {
+  const lines = Array.from({ length: 200 }, () => ({ holes: [] })), piece = (from, to, step, centre, size) => { const out = []; for (let line = from; line < to; line += step) out.push({ line, start: centre - size / 2, end: centre + size / 2 }); return out; };
+  const layer = () => [{ t: { phase: 1 }, all: piece(76, 145, 1, 192, 17) }], patchy = piece(0, 78, 2.5, 193, 16).map((s) => ({ ...s, line: Math.round(s.line) }));
+  const layers = layer();
+  assert.ok(goesOn(1, patchy, layers, lines, 0.15));
+  assert.equal(new Set(layers[0].all.map((s) => s.line)).size, layers[0].all.length);
+  assert.ok(layers[0].all.every((s, i, a) => !i || s.line > a[i - 1].line));
+  assert.ok(!goesOn(2, patchy, layer(), lines, 0.15), 'another phase');
+  assert.ok(!goesOn(1, patchy.map((s) => ({ ...s, start: s.start + 8, end: s.end + 8 })), layer(), lines, 0.15), 'another depth');
+  assert.ok(!goesOn(1, patchy.map((s) => ({ ...s, end: s.end + 9 })), layer(), lines, 0.15), 'another thickness');
+  assert.ok(!goesOn(1, patchy.slice(0, 12), layer(), lines, 0.15), 'too few measurements');
 });

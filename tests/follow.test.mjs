@@ -110,6 +110,12 @@ test('voids are compact dark places, not dark layers or specks', () => {
   assert.equal(findVoids(makeStack({ width: W, height: H, layers: 15 }).gray, null, W, H), null);
 });
 
+test('dark corners of an image with shading are no voids', () => {
+  const s = makeStack({ width: 600, height: 400, layers: 24, thicknessA: 10, thicknessB: 22, levelA: 90, levelB: 170, shadeX: 60, shadeY: 30, breaks: [{ layer: 11, from: 100, to: 130, level: 5 }] });
+  const map = findVoids(s.gray, null, 600, 400);
+  if (map) map.forEach((x, i) => assert.ok(!x || Math.abs((i % 600) - 414.5) < 20, `void at column ${i % 600}`));
+});
+
 test('only the region decides what is a void', () => {
   const s = makeStack({ width: W, height: H, layers: 15 }), page = Float32Array.from(s.gray);
   for (let y = 0; y < H; y++) for (let x = W / 2; x < W; x++) page[y * W + x] = 255; // a white page beside the image

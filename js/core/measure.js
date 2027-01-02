@@ -385,6 +385,8 @@ function aligned(samples) {
   return median(jumps) < 0.1 * typical + 0.25 && median(size.map((x) => Math.abs(x - typical))) < 0.1 * typical + 0.25;
 }
 
+const PIECE = 0.1; // share of the lines on which the other end of a layer is found at least
+
 /** Whether an excluded area hides a part of the layer on a line, where `near` is its closest sample. */
 const hidden = (line, near) => line.holes.some(([a, b]) => a < near.end && b > near.start);
 
@@ -476,6 +478,28 @@ export function numberLayers(layers) {
 }
 
 /**
+ * A piece that is too patchy to be a layer by itself can be the other end of one: it has the same phase and thickness, lies at
+ * the same depth where both face each other, and together they make a layer. It is then added to that layer. Pieces that
+ * overlap by more than a few lines run beside each other.
+ */
+export function goesOn(phase, samples, layers, lines, share) {
+  if (samples.length < Math.max(5, PIECE * lines.length)) return false;
+  const depth = (a) => median(a.map((s) => (s.start + s.end) / 2)), size = (a) => median(a.map((s) => s.end - s.start)), own = size(samples);
+  for (const layer of layers) {
+    const other = layer.all, thick = size(other);
+    if (layer.t.phase !== phase || Math.abs(own - thick) > 0.25 * thick) continue;
+    const [a, b] = samples[0].line < other[0].line ? [samples, other] : [other, samples];
+    const used = new Set(other.map((s) => s.line)), added = samples.filter((s) => !used.has(s.line));
+    if (b[0].line < a.at(-1).line - 3 || b[0].line - a.at(-1).line > 0.25 * lines.length || Math.abs(depth(a.slice(-7)) - depth(b.slice(0, 7))) > 0.25 * thick) continue;
+    const both = [...other, ...added].sort((p, q) => p.line - q.line);
+    if (!isLayer(both, lines, share)) continue;
+    layer.all = both;
+    return true;
+  }
+  return false;
+}
+
+/**
  * @returns layers ordered across the stack. Positions are in working-frame pixels, thickness in the same
  * unit; the caller applies the physical scale. Without opts.minThickness the limit is chosen from the image:
  * defaultMin, or less when thinner layers persist along the stack. hiddenThin counts persistent layers below a given limit.
@@ -526,11 +550,10 @@ function measureLayers({ prob, data, mask, frame, voids = null }, profileAt, opt
     for (const l of lines) l.runs = l.runs.filter((r) => r.phase && r.end > r.start);
     // The glow around voids also passes for a wide blur, so the steepness of the interfaces tells how wide they are.
     const width = o.refine ? Math.min(blur, edgeWidth(lines) ?? blur) : 0, found = [], glow = new Set();
-    let dropped = 0;
-    for (const t of track(lines, maxGap)) {
-      const all = applyShift(t.samples.filter((s) => s.complete));
-      if (!all.length) continue;
-      if (!isLayer(all, lines, o.minContinuity)) { dropped++; continue; }
+    const pieces = track(lines, maxGap).map((t) => ({ t, all: applyShift(t.samples.filter((s) => s.complete)) })).filter(({ all }) => all.length);
+    const whole = pieces.filter(({ all }) => isLayer(all, lines, o.minContinuity)), rest = pieces.filter((p) => !whole.includes(p));
+    const dropped = rest.length - rest.filter(({ t, all }) => goesOn(t.phase, all, whole, lines, o.minContinuity)).length;
+    for (const { t, all } of whole) {
       const good = o.refine ? withoutGlow(all, lines, { data, mask, frame, voids }, width) : all;
       if (good.length < all.length) { const kept = new Set(good); for (const s of all) if (!kept.has(s)) glow.add(s.line); }
       if (good.length) found.push({ t, good });
