@@ -43,14 +43,29 @@ All you need is [Python](https://www.python.org/downloads/) 3.8 or newer and a b
 | Option | Effect |
 |---|---|
 | `--port 9000` | Use this port. Without it, the first free port from 8000 to 8019 is taken; the address is printed at the start. |
+| `--lan` | Let other computers in the local network open the app, see below. |
 | `--no-browser` | Do not open the browser. |
 
-The server accepts connections from this computer only, and images stay in the browser. Once the files are downloaded, no internet connection is needed.
+Without `--lan`, the server accepts connections from this computer only. Images stay in the browser. Once the files are downloaded, no internet connection is needed.
+
+**Use it from other computers in the local network**
+
+1. Start the server with `--lan`, here with a fixed port so that the address stays the same:
+
+   ```
+   python serve.py --lan --port 8000
+   ```
+
+2. If Windows asks whether Python may communicate on networks, allow *Private networks*.
+3. On the other computer, open the address printed at the start, such as `http://192.168.1.20:8000/`. If several are printed, try them from the top.
+
+Everybody in the network can then open the app, without a password, so use this only in networks you trust. They get the files of the app only, nothing else from the folder. Every image stays in the browser of the person who opened it; neither the server nor the other users see it.
 
 **If it does not work**
 
 - *Nothing happens when `index.html` is opened directly:* browsers block module workers for files on disk. Use `serve.py`.
 - *The port cannot be used:* another program has it. Leave out `--port` or choose another number.
+- *Other computers cannot connect:* check that the server was started with `--lan`, and that both computers are in the same network; guest networks often keep them apart. On Windows, the network must be set to *Private* in the network settings, and Python must be allowed under *Allow an app through Windows Firewall*.
 - *The browser does not open:* enter the printed address by hand.
 
 Any other static web server works as well, as long as it sends `.js` files as JavaScript. The public site is GitHub Pages serving the root of the `main` branch, so every push to `main` updates it.

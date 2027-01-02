@@ -732,8 +732,20 @@ $('copySummary').onclick = async () => {
 /** Put a table on the clipboard, in the form that spreadsheets take over as cells. */
 async function copy(button, rows) {
   const text = button.dataset.text ??= button.textContent;
-  try { await navigator.clipboard.writeText(rows.map((r) => r.join('\t')).join('\n')); button.textContent = 'Copied'; } catch { button.textContent = 'Copying is not allowed here'; }
+  const table = rows.map((r) => r.join('\t')).join('\n');
+  let done;
+  // Browsers offer navigator.clipboard on HTTPS and localhost only, not on a plain address in the local network.
+  try { if (navigator.clipboard) { await navigator.clipboard.writeText(table); done = true; } else done = copySelected(button, table); } catch { done = false; }
+  button.textContent = done ? 'Copied' : 'Copying is not allowed here';
   setTimeout(() => { button.textContent = text; }, 1500);
+}
+/** Copy text by selecting it in a field that exists only for this moment. Returns whether it worked. */
+function copySelected(button, text) {
+  const field = el('textarea', { readonly: '', style: 'position:fixed;top:0;left:0;opacity:0' });
+  field.value = text;
+  button.after(field);
+  field.select();
+  try { return document.execCommand('copy'); } finally { field.remove(); button.focus(); }
 }
 function highlight(id) { if (S.hover !== id) { S.hover = id; view.render(); } }
 
