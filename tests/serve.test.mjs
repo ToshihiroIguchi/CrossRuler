@@ -26,7 +26,7 @@ test('serve.py sends the app and nothing else', { skip: !python && 'needs Python
     for (const path of ['/', '/index.html', '/favicon.ico', '/icon.svg', '/js/app.js?x=1', ...files]) assert.equal((await get(port, path))[0], 200, path);
     assert.equal((await get(port, '/js/app.js'))[1], 'text/javascript');
     assert.equal((await get(port, '/js/core/kernels.wasm'))[1], 'application/wasm');
-    for (const path of ['/.git/config', '/.git/', '/data/', '/serve.py', '/tests/serve.test.mjs', '/js/', '/js/../serve.py', '/js/%2e%2e/serve.py', '/js/..%5cserve.py', '//serve.py', '/./serve.py']) assert.equal((await get(port, path))[0], 404, path);
+    for (const path of ['/.git/config', '/.git/', '/data/', '/serve.py', '/tests/serve.test.mjs', '/js/', '/js/../serve.py', '/js/%2e%2e/serve.py', '/js/..%5cserve.py', '//serve.py', '/./serve.py', '/js/NUL', '/NUL']) assert.equal((await get(port, path))[0], 404, path);
     assert.notEqual((await get(port, '/js%5c..%5cserve.py'))[0], 200); // on Windows a redirect to the start page
   } finally { server.kill(); }
 });

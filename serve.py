@@ -27,9 +27,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         ".wasm": "application/wasm",
     }
 
+    timeout = 30  # seconds; a connection that sends nothing is closed then
+
     def send_head(self):
         full = self.translate_path(self.path)
-        path = os.path.relpath(full, ROOT)
+        try:
+            path = os.path.relpath(full, ROOT)
+        except ValueError:  # a device name of Windows, such as NUL, lies outside every folder
+            path = os.pardir
         if path != os.curdir and (path.split(os.sep)[0] not in PUBLIC or os.path.isdir(full)):
             self.send_error(404)
             return None
@@ -41,6 +46,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def log_request(self, code="-", size="-"):
         pass  # errors are still shown
+
+    def log_error(self, format, *args):
+        # Browsers open connections in advance and may never use them; that is no error.
+        if not format.startswith("Request timed out"):
+            super().log_error(format, *args)
 
 
 class Server(http.server.ThreadingHTTPServer):
@@ -93,8 +103,10 @@ def main():
     print(f"CrossRuler is running at {url}")
     if args.lan:
         others = [f"  http://{a}:{server.server_port}/" for a in lan_addresses()]
-        print("\n".join(["On other computers in the local network, open:", *others] if others
-                        else ["No address in a local network was found."]))
+        print("\n".join(["On other computers in the local network, open:", *others] if others else [
+            "The address of this computer in the local network could not be determined.",
+            f"Look it up with {'ipconfig' if os.name == 'nt' else 'ip addr or ifconfig'}, then open on other computers:",
+            f"  http://<address>:{server.server_port}/"]))
     print("Press Ctrl+C to stop.", flush=True)
     if not args.no_browser:
         webbrowser.open(url)
