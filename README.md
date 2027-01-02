@@ -196,10 +196,10 @@ The method and its limits are described in [docs/method.md](docs/method.md). In 
 
 ## Development
 
-The app has no runtime dependencies and is served as it is in the repository. Tests need Node 20 or newer:
+The app has no runtime dependencies and is served as it is in the repository. Tests need Node 20 or newer, on Windows 21:
 
 ```
-node --test
+npm test
 ```
 
 The heavy loops are written in Rust (`wasm/`) and compiled to `js/core/kernels.wasm`, which is part of the repository. Only changes to the Rust code need a build, with [Rust](https://rustup.rs) and its `wasm32-unknown-unknown` target:
