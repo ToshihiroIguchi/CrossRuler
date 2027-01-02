@@ -50,7 +50,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
     try {
       const r = await ask('grains', { roi, form: wanted }, (v) => { bar.firstElementChild.value = v; bar.lastElementChild.textContent = `${Math.round(100 * v)} %`; });
       if (now !== token()) return;
-      S.grains = { roi, form: wanted, w: r.w, h: r.h, labels: r.labels, kind: r.kind, clarity: r.clarity, blurred: r.blurred, omitted: new Set(), excluded: S.grains?.excluded ?? [], undo: [], edits: 0 }; // what is excluded belongs to the image and stays
+      S.grains = { roi, form: wanted, w: r.w, h: r.h, labels: r.labels, kind: r.kind, clarity: r.clarity, blurred: r.blurred, blur: r.blur, omitted: new Set(), excluded: S.grains?.excluded ?? [], undo: [], edits: 0 }; // what is excluded belongs to the image and stays
       update(); show();
     } catch (e) { fail(e); } finally { setBusy(false); bar.hidden = true; }
   }
@@ -176,6 +176,7 @@ export function initGrains({ $, S, view, ask, pixelSize, setBusy, fail, copy, ba
       if (p.read) notes.push(readNote(p));
       if (grains.length && g.clarity < UNSURE[g.form]) notes.push(`⚠ Low reliability: many ${noun === 'grain' ? 'boundaries are hard to see in this image' : 'particles are hard to tell from the background or from each other'}. Compare the outlines with the image before you use the numbers.`);
       if (g.blurred) notes.push('⚠ The image is blurred. Particles may be missed or joined, and diameters can be wrong by a quarter or more, mostly too large. Use a sharper image if you can.');
+      if (g.form === 'separate' && grains.length && Number.isNaN(g.blur)) notes.push('⚠ The blur of the image could not be determined, because there are too few clear edges. If it is blurred, particles may be missed and diameters too large.');
       if (byArea.small >= 0.2) notes.push(`⚠ ${(100 * byArea.small).toFixed(0)} % of the ${noun}s are very small and cover only ${(100 * byArea.smallArea).toFixed(1)} % of the area of all. They pull mean and median down. Check in the image whether they are real; if not, leave them out or use the area-weighted mean.`);
       if (!grains.length) notes.push(`⚠ No ${noun}s were found.`);
       if (g.form === 'separate' && used.length && stats.median / Math.sqrt(p.sx * p.sy * fx * fy) < 20) notes.push('⚠ The particles are only a few pixels wide, so their size is uncertain by one or two pixels. A higher magnification helps.');

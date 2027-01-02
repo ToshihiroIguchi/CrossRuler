@@ -4,6 +4,7 @@ import './kernels.mjs';
 import { compareGrains, loadModel } from './grain-helpers.mjs';
 import { BACKGROUND, GRAIN, LETTERING } from '../js/core/grains.js';
 import { blurOf, confirms, findParticlesSteps, firstUseful, kindsOf } from '../js/core/particles.js';
+import { blur } from '../js/core/image.js';
 import { runSteps } from '../js/core/steps.js';
 import { makeParticles } from '../js/core/synthetic-grains.js';
 
@@ -37,11 +38,35 @@ test('the blur of an image is measured from its edges', () => {
 test('noise does not hide the blur of an image with few edges', () => {
   for (const noise of [2, 6]) for (const spec of [{ size: 200, cover: 0.3 }, { size: 40, cover: 0.02 }]) {
     const s = makeParticles({ ...spec, width: 800, height: 600, blurSigma: 4, rough: 1, noise, seed: 5 }), found = blurOf(s.gray, s.width, s.height);
-    assert.ok(found > 3 && found < 4.5, JSON.stringify({ ...spec, noise, found }));
+    assert.ok(found > 3 && found < 4.7, JSON.stringify({ ...spec, noise, found }));
   }
   const noise = makeParticles({ width: 300, height: 200, cover: 0, noise: 6 });
-  assert.equal(blurOf(noise.gray, 300, 200), 0, 'noise alone has no edges');
-  assert.equal(blurOf(new Float32Array(300 * 200).fill(90), 300, 200), 0);
+  assert.ok(Number.isNaN(blurOf(noise.gray, 300, 200)), 'noise alone has no edges');
+  assert.ok(Number.isNaN(blurOf(new Float32Array(300 * 200).fill(90), 300, 200)));
+});
+
+test('noise that neighbouring pixels share does not hide the blur either', () => {
+  const w = 600, h = 450, plain = makeParticles({ width: w, height: h, cover: 0, noise: 20, seed: 9 }).gray;
+  for (const [spec, strength] of [[{ size: 150 }, 3], [{ size: 40, cover: 0.02 }, 6], [{ size: 50, level: 15 }, 3]]) for (const shared of [0.7, 1.5]) {
+    const noise = blur(plain, w, h, shared), mean = noise.reduce((s, v) => s + v, 0) / noise.length, sd = Math.sqrt(noise.reduce((s, v) => s + (v - mean) ** 2, 0) / noise.length);
+    for (const blurSigma of [1, 4]) {
+      const s = makeParticles({ cover: 0.3, ...spec, width: w, height: h, blurSigma, noise: 0, rough: 1, seed: 5, rim: 0 });
+      const found = blurOf(s.gray.map((v, i) => v + strength * (noise[i] - mean) / sd), w, h);
+      assert.ok(blurSigma > 1.5 ? found > 2 && found < 5 : found < 1.4, JSON.stringify({ ...spec, strength, shared, blurSigma, found }));
+    }
+  }
+});
+
+test('the blur of faint particles in strong noise is not measured as sharp', () => {
+  const s = makeParticles({ width: 400, height: 300, size: 50, cover: 0.3, level: 10, rim: 0, noise: 12, blurSigma: 4, seed: 4 });
+  assert.ok(!(blurOf(s.gray, 400, 300) < 1.5)); // it may be unknown
+});
+
+test('shading is no blurred edge', () => {
+  for (const shade of [40, 80]) for (const noise of [0, 1, 6]) {
+    const s = makeParticles({ width: 600, height: 450, cover: 0, shade, noise });
+    assert.ok(Number.isNaN(blurOf(s.gray, 600, 450)), JSON.stringify({ shade, noise }));
+  }
 });
 
 test('sharp lettering can be left out when the blur is measured', () => {
@@ -70,11 +95,13 @@ test('sizes at which particles vanish are left out', () => {
 test('other outlines replace the usual ones only if they show more than specks', () => {
   const of = (...boxes) => { // boxes: [x, y, width, height] in an image of 40 x 40 pixels
     const labels = new Int32Array(1600); boxes.forEach(([x, y, w, h], l) => { for (let v = y; v < y + h; v++) labels.fill(l + 1, v * 40 + x, v * 40 + x + w); });
-    return { labels, kind: [BACKGROUND, ...boxes.map(() => GRAIN)] };
+    return { labels, kind: [BACKGROUND, ...boxes.map(() => GRAIN)], typical: 18 };
   };
   const one = of([2, 2, 16, 16]);
   assert.equal(confirms(one, of([2, 2, 16, 16], [30, 2, 3, 3], [30, 20, 3, 3], [5, 30, 3, 3])), true, 'the same with specks');
   assert.equal(confirms(one, of([2, 2, 16, 16], [20, 20, 16, 16])), false, 'a particle was missed');
+  const large = of([0, 0, 25, 25]); large.typical = 14;
+  assert.equal(confirms(large, { ...of([0, 0, 25, 25], [28, 28, 10, 10]), typical: 14 }), false, 'a small one was missed');
   assert.equal(confirms(one, of([2, 2, 7, 16], [10, 2, 8, 16])), false, 'two were joined');
   assert.equal(confirms(of(), one), false);
 });

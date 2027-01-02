@@ -81,33 +81,60 @@ export function kindsOf(labels, count, lettering, w) {
   return box.map((b, l) => (l === 0 ? BACKGROUND : trust && like.has(b) ? LETTERING : GRAIN));
 }
 
-/** Standard deviation of the noise of an image, from how much its pixels differ from a smooth surface through their neighbours. */
+const quantile = (values, part) => Float32Array.from(values).sort()[Math.floor(part * (values.length - 1))];
+
+/** Standard deviation of the noise from pixel to pixel, from how much pixels differ from a smooth surface through their neighbours. */
 function noiseOf(gray, w, h) {
   const off = [];
   for (let y = 1; y < h - 1; y++) for (let x = 1 + y % 3; x < w - 1; x += 3) {
     const i = y * w + x;
     off.push(Math.abs(4 * gray[i] - 2 * (gray[i - 1] + gray[i + 1] + gray[i - w] + gray[i + w]) + gray[i - w - 1] + gray[i - w + 1] + gray[i + w - 1] + gray[i + w + 1]));
   }
-  return off.length ? Float32Array.from(off).sort()[off.length >> 1] / 0.6745 / 6 : 0; // the weights square to 36
+  return off.length ? quantile(off, 0.5) / 0.6745 / 6 : 0; // the weights square to 36
 }
 
 /**
  * Blur of an image, as the standard deviation in pixels, from its clearest edges: smoothing flattens a blurred edge less than a sharp one.
- * The direction is taken from the smoother image, so that noise averages out. Edges where `skip` is set do not count. 0 if there is no edge.
+ * Edges where `skip` is set do not count. NaN if there are too few edges to tell.
  */
 export function blurOf(gray, w, h, skip = null, fine = 1.5, coarse = 3) {
-  const a = blur(gray, w, h, fine), b = blur(gray, w, h, coarse), size = new Float32Array(w * h), peaks = [];
-  // The slopes that noise leaves in the smoother image vary by noise / (sqrt(2 pi) coarse^2) over two pixels. What is 6 times as steep is an edge.
-  const least = Math.max(1e-3, 6 * noiseOf(gray, w, h) / (Math.sqrt(2 * Math.PI) * coarse ** 2));
-  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; size[i] = Math.hypot(b[i + 1] - b[i - 1], b[i + w] - b[i - w]); }
+  const a = blur(gray, w, h, fine), b = blur(gray, w, h, coarse), size = new Float32Array(w * h);
+  const dx = (p, i) => p[i + 1] - p[i - 1], dy = (p, i) => p[i + w] - p[i - w];
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; size[i] = Math.hypot(dx(b, i), dy(b, i)); }
+  // The noise of the slopes, from the quietest places. Differences between places too far apart to have noise in common are free of shading.
+  const apart = 4 * coarse, off = [], pairs = []; let both = 0, own = 0;
+  for (let y = 2; y < h - 2; y += 3) for (let x = 2; x < w - 2 - apart; x += 3) {
+    const i = y * w + x, j = i + apart; if (skip && (skip[i] || skip[j])) continue;
+    pairs.push(i); off.push(Math.abs(dx(b, i) - dx(b, j)), Math.abs(dy(b, i) - dy(b, j)));
+  }
+  if (!off.length) return NaN;
+  let noise = quantile(off, 0.25) / 0.3186 / Math.SQRT2; const quiet = 2 * quantile(off, 0.5);
+  for (const i of pairs) {
+    const j = i + apart, u = dx(b, i) - dx(b, j), v = dy(b, i) - dy(b, j); if (Math.hypot(u, v) >= quiet) continue;
+    both += u * (dx(a, i) - dx(a, j)) + v * (dy(a, i) - dy(a, j)); own += u * u + v * v;
+  }
+  const steeper = own ? both / own : 1; // how much less smoothing leaves of the noise, also of noise that neighbouring pixels share
+  // Noise loses much by the stronger smoothing. What does not is the structure of crowded particles; then only the noise from pixel to pixel is known.
+  if (steeper < 1.5) noise = Math.min(noise, noiseOf(gray, w, h) / (Math.sqrt(2 * Math.PI) * coarse ** 2));
+  // Edges are the steepest places around, much steeper than noise, and end within a short distance, unlike shading.
+  const least = Math.max(1e-3, 6 * noise), edges = [];
   for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
     const i = y * w + x; let top = size[i] >= least && !skip?.[i];
     for (let v = -2; top && v <= 2; v++) for (let u = -2; u <= 2; u++) if (size[i + v * w + u] > size[i]) { top = false; break; }
-    if (top) peaks.push(i);
+    if (!top) continue;
+    const ux = dx(b, i) / size[i], uy = dy(b, i) / size[i], most = size[i] - Math.max(0.3 * size[i], 5 * noise);
+    for (const d of [-apart, apart]) {
+      const X = Math.round(x + d * ux), Y = Math.round(y + d * uy), j = Y * w + X;
+      if (X > 0 && Y > 0 && X < w - 1 && Y < h - 1 && dx(b, j) * ux + dy(b, j) * uy > most) top = false;
+    }
+    if (top) edges.push(i);
   }
-  if (!peaks.length) return 0;
-  const strong = Float32Array.from(peaks, (i) => size[i]).sort()[Math.floor(0.95 * (peaks.length - 1))], clear = peaks.filter((i) => size[i] >= 0.5 * strong);
-  const ratio = clear.map((i) => ((a[i + 1] - a[i - 1]) * (b[i + 1] - b[i - 1]) + (a[i + w] - a[i - w]) * (b[i + w] - b[i - w])) / size[i] ** 2).sort((p, q) => p - q)[clear.length >> 1];
+  if (edges.length < 10) return NaN;
+  const strong = quantile(edges.map((i) => size[i]), 0.95), ratio = quantile(edges.filter((i) => size[i] >= 0.5 * strong).map((i) => {
+    // Noise makes the steepest place steeper, by about twice its standard deviation, and more so with less smoothing.
+    const all = (dx(a, i) * dx(b, i) + dy(a, i) * dy(b, i)) / size[i] ** 2, part = 2 * noise / size[i];
+    return (all - Math.max(all, steeper) * part) / (1 - part);
+  }), 0.5);
   return ratio > 1 ? Math.sqrt(Math.max(0, coarse ** 2 - (ratio * fine) ** 2) / (ratio ** 2 - 1)) : Infinity;
 }
 
@@ -131,18 +158,22 @@ export function firstUseful(runs) {
   }));
 }
 
-/** Whether `other` only confirms `result`: it sees hardly any particle where there was none, and finds nearly all of those found before again. */
+/**
+ * Whether `other` only confirms `result`: it finds nearly all of the particles found before again, and hardly any where there was none.
+ * What it adds has to be little in area and mostly specks, less than half as wide as the particles usually are.
+ */
 export function confirms(result, other) {
   const area = (r) => { const a = new Float64Array(r.kind.length); for (const l of r.labels) a[l]++; return a; }, [a, b] = [area(result), area(other)];
-  const shared = new Map(), again = new Set(); let before = 0, now = 0, both = 0, kept = 0;
+  const shared = new Map(), again = new Set(), seen = new Float64Array(b.length); let before = 0, now = 0, both = 0, kept = 0;
   for (let i = 0; i < result.labels.length; i++) {
     const p = result.labels[i], q = other.labels[i], was = result.kind[p] === GRAIN, is = other.kind[q] === GRAIN;
     before += was; now += is;
-    if (was && is) { both++; const pair = p * b.length + q; shared.set(pair, (shared.get(pair) ?? 0) + 1); }
+    if (was && is) { both++; seen[q]++; const pair = p * b.length + q; shared.set(pair, (shared.get(pair) ?? 0) + 1); }
   }
   for (const [pair, n] of shared) { const p = Math.floor(pair / b.length); if (n > 0.5 * (a[p] + b[pair % b.length] - n)) again.add(p); }
   for (const p of again) kept += a[p];
-  return now - both < BLIND * now && kept > (1 - BLIND) * before;
+  const added = b.filter((n, q) => other.kind[q] === GRAIN && seen[q] < 0.5 * n), specks = !added.length || quantile(added, 0.5) < Math.PI / 4 * (other.typical / 2) ** 2;
+  return now - both < BLIND * now && kept > (1 - BLIND) * before && specks;
 }
 
 /** Where the network sees lettering, and its surroundings: 1. Its edges are sharp even if the image is blurred. */
@@ -154,9 +185,9 @@ export function nearLettering(runs, w, h) {
 
 /**
  * Outlines from what the network found at all sizes, [{ W, H, small }] from the largest to the smallest; `usual` of them suit a sharp
- * image. `sigma` is the blur of the image in pixels.
+ * image `img`. Returns also `blur`, that of the image in pixels; NaN if it is not known.
  */
-export function* particlesFromSizes(net, runs, usual, w, h, sigma) {
+export function* particlesFromSizes(net, runs, usual, w, h, img) {
   const n = w * h;
   const outline = (some) => {
     const planes = new Float32Array(3 * n);
@@ -170,10 +201,11 @@ export function* particlesFromSizes(net, runs, usual, w, h, sigma) {
     const result = yield outline(some), fine = some.filter((r) => result.typical * r.W / w >= 12);
     return result.typical && fine.length < some.length ? yield outline(fine.length ? fine : some.slice(0, 1)) : result;
   }
-  const first = sigma > SHARP ? firstUseful(runs) : 0, result = yield* average(runs.slice(0, usual));
-  if (!first) return result;
+  const result = yield* average(runs.slice(0, usual)), sigma = blurOf(img, w, h, result.kind.includes(LETTERING) ? nearLettering(runs.slice(0, usual), w, h) : null);
+  const first = sigma > SHARP ? firstUseful(runs) : 0;
+  if (!first) return { ...result, blur: sigma };
   const other = yield* average(runs.slice(first, Math.max(usual, first + 3))), found = (r) => r.kind.filter((k) => k === GRAIN).length;
-  return found(other) < found(result) || confirms(result, other) ? result : other;
+  return { ...(found(other) < found(result) || confirms(result, other) ? result : other), blur: sigma };
 }
 
 /**
@@ -195,6 +227,6 @@ export function* findParticlesSteps(net, gray, width, height, { longest = 1600 }
     r.small = r.join(tiles);
   }
   onProgress(0.95);
-  const sigma = blurOf(img, w, h, nearLettering(runs.slice(0, usual), w, h)) || blurOf(img, w, h);
-  return { ...(yield* particlesFromSizes(net, runs, usual, w, h, sigma)), blurred: sigma > SHARP, w, h };
+  const result = yield* particlesFromSizes(net, runs, usual, w, h, img);
+  return { ...result, blurred: result.blur > SHARP, w, h };
 }
